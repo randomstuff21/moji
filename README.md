@@ -1,3 +1,9 @@
+# Moji
+
+Moji is a modified version of [meikipop](https://github.com/rtr46/meikipop) by rtr46, licensed under the GNU GPL v3 (see LICENSE). Changes so far: Yomitan-style popup layout, extra colour themes, and a fix for OCR misreading the katakana long-vowel mark.
+
+---
+
 # meikipop - universal japanese ocr popup dictionary
 
 instantly look up japanese words anywhere on your screen. meikipop uses optical character recognition (ocr) to read text from websites, games, scanned manga, or even hard-coded video subtitles, giving you effortless dictionary lookups with the press of a key (or even without)!

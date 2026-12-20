@@ -34,6 +34,7 @@ dependencies = [
 
 [project.scripts]
 meikipop = "meikipop.main:main"
+moji = "meikipop.main:main"
 
 [project.entry-points."meikipop.scripts"]
 build-dict = "meikipop.scripts.build_dictionary:main"

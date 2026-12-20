@@ -21,6 +21,29 @@ JAPANESE_SEPARATORS = {
 
 logger = logging.getLogger(__name__)
 
+# OCR engines often read the katakana long-vowel mark ー as a look-alike dash or as the
+# kanji 一 ("one"), so ホーム becomes ホ一ム and the lookup falls back to just ホ.
+LONG_VOWEL_LOOKALIKES = set("一ｰ－‐‑‒–—―─━-~～〜")
+KATAKANA_REGEX = re.compile(r'[\u30a1-\u30faー]')
+
+
+def normalize_long_vowels(text: str) -> str:
+    """Turn a dash-like character into ー when it sits after katakana and is followed by
+    katakana or the end of the text (so ページ一覧 keeps its real 一)."""
+    chars = list(text)
+    for i, ch in enumerate(chars):
+        if ch not in LONG_VOWEL_LOOKALIKES or i == 0:
+            continue
+        prev_ok = bool(KATAKANA_REGEX.match(chars[i - 1]))
+        nxt = chars[i + 1] if i + 1 < len(chars) else None
+        next_ok = nxt is None or bool(KATAKANA_REGEX.match(nxt)) or nxt in LONG_VOWEL_LOOKALIKES
+        if prev_ok and next_ok:
+            chars[i] = 'ー'
+    fixed = ''.join(chars)
+    if fixed != text:
+        logger.info(f"Fixed long-vowel marks: {text} -> {fixed}")
+    return fixed
+
 
 @dataclass
 class DictionaryEntry:
@@ -84,7 +107,7 @@ class Lookup(threading.Thread):
             return []
         logger.info(f"Looking up: {lookup_string}")  # keep at info level so people know whats up
 
-        text = lookup_string.strip()
+        text = normalize_long_vowels(lookup_string.strip())
         text = text[:config.max_lookup_length]
         for i, ch in enumerate(text):
             if ch in JAPANESE_SEPARATORS:

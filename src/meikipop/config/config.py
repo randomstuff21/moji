@@ -8,8 +8,9 @@ from meikipop.utils.paths import paths
 
 logger = logging.getLogger(__name__)
 
-APP_NAME = "meikipop"
-APP_VERSION = "2.1.2"
+APP_NAME = "Moji"
+APP_VERSION = "0.1.0"
+BASED_ON = "meikipop 2.1.2"
 MAX_DICT_ENTRIES = 10
 IS_LINUX = sys.platform.startswith('linux')
 IS_WINDOWS = sys.platform.startswith('win')
@@ -43,6 +44,7 @@ class Config:
         },
         'Theme': {
             'theme_name': 'Nazeka',
+            'popup_layout': 'yomitan',
             'font_family': '',
             'font_size_definitions': 14,
             'font_size_header': 18,

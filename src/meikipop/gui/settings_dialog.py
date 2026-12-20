@@ -33,8 +33,35 @@ THEMES = {
         "color_highlight_word": "#8C2121", "color_highlight_reading": "#005A9C",
         "background_opacity": 245,
     },
+    "Light": {
+        "color_background": "#FFFFFF", "color_foreground": "#1F1F1F",
+        "color_highlight_word": "#111111", "color_highlight_reading": "#5A5A5A",
+        "background_opacity": 250,
+    },
+    "Dark": {
+        "color_background": "#1E1F22", "color_foreground": "#E3E3E3",
+        "color_highlight_word": "#FFFFFF", "color_highlight_reading": "#A8B3C7",
+        "background_opacity": 250,
+    },
+    "OLED Black": {
+        "color_background": "#000000", "color_foreground": "#DADADA",
+        "color_highlight_word": "#FFFFFF", "color_highlight_reading": "#9AA0A6",
+        "background_opacity": 255,
+    },
+    "High Contrast": {
+        "color_background": "#000000", "color_foreground": "#FFFFFF",
+        "color_highlight_word": "#FFFF00", "color_highlight_reading": "#00FFFF",
+        "background_opacity": 255,
+    },
+    "Sepia": {
+        "color_background": "#F4ECD8", "color_foreground": "#3B2F2F",
+        "color_highlight_word": "#2B1D14", "color_highlight_reading": "#7A5C3E",
+        "background_opacity": 250,
+    },
     "Custom": {}
 }
+
+LAYOUTS = {"Yomitan style": "yomitan", "Classic (compact)": "classic"}
 
 
 class SettingsDialog(QDialog):
@@ -247,6 +274,13 @@ class SettingsDialog(QDialog):
         self._set_expanding(self.theme_combo)
         theme_layout.addRow("Preset:", self.theme_combo)
 
+        self.layout_combo = QComboBox()
+        self.layout_combo.addItems(LAYOUTS.keys())
+        self.layout_combo.setCurrentText(
+            next((k for k, v in LAYOUTS.items() if v == config.popup_layout), "Yomitan style"))
+        self._set_expanding(self.layout_combo)
+        theme_layout.addRow("Popup Layout:", self.layout_combo)
+
         self.opacity_slider_container = QWidget()
         opacity_layout = QHBoxLayout(self.opacity_slider_container)
         opacity_layout.setContentsMargins(0, 0, 0, 0)
@@ -443,6 +477,7 @@ class SettingsDialog(QDialog):
         selected_friendly_name = self.popup_position_combo.currentText()
         config.popup_position_mode = self.popup_mode_map.get(selected_friendly_name, "flip_vertically")
         config.theme_name = self.theme_combo.currentText()
+        config.popup_layout = LAYOUTS.get(self.layout_combo.currentText(), "yomitan")
         config.background_opacity = self.opacity_slider.value()
         config.font_family = self.font_family_combo.currentFont().family()
         config.font_size_header = self.font_size_header_spin.value()

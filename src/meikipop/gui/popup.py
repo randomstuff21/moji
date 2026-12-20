@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication
 from meikipop.config.config import config, IS_MACOS
 from meikipop.dictionary.lookup import DictionaryEntry, KanjiEntry
 from meikipop.gui.magpie_manager import magpie_manager
+from meikipop.gui.entry_render import render_word_entry
 
 # macOS-specific imports for focus management
 if IS_MACOS:
@@ -241,7 +242,10 @@ class Popup(QWidget):
 
         for i, entry in enumerate(entries):
             if i > 0:
-                all_html_parts.append('<hr style="margin-top: 0px; margin-bottom: 0px;">')
+                if config.popup_layout == 'yomitan':
+                    all_html_parts.append(f'<hr style="margin-top: 6px; margin-bottom: 6px; color: {config.color_foreground};">')
+                else:
+                    all_html_parts.append('<hr style="margin-top: 0px; margin-bottom: 0px;">')
 
             if isinstance(entry, KanjiEntry):
                 header_definition = ', '.join(
@@ -252,6 +256,13 @@ class Popup(QWidget):
                 max_ratio = max(max_ratio, 0.7)
 
                 all_html_parts.append(self._render_kanji_entry(entry))
+                continue
+
+            if config.popup_layout == 'yomitan':
+                entry_html, header_chars, def_chars = render_word_entry(entry)
+                max_ratio = max(max_ratio, header_chars / self.header_chars_per_line,
+                                def_chars / self.def_chars_per_line, 0.45)
+                all_html_parts.append(entry_html)
                 continue
 
             header_text_calc = entry.written_form
@@ -436,6 +447,7 @@ class Popup(QWidget):
     def reapply_settings(self):
         logger.debug("Popup: Re-applying settings and triggering font recalibration.")
         self._apply_frame_stylesheet()
+        self._last_latest_data = None  # re-render the current entry with the new look
         # By setting is_calibrated to False, the main loop will automatically
         # run _calibrate_empirically() again with the new font settings.
         self.is_calibrated = False
