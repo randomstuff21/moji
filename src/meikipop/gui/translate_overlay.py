@@ -1,0 +1,378 @@
+# meikipop/gui/translate_overlay.py
+"""What translate mode shows on screen.
+
+Two styles:
+  - "inplace": each translation is drawn right on top of its original text (like Google Lens).
+  - "box": one box with all the text, just under (or above) the dragged region.
+Clicks pass straight through both, and on Windows they're hidden from screenshots so Moji
+never reads its own English back in.
+"""
+import html
+import logging
+import sys
+
+from PyQt6.QtCore import Qt, QObject, pyqtSignal, QRect, QRectF, QTimer, QPoint
+from PyQt6.QtGui import QCursor
+from PyQt6.QtGui import QColor, QFont, QPainter, QFontMetricsF, QTextOption
+from PyQt6.QtWidgets import QWidget, QLabel, QVBoxLayout, QApplication
+
+from meikipop.config.config import config
+
+logger = logging.getLogger(__name__)
+
+GAP = 6
+MIN_FONT_PX = 10
+WINDOW_FLAGS = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool |
+                Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus)
+
+
+def physical_to_logical(rect: dict) -> QRect:
+    """Convert a screenshot (physical pixel) rect to Qt's logical coordinates."""
+    x, y, w, h = rect["left"], rect["top"], rect["width"], rect["height"]
+    for screen in QApplication.screens():
+        geo, ratio = screen.geometry(), screen.devicePixelRatio()
+        if geo.x() <= x < geo.x() + geo.width() * ratio and geo.y() <= y < geo.y() + geo.height() * ratio:
+            return QRect(int(geo.x() + (x - geo.x()) / ratio), int(geo.y() + (y - geo.y()) / ratio),
+                         int(w / ratio), int(h / ratio))
+    return QRect(x, y, w, h)
+
+
+def hide_from_screen_capture(widget: QWidget):
+    """Windows 10 2004+: keep this window out of screenshots (but visible to you)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        WDA_EXCLUDEFROMCAPTURE = 0x11
+        ctypes.windll.user32.SetWindowDisplayAffinity(int(widget.winId()), WDA_EXCLUDEFROMCAPTURE)
+    except Exception as e:
+        logger.warning(f"Could not hide translate overlay from capture: {e}")
+
+
+def _theme_colors(opaque=False):
+    bg = QColor(config.color_background)
+    bg.setAlpha(255 if opaque else config.background_opacity)  # in-place must fully cover the original
+    return bg, QColor(config.color_foreground), QColor(config.color_highlight_reading)
+
+
+class InPlaceOverlay(QWidget):
+    """Covers the whole translate area; paints each translation over its original text."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(WINDOW_FLAGS)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.blocks = []
+        self._capture_hidden = False
+
+    def show_blocks(self, area: dict, blocks: list):
+        self.blocks = blocks
+        geo = physical_to_logical(area)
+        if self.geometry() != geo:
+            self.setGeometry(geo)
+        self.show()
+        if not self._capture_hidden:
+            hide_from_screen_capture(self)
+            self._capture_hidden = True
+        self.update()
+
+    def _fit_font(self, text, rect: QRectF, base: QFont):
+        """Largest font (up to the configured size) whose wrapped text fits the rect."""
+        size = config.translate_font_size
+        font = QFont(base)
+        while size > MIN_FONT_PX:
+            font.setPixelSize(size)
+            needed = QFontMetricsF(font).boundingRect(rect, int(Qt.TextFlag.TextWordWrap), text)
+            if needed.height() <= rect.height() and needed.width() <= rect.width() + 1:
+                return font, rect
+            size -= 1
+        font.setPixelSize(MIN_FONT_PX)
+        needed = QFontMetricsF(font).boundingRect(rect, int(Qt.TextFlag.TextWordWrap), text)
+        return font, QRectF(rect.x(), rect.y(), rect.width(), max(rect.height(), needed.height()))
+
+    def paintEvent(self, event):
+        if not self.blocks:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        bg, fg, accent = _theme_colors(opaque=True)
+        base = QFont(config.font_family) if config.font_family else QFont()
+        W, H = self.width(), self.height()
+        pad = 3
+        option = QTextOption()
+        option.setWrapMode(QTextOption.WrapMode.WordWrap)
+        errors = [b.translated for b in self.blocks if b.translated.startswith("⚠")]
+        if errors:  # show problems as one banner at the top of the area, not squeezed into a label
+            banner_w = min(620, W - 20)
+            rect = QRectF((W - banner_w) / 2, 12, banner_w, 10)
+            font = QFont(base)
+            font.setPixelSize(max(config.translate_font_size - 2, 12))
+            inner = QFontMetricsF(font).boundingRect(QRectF(0, 0, banner_w - 24, 1000),
+                                                     int(Qt.TextFlag.TextWordWrap), errors[0])
+            rect.setHeight(inner.height() + 20)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(bg)
+            painter.drawRoundedRect(rect, 8, 8)
+            painter.setFont(font)
+            painter.setPen(QColor("#FFB4A8"))
+            painter.drawText(rect.adjusted(12, 10, -12, -10), errors[0], option)
+        for b in self.blocks:
+            if not b.translated or b.translated.startswith("⚠"):
+                continue
+            rect = QRectF(b.x * W - pad, b.y * H - pad, max(b.w * W, 40) + 2 * pad, b.h * H + 2 * pad)
+            inner = rect.adjusted(pad, pad, -pad, -pad)
+            font, inner = self._fit_font(b.translated, inner, base)
+            rect = inner.adjusted(-pad, -pad, pad, pad)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(bg)
+            painter.drawRoundedRect(rect, 4, 4)
+            painter.setFont(font)
+            painter.setPen(fg if not b.translated.startswith("⚠") else QColor("#FF8080"))
+            painter.drawText(inner, b.translated, option)
+        painter.end()
+
+
+class BoxOverlay(QWidget):
+    """One box with the whole translation, under (or above) the region."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(WINDOW_FLAGS)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.frame = QWidget(self)
+        self.label = QLabel(self.frame)
+        self.label.setWordWrap(True)
+        self.label.setTextFormat(Qt.TextFormat.RichText)
+        inner = QVBoxLayout(self.frame)
+        inner.setContentsMargins(12, 8, 12, 8)
+        inner.addWidget(self.label)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.frame)
+        self.apply_style()
+
+    def apply_style(self):
+        bg, _, accent = _theme_colors()
+        self.frame.setStyleSheet(
+            f"background-color: rgba({bg.red()},{bg.green()},{bg.blue()},{bg.alpha()});"
+            f"border-radius: 6px; border: 1px solid {accent.name()};")
+        self.label.setStyleSheet("border: none; background: transparent;")
+        font = QFont(config.font_family) if config.font_family else QFont()
+        font.setPixelSize(config.translate_font_size)
+        self.label.setFont(font)
+
+    def show_blocks(self, area: dict, blocks: list):
+        original = "\n".join(b.original for b in blocks)
+        translated = "\n".join(b.translated for b in blocks)
+        parts = []
+        if config.translate_show_original:
+            parts.append(f'<div style="color:{config.color_highlight_reading}; font-size:'
+                         f'{max(config.translate_font_size - 4, 10)}px;">'
+                         f'{html.escape(original).replace(chr(10), "<br>")}</div>')
+        parts.append(f'<div style="color:{config.color_foreground};">'
+                     f'{html.escape(translated).replace(chr(10), "<br>")}</div>')
+        self.label.setText("".join(parts))
+
+        region = physical_to_logical(area)
+        width = max(region.width(), 320)
+        self.setFixedWidth(width)
+        self.adjustSize()
+        height = self.sizeHint().height()
+        self.setFixedHeight(height)
+
+        screen = QApplication.screenAt(region.center()) or QApplication.primaryScreen()
+        bounds = screen.geometry()
+        x = min(max(region.left(), bounds.left()), bounds.right() - width)
+        y = region.bottom() + GAP
+        if y + height > bounds.bottom():  # no room below the region: put it above
+            y = max(region.top() - GAP - height, bounds.top())
+        self.move(x, y)
+        self.show()
+
+
+class ModeLabel(QWidget):
+    """Small pill in the top-right corner that says which mode Moji is in."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(WINDOW_FLAGS)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.label = QLabel(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.label)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self._timeout)
+        self._capture_hidden = False
+
+    def flash(self, text: str):
+        bg, fg, accent = _theme_colors(opaque=True)
+        self.label.setText(f'<span style="color:{accent.name()};">●</span>&nbsp; Moji · {html.escape(text)}')
+        self.label.setStyleSheet(
+            f"background: rgba({bg.red()},{bg.green()},{bg.blue()},235); color: {fg.name()};"
+            f"border: 1px solid {accent.name()}; border-radius: 12px; padding: 6px 14px; font-size: 13px;")
+        self.adjustSize()
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        geo = screen.availableGeometry()
+        self.move(geo.right() - self.width() - 16, geo.top() + 16)
+        self.show()
+        if not self._capture_hidden:
+            hide_from_screen_capture(self)
+            self._capture_hidden = True
+        if config.always_show_mode_label:
+            self.timer.stop()
+        else:
+            self.timer.start(2500)
+
+    def _timeout(self):
+        if not config.always_show_mode_label:
+            self.hide()
+
+
+class TranslateController(QObject):
+    """Glue between the worker thread, the overlays, hotkeys, the tray and hover lookups."""
+    toggle_requested = pyqtSignal()
+    region_requested = pyqtSignal()
+    cycle_requested = pyqtSignal()
+
+    def __init__(self, worker, shared_state=None):
+        super().__init__()
+        self.worker = worker
+        self.shared_state = shared_state
+        self.inplace = InPlaceOverlay()
+        self.box = BoxOverlay()
+        worker.signals.result.connect(self._on_result)
+        self.toggle_requested.connect(self.toggle)
+        self.region_requested.connect(self.select_region)
+        self.cycle_requested.connect(self.cycle_mode)
+        self.mode_label = ModeLabel()
+        self.on_state_changed = None  # set by the tray to refresh its checkmarks
+        self._hotkey_handles = []
+        self.register_hotkeys()
+
+    def hide_all(self):
+        self.inplace.hide()
+        self.box.hide()
+
+    def _use_box(self):
+        return config.translate_area == "region" and config.translate_display == "box"
+
+    def _on_result(self, area, blocks):
+        if not config.translate_enabled or not blocks:
+            self.hide_all()
+            return
+        if self._use_box():
+            self.inplace.hide()
+            self.box.show_blocks(area, blocks)
+        else:
+            self.box.hide()
+            self.inplace.show_blocks(area, blocks)
+
+    def toggle(self):
+        if not config.translate_enabled and config.translate_area == "region" and not config.translate_region:
+            if not self.select_region():
+                return
+        config.translate_enabled = not config.translate_enabled
+        config.save()
+        logger.info(f"Translate mode {'ON (hover lookups paused)' if config.translate_enabled else 'OFF'}")
+        self._after_change()
+        self.show_mode()
+
+    def mode_name(self) -> str:
+        if not config.translate_enabled:
+            return "Lookup"
+        if config.translate_area == "region":
+            return "Translating Region"
+        return f"Translating Screen {config.translate_area}"
+
+    def show_mode(self):
+        self.mode_label.flash(self.mode_name())
+
+    def cycle_mode(self):
+        """Lookup → Translate a dragged area → Translate the whole screen → Lookup."""
+        if not config.translate_enabled:
+            if not config.translate_region and not self.select_region():
+                return
+            config.translate_area = "region"
+            config.translate_enabled = True
+        elif config.translate_area == "region":
+            from meikipop.translate.worker import mss
+            with mss.mss() as sct:  # the screen your mouse is on
+                pos = QCursor.pos()
+                ratio = (QApplication.screenAt(pos) or QApplication.primaryScreen()).devicePixelRatio()
+                px, py = pos.x() * ratio, pos.y() * ratio
+                index = next((i for i, m in enumerate(sct.monitors) if i and m["left"] <= px < m["left"] + m["width"]
+                              and m["top"] <= py < m["top"] + m["height"]), 1)
+            config.translate_area = str(index)
+        else:
+            config.translate_enabled = False
+        config.save()
+        logger.info(f"Mode: {self.mode_name()}")
+        self._after_change()
+        self.show_mode()
+
+    def set_area(self, area: str):
+        """'region' or a screen number as a string."""
+        if area == "region" and not self.select_region():
+            return
+        config.translate_area = area
+        config.save()
+        self._after_change()
+
+    def select_region(self) -> bool:
+        from meikipop.gui.region_selector import RegionSelector
+        self.hide_all()
+        rect = RegionSelector.get_region()
+        if not rect:
+            return False
+        config.translate_region = f"{rect.x()},{rect.y()},{rect.width()},{rect.height()}"
+        config.translate_area = "region"
+        config.save()
+        logger.info(f"Translate region set to {config.translate_region}")
+        self._after_change()
+        return True
+
+    def _after_change(self):
+        self.worker.reset()
+        self.hide_all()
+        if not config.translate_enabled and self.shared_state:
+            # wake hover lookups back up
+            self.shared_state.screenshot_trigger_event.set()
+        if self.on_state_changed:
+            self.on_state_changed()
+
+    def reapply_settings(self):
+        self.box.apply_style()
+        if config.always_show_mode_label:
+            self.show_mode()
+        else:
+            self.mode_label.hide()
+        self.register_hotkeys()
+        self._after_change()
+
+    def register_hotkeys(self):
+        """Global hotkeys (Windows only for now; uses the same 'keyboard' library as the main hotkey)."""
+        try:
+            import keyboard
+        except ImportError:
+            return
+        for handle in self._hotkey_handles:
+            try:
+                keyboard.remove_hotkey(handle)
+            except (KeyError, ValueError):
+                pass
+        self._hotkey_handles = []
+        for combo, signal in ((config.translate_toggle_hotkey, self.toggle_requested),
+                              (config.translate_region_hotkey, self.region_requested),
+                              (config.mode_cycle_hotkey, self.cycle_requested)):
+            if combo.strip():
+                try:
+                    self._hotkey_handles.append(keyboard.add_hotkey(combo, signal.emit))
+                    logger.info(f"Translate hotkey registered: {combo}")
+                except Exception as e:
+                    logger.error(f"Could not register hotkey '{combo}': {e}")

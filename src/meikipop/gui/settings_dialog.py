@@ -1,16 +1,20 @@
 # meikipop/gui/settings_dialog.py
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QObject, QEvent
 from PyQt6.QtGui import QColor, QIcon, QFontDatabase
 from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
                              QSpinBox, QCheckBox, QPushButton, QColorDialog, QVBoxLayout, QHBoxLayout,
                              QGroupBox, QDialogButtonBox, QLabel, QSlider, QDoubleSpinBox,
-                             QTabWidget, QSizePolicy, QFontComboBox)
+                             QTabWidget, QSizePolicy, QFontComboBox, QLineEdit, QListWidget,
+                             QStackedWidget, QScrollArea, QFrame)
 
 from meikipop.dictionary.lookup import Lookup
-from meikipop.config.config import config, APP_NAME, IS_WINDOWS
+from meikipop.config.config import config, APP_NAME, APP_VERSION, BASED_ON, IS_WINDOWS
+from meikipop.gui.ui_theme import settings_stylesheet, THEME_CHOICES, display_name
 from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
 from meikipop.ocr.ocr import OcrProcessor
+import mss
+from meikipop.translate.engines import ENGINES, DeepL, GoogleCloud, GoogleFree, Offline, LocalAI, SOURCE_LANGUAGES, TARGET_LANGUAGES
 
 THEMES = {
     "Nazeka": {
@@ -61,13 +65,207 @@ THEMES = {
     "Custom": {}
 }
 
-LAYOUTS = {"Yomitan style": "yomitan", "Classic (compact)": "classic"}
+LAYOUTS = {"Yomitan Style": "yomitan", "Classic (Compact)": "classic"}
+
+
+# Plain-English help behind the (i) icon, only for settings most people wouldn't understand
+# Clear, plain-English wording. Code keeps its original label names; these replace them on screen.
+LABELS = {
+    # General
+    "App Theme": "Theme",
+    "Hotkey": "Lookup Hotkey",
+    "OCR Provider": "OCR Engine",
+    "Position Mode": "Popup Position",
+    "Compact Mode": "Compact Layout",
+    # Advanced
+    "Enable Auto Scan": "Enable Continuous Scanning",
+    "Only Scan on Mouse Move": "Scan Only on Mouse Movement",
+    "Scan Interval (Cooldown)": "Scan Interval",
+    "Show Popup without Hotkey": "Show Popup Without Hotkey",
+    # Popup content
+    "Show All Glosses": "Show All Definitions",
+    "Show Tags": "Show Usage Tags",
+    "Show Frequency": "Show Frequency Rank",
+    "Show Kanji Entries": "Show Kanji Entry",
+    "Show Examples": "Show Example Words",
+    # Popup appearance
+    "Preset": "Color Preset",
+    "Popup Layout": "Layout",
+    "Font Family": "Font",
+    "Font Size (Header)": "Headword Size",
+    "Font Size (Definitions)": "Definition Size",
+    "Foreground": "Text",
+    "Highlight Word": "Headword",
+    "Highlight Reading": "Reading",
+    # Translate
+    "Enable Translate Mode": "Translation Mode",
+    "Engine": "Translation Engine",
+    "From": "Source Language",
+    "To": "Target Language",
+    "Translate Area": "Capture Area",
+    "Show Translation": "Overlay Style",
+    "Hide When No Text": "Auto-Hide When Text Clears",
+    "Font Size": "Overlay Font Size",
+    "Check Every": "Refresh Interval",
+    "Select Region Hotkey": "Select Region Hotkey",
+    "Switch Mode Shortcut": "Mode Cycle Hotkey",
+    "Always Show Current Mode": "Always Show Mode Indicator",
+}
+GROUP_TITLES = {
+    "Moji": "Appearance",
+    "Core Settings": "Lookup",
+    "Popup Behavior": "Popup",
+    "Lookup Engine": "OCR",
+    "Auto Scan Mode": "Continuous Scanning",
+    "Vocab Entry Content": "Vocabulary",
+    "Kanji Entry Content": "Kanji",
+    "Colors": "Custom Colors",
+    "Translate Mode": "Translation",
+    "Translation Box": "Overlay && Hotkeys",
+}
+
+# Help behind the (i) icon, only where a setting isn't self-explanatory. Keyed by the displayed label.
+HELP = {
+    "OCR Engine": "The engine that recognizes text in screenshots.\n\n"
+                  "• Chrome Screen AI (recommended): most accurate on stylized game fonts. Runs locally.\n"
+                  "• Meiki OCR: fast, Japanese only. Runs locally.\n"
+                  "• Google Lens: highly accurate, but screenshots are sent to Google.",
+    "Popup Position": "Where the dictionary popup appears.\n\n"
+                      "• Above/Below Text: keeps the popup off the line you're reading. Recommended for games "
+                      "and visual novels.\n"
+                      "• Below, Beside or Diagonal to Cursor: follows the cursor and flips near screen edges.",
+    "Google Lens Compression": "Compresses screenshots before upload. Faster on slow connections at a slight "
+                               "cost in accuracy. Applies to Google Lens only.",
+    "Max Lookup Length": "Maximum number of characters scanned from the cursor when matching a word. "
+                         "Higher values match longer expressions. The default of 25 covers nearly everything.",
+    "Magpie Compatibility": "Enable only if you run games through the Magpie upscaler, so the popup aligns "
+                            "with the scaled image.",
+    "Enable Continuous Scanning": "Reads the screen continuously in the background so the popup appears instantly, "
+                           "at the cost of higher CPU usage.\n"
+                           "When off, the screen is only read while the lookup hotkey is held (recommended for games).",
+    "Scan Only on Mouse Movement": "Requires Continuous Scanning. Pauses scanning while the cursor is stationary "
+                                   "to reduce CPU usage. Text that changes while the cursor is still is picked up "
+                                   "on the next movement.",
+    "Scan Interval": "Requires Continuous Scanning. Minimum time between scans. Lower is more responsive; higher "
+                     "uses less CPU.",
+    "Show Popup Without Hotkey": "Requires Continuous Scanning. Shows the popup on hover alone, without holding "
+                                 "the lookup hotkey.",
+    "Show All Definitions": "Lists every definition instead of only the primary ones (Classic layout).",
+    "Show Deconjugation": "Shows how an inflected word was traced back to its dictionary form, "
+                          "e.g. 食べました: polite past of 食べる.",
+    "Translation Engine": "All options are free.\n\n"
+                          "• Google Translate: excellent quality, but rate-limited under heavy use. Custom Region only.\n"
+                          "• Microsoft Translator: comparable quality, more tolerant of volume. Suitable for full screens.\n"
+                          "• Offline: runs locally with no limits or internet connection. Downloads a ~100 MB model "
+                          "on first use. Lower quality.\n"
+                          "• DeepL / Google Cloud: your own API key (both include a free monthly allowance).",
+    "DeepL API Key": "Free keys are available at deepl.com/pro-api and end in ':fx'. Stored locally only.",
+    "Google Cloud API Key": "A Google Cloud key with the Cloud Translation API enabled. Stored locally only.",
+    "Enable Local AI Engine": "Adds Local AI to the Translation Engine list. It uses an AI model running in a "
+                              "separate app on this PC (Ollama or LM Studio) for the most natural translations, "
+                              "free and unlimited. Requires installing that app, downloading a model in it, and a "
+                              "capable graphics card.",
+    "Local AI Address": "The OpenAI-compatible endpoint of your local AI server.\n"
+                        "Ollama: http://localhost:11434/v1\nLM Studio: http://localhost:1234/v1",
+    "Local AI Model": "The model name as listed in your AI app, e.g. qwen2.5:7b. Qwen models perform "
+                      "especially well with Japanese, Chinese and Korean.",
+    "Capture Area": "Custom Region translates only a region you select (ideal for subtitles and dialogue boxes). "
+                    "A screen translates everything on that monitor.",
+    "Overlay Style": "Overlay on Text: each translation is drawn over its source text.\n"
+                     "Panel Below Region: the full translation appears in a panel beneath the region, leaving "
+                     "the original visible.",
+    "Show Original Text": "Displays the source text above the translation. Panel style only.",
+    "Refresh Interval": "How often the capture area is checked for new text. Lower is more responsive; higher "
+                        "uses less CPU.",
+    "Mode Cycle Hotkey": "Cycles between Lookup, Translating a Custom Region, and Translating the screen under "
+                         "the cursor. A brief indicator in the top-right corner shows the active mode.",
+    "Always Show Mode Indicator": "Keeps the mode indicator visible at all times instead of briefly after each "
+                                  "change. It is excluded from screenshots and recordings.",
+}
+
+
+class InfoIconPlacer(QObject):
+    """Keeps a small (i) icon just after a label's text."""
+
+    def eventFilter(self, label, event):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            icon = label.findChild(QLabel, "info")
+            if icon:
+                x = label.fontMetrics().horizontalAdvance(label.text()) + 6
+                icon.move(x, max((label.height() - icon.height()) // 2, 0))
+        return False
+
+
+def pretty_hotkey(combo: str) -> str:
+    """'ctrl+alt+t' -> 'Ctrl+Alt+T' (display only; settings are stored lowercase)."""
+    return "+".join(part.strip().capitalize() for part in combo.split("+")) if combo else ""
+
+
+class SidebarPages(QWidget):
+    """Windows 11-style navigation: a list of pages on the left, the page on the right."""
+
+    def __init__(self):
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        side = QWidget()
+        side.setObjectName("page")
+        side.setFixedWidth(200)
+        side_layout = QVBoxLayout(side)
+        side_layout.setContentsMargins(0, 18, 0, 0)
+        side_layout.setSpacing(6)
+        brand = QLabel(f"{APP_NAME}  <span style='font-size:13px; font-weight:400;'>文字</span>")
+        brand.setObjectName("brand")
+        side_layout.addWidget(brand)
+        self.sidebar = QListWidget()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        side_layout.addWidget(self.sidebar, 1)
+        self.stack = QStackedWidget()
+        divider = QFrame()
+        divider.setObjectName("divider")
+        divider.setFixedWidth(1)
+        layout.addWidget(side)
+        layout.addWidget(divider)
+        layout.addWidget(self.stack, 1)
+        self.sidebar.currentRowChanged.connect(self.stack.setCurrentIndex)
+
+    def addTab(self, widget, title):
+        page = QWidget()
+        page.setObjectName("page")
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(24, 18, 18, 8)
+        heading = QLabel(title)
+        heading.setObjectName("pageTitle")
+        page_layout.addWidget(heading)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        widget.setObjectName("scrollContent")
+        if widget.layout():
+            widget.layout().setContentsMargins(0, 0, 14, 12)
+            widget.layout().setSpacing(4)
+        scroll.setWidget(widget)
+        page_layout.addWidget(scroll, 1)
+        self.stack.addWidget(page)
+        self.sidebar.addItem(title)
+        if self.sidebar.count() == 1:
+            self.sidebar.setCurrentRow(0)
+
+    def setCurrentIndex(self, i):
+        self.sidebar.setCurrentRow(i)
+
+    def currentIndex(self):
+        return self.sidebar.currentRow()
 
 
 class SettingsDialog(QDialog):
     def __init__(self, ocr_processor: OcrProcessor, popup_window: Popup, input_loop: InputLoop, lookup: Lookup,
-                 tray_icon, parent=None):
+                 tray_icon, parent=None, translate_controller=None):
         super().__init__(parent)
+        self.translate_controller = translate_controller
         self.ocr_processor = ocr_processor
         self.popup_window = popup_window
         self.input_loop = input_loop
@@ -76,7 +274,7 @@ class SettingsDialog(QDialog):
 
         self.setWindowTitle(f"{APP_NAME} Settings")
         self.setWindowIcon(QIcon("icon.ico"))
-        self.setMinimumWidth(400)
+        self.setMinimumSize(900, 640)
 
         # Keep track of all form layouts to unify their spacing later
         self.form_layouts = []
@@ -85,7 +283,9 @@ class SettingsDialog(QDialog):
         main_layout = QVBoxLayout(self)
 
         # Create the Tab Widget
-        self.tabs = QTabWidget()
+        self.tabs = SidebarPages()
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
 
         # ==========================================
         # TAB 1: General
@@ -93,23 +293,58 @@ class SettingsDialog(QDialog):
         self.tab_general = QWidget()
         self.tab_general_layout = QVBoxLayout(self.tab_general)
 
+        # --- Group 0: Moji ---
+        app_group = QGroupBox("Moji")
+        app_layout = QFormLayout()
+        self.form_layouts.append(app_layout)
+        self.app_theme_combo = QComboBox()
+        self.app_theme_combo.addItems(THEME_CHOICES)
+        self.app_theme_combo.setCurrentText(config.app_theme)
+        self.app_theme_combo.setToolTip("Look of this window and the tray menu. 'System' follows Windows light/dark mode.")
+        self.app_theme_combo.currentTextChanged.connect(lambda name: self.setStyleSheet(settings_stylesheet(name)))
+        self._set_expanding(self.app_theme_combo)
+        app_layout.addRow("App Theme:", self.app_theme_combo)
+        app_group.setLayout(app_layout)
+        self.tab_general_layout.addWidget(app_group)
+
         # --- Group 1: Core Settings ---
+        # Advanced page (built alongside General, shown as its own page)
+        self.tab_advanced = QWidget()
+        self.tab_advanced_layout = QVBoxLayout(self.tab_advanced)
+        adv_group = QGroupBox("Lookup Engine")
+        adv_layout = QFormLayout()
+        self.form_layouts.append(adv_layout)
+
         core_group = QGroupBox("Core Settings")
         core_layout = QFormLayout()
         self.form_layouts.append(core_layout)
 
         self.hotkey_combo = QComboBox()
-        self.hotkey_combo.addItems(['ctrl', 'shift', 'alt', 'ctrl+shift', 'ctrl+alt', 'shift+alt', 'ctrl+shift+alt'])
-        self.hotkey_combo.setCurrentText(config.hotkey)
+        for key in ['ctrl', 'shift', 'alt', 'ctrl+shift', 'ctrl+alt', 'shift+alt', 'ctrl+shift+alt']:
+            self.hotkey_combo.addItem(pretty_hotkey(key), key)  # shown capitalized, stored lowercase
+        self.hotkey_combo.setCurrentIndex(max(self.hotkey_combo.findData(config.hotkey), 0))
         self._set_expanding(self.hotkey_combo)
         core_layout.addRow("Hotkey:", self.hotkey_combo)
 
         self.ocr_provider_combo = QComboBox()
-        self.ocr_provider_combo.addItems(self.ocr_processor.available_providers.keys())
-        self.ocr_provider_combo.setCurrentText(config.ocr_provider)
-        self.ocr_provider_combo.currentTextChanged.connect(self._update_glens_state)
+        for name in self.ocr_processor.available_providers.keys():
+            self.ocr_provider_combo.addItem(display_name(name), name)
+        self.ocr_provider_combo.setCurrentIndex(max(self.ocr_provider_combo.findData(config.ocr_provider), 0))
+        self.ocr_provider_combo.currentIndexChanged.connect(
+            lambda _: self._update_glens_state(self.ocr_provider_combo.currentData()))
         self._set_expanding(self.ocr_provider_combo)
-        core_layout.addRow("OCR Provider:", self.ocr_provider_combo)
+        ocr_row = QWidget()
+        ocr_row_layout = QHBoxLayout(ocr_row)
+        ocr_row_layout.setContentsMargins(0, 0, 0, 0)
+        ocr_row_layout.addWidget(self.ocr_provider_combo, 1)
+        self.ocr_recommended_label = QLabel("Recommended")
+        self.ocr_recommended_label.setObjectName("recommended")
+        ocr_row_layout.addWidget(self.ocr_recommended_label)
+        self.ocr_provider_combo.currentIndexChanged.connect(
+            lambda _: self.ocr_recommended_label.setVisible(
+                (self.ocr_provider_combo.currentData() or "").startswith("Chrome Screen AI")))
+        self.ocr_recommended_label.setVisible(config.ocr_provider.startswith("Chrome Screen AI"))
+        core_layout.addRow("OCR Provider:", ocr_row)
 
         # Google Lens specific option
         self.glens_compression_check_label = QLabel("Google Lens Compression:")
@@ -118,21 +353,23 @@ class SettingsDialog(QDialog):
         self.glens_compression_check.setToolTip(
             "Compresses screenshots before sending them to Google Lens\nSignificantly improves ocr latency on slow internet connections, but slightly worsens ocr accuracy and system load"
         )
-        core_layout.addRow(self.glens_compression_check_label, self.glens_compression_check)
+        adv_layout.addRow(self.glens_compression_check_label, self.glens_compression_check)
 
         self.max_lookup_spin = QSpinBox()
         self.max_lookup_spin.setRange(5, 100)
         self.max_lookup_spin.setValue(config.max_lookup_length)
-        core_layout.addRow("Max Lookup Length:", self.max_lookup_spin)
+        adv_layout.addRow("Max Lookup Length:", self.max_lookup_spin)
 
         if IS_WINDOWS:
             self.magpie_check = QCheckBox()
             self.magpie_check.setChecked(config.magpie_compatibility)
             self.magpie_check.setToolTip("Enable transformations for compatibility with Magpie game scaler.")
-            core_layout.addRow("Magpie Compatibility:", self.magpie_check)
+            adv_layout.addRow("Magpie Compatibility:", self.magpie_check)
 
         core_group.setLayout(core_layout)
         self.tab_general_layout.addWidget(core_group)
+        adv_group.setLayout(adv_layout)
+        self.tab_advanced_layout.addWidget(adv_group)
 
         # --- Group 2: Auto Scan Mode ---
         auto_group = QGroupBox("Auto Scan Mode")
@@ -170,7 +407,8 @@ class SettingsDialog(QDialog):
         auto_layout.addRow(self.auto_scan_no_hotkey_check_label, self.auto_scan_no_hotkey_check)
 
         auto_group.setLayout(auto_layout)
-        self.tab_general_layout.addWidget(auto_group)
+        self.tab_advanced_layout.addWidget(auto_group)
+        self.tab_advanced_layout.addStretch()
 
         # --- Group 3: Popup Behavior ---
         behavior_group = QGroupBox("Popup Behavior")
@@ -178,15 +416,15 @@ class SettingsDialog(QDialog):
         self.form_layouts.append(behavior_layout)
 
         self.popup_position_combo = QComboBox()
-        self.popup_position_combo.addItems(["Flip Both", "Flip Vertically", "Flip Horizontally", "Visual Novel Mode"])
         self.popup_mode_map = {
-            "Flip Both": "flip_both",
-            "Flip Vertically": "flip_vertically",
-            "Flip Horizontally": "flip_horizontally",
-            "Visual Novel Mode": "visual_novel_mode"
+            "Above/Below Text (Visual Novel)": "visual_novel_mode",
+            "Below Cursor": "flip_vertically",
+            "Beside Cursor": "flip_horizontally",
+            "Diagonal to Cursor": "flip_both",
         }
+        self.popup_position_combo.addItems(list(self.popup_mode_map.keys()))
         current_friendly_name = next(
-            (k for k, v in self.popup_mode_map.items() if v == config.popup_position_mode), "Flip Vertically"
+            (k for k, v in self.popup_mode_map.items() if v == config.popup_position_mode), "Above/Below Text (Visual Novel)"
         )
         self.popup_position_combo.setCurrentText(current_friendly_name)
         self._set_expanding(self.popup_position_combo)
@@ -277,7 +515,7 @@ class SettingsDialog(QDialog):
         self.layout_combo = QComboBox()
         self.layout_combo.addItems(LAYOUTS.keys())
         self.layout_combo.setCurrentText(
-            next((k for k, v in LAYOUTS.items() if v == config.popup_layout), "Yomitan style"))
+            next((k for k, v in LAYOUTS.items() if v == config.popup_layout), "Yomitan Style"))
         self._set_expanding(self.layout_combo)
         theme_layout.addRow("Popup Layout:", self.layout_combo)
 
@@ -348,17 +586,176 @@ class SettingsDialog(QDialog):
         self.tab_appearance_layout.addWidget(color_group)
         self.tab_appearance_layout.addStretch()
 
+        # ==========================================
+        # TAB 4: Translate
+        # ==========================================
+        self.tab_translate = QWidget()
+        tab_translate_layout = QVBoxLayout(self.tab_translate)
+
+        tr_group = QGroupBox("Translate Mode")
+        tr_layout = QFormLayout()
+        self.form_layouts.append(tr_layout)
+
+        self.translate_enabled_check = QCheckBox()
+        self.translate_enabled_check.setChecked(config.translate_enabled)
+        self.translate_enabled_check.setToolTip("Translates whatever text appears in the translate region")
+        tr_layout.addRow("Enable Translate Mode:", self.translate_enabled_check)
+
+        self.translate_engine_combo = QComboBox()
+        for name in ENGINES.keys():
+            self.translate_engine_combo.addItem(display_name(name), name)
+        self.translate_engine_combo.setCurrentIndex(max(self.translate_engine_combo.findData(config.translate_engine), 0))
+        self.translate_engine_combo.currentIndexChanged.connect(
+            lambda _: self._update_translate_key_state(self.translate_engine_combo.currentData()))
+        self._set_expanding(self.translate_engine_combo)
+        tr_layout.addRow("Engine:", self.translate_engine_combo)
+
+        self.deepl_key_label = QLabel("DeepL API Key:")
+        self.deepl_key_edit = QLineEdit(config.deepl_api_key)
+        self.deepl_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.deepl_key_edit.setPlaceholderText("Paste your own DeepL key")
+        tr_layout.addRow(self.deepl_key_label, self.deepl_key_edit)
+
+        self.gcloud_key_label = QLabel("Google Cloud API Key:")
+        self.gcloud_key_edit = QLineEdit(config.google_cloud_api_key)
+        self.gcloud_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.gcloud_key_edit.setPlaceholderText("Paste your own Google Cloud key")
+        tr_layout.addRow(self.gcloud_key_label, self.gcloud_key_edit)
+
+        # Local AI lives on the Advanced page: it needs extra setup and a capable GPU
+        local_group = QGroupBox("Local AI Translation")
+        local_layout = QFormLayout()
+        self.form_layouts.append(local_layout)
+        self.local_ai_enabled_check = QCheckBox()
+        self.local_ai_enabled_check.setChecked(config.local_ai_enabled)
+        self.local_ai_enabled_check.toggled.connect(self._update_local_ai_state)
+        local_layout.addRow("Enable Local AI Engine:", self.local_ai_enabled_check)
+        self.local_ai_url_label = QLabel("Local AI Address:")
+        self.local_ai_url_edit = QLineEdit(config.local_ai_url)
+        self.local_ai_url_edit.setPlaceholderText("http://localhost:11434/v1")
+        local_layout.addRow(self.local_ai_url_label, self.local_ai_url_edit)
+        self.local_ai_model_label = QLabel("Local AI Model:")
+        self.local_ai_model_edit = QLineEdit(config.local_ai_model)
+        self.local_ai_model_edit.setPlaceholderText("qwen2.5:7b")
+        local_layout.addRow(self.local_ai_model_label, self.local_ai_model_edit)
+        local_group.setLayout(local_layout)
+        self.tab_advanced_layout.insertWidget(self.tab_advanced_layout.count() - 1, local_group)
+
+        self.translate_source_combo = QComboBox()
+        self.translate_source_combo.addItems(SOURCE_LANGUAGES.keys())
+        self.translate_source_combo.setCurrentText(
+            next((k for k, v in SOURCE_LANGUAGES.items() if v == config.translate_source_lang), "Auto-detect"))
+        tr_layout.addRow("From:", self.translate_source_combo)
+
+        self.translate_target_combo = QComboBox()
+        self.translate_target_combo.addItems(TARGET_LANGUAGES.keys())
+        self.translate_target_combo.setCurrentText(
+            next((k for k, v in TARGET_LANGUAGES.items() if v == config.translate_target_lang), "English"))
+        tr_layout.addRow("To:", self.translate_target_combo)
+
+        self.translate_area_combo = QComboBox()
+        self.translate_area_combo.addItem("Custom Region", "region")
+        with mss.mss() as sct:
+            for i, mon in enumerate(sct.monitors[1:], start=1):
+                self.translate_area_combo.addItem(f"Screen {i} ({mon['width']}×{mon['height']})", str(i))
+        idx = self.translate_area_combo.findData(config.translate_area)
+        self.translate_area_combo.setCurrentIndex(max(idx, 0))
+        self.translate_area_combo.currentIndexChanged.connect(self._update_translate_display_state)
+        tr_layout.addRow("Translate Area:", self.translate_area_combo)
+
+        self.translate_display_combo = QComboBox()
+        self.translate_display_combo.addItem("Overlay on Text", "inplace")
+        self.translate_display_combo.addItem("Panel Below Region", "box")
+        self.translate_display_combo.setCurrentIndex(max(self.translate_display_combo.findData(config.translate_display), 0))
+        self.translate_display_label = QLabel("Show Translation:")
+        tr_layout.addRow(self.translate_display_label, self.translate_display_combo)
+
+        tr_group.setLayout(tr_layout)
+        tab_translate_layout.addWidget(tr_group)
+
+        tr_box_group = QGroupBox("Translation Box")
+        tr_box_layout = QFormLayout()
+        self.form_layouts.append(tr_box_layout)
+
+        self.translate_show_original_check = QCheckBox()
+        self.translate_show_original_check.setChecked(config.translate_show_original)
+        self.translate_show_original_check.setToolTip("Only for the 'one box' style")
+        tr_box_layout.addRow("Show Original Text:", self.translate_show_original_check)
+
+        self.translate_hide_empty_check = QCheckBox()
+        self.translate_hide_empty_check.setChecked(config.translate_hide_when_empty)
+        self.translate_hide_empty_check.setToolTip("Hide the box when the text disappears, e.g. between subtitles")
+        tr_box_layout.addRow("Hide When No Text:", self.translate_hide_empty_check)
+
+        self.translate_font_spin = QSpinBox()
+        self.translate_font_spin.setRange(10, 48)
+        self.translate_font_spin.setValue(config.translate_font_size)
+        tr_box_layout.addRow("Font Size:", self.translate_font_spin)
+
+        self.translate_interval_spin = QDoubleSpinBox()
+        self.translate_interval_spin.setRange(0.2, 5.0)
+        self.translate_interval_spin.setSingleStep(0.1)
+        self.translate_interval_spin.setSuffix(" s")
+        self.translate_interval_spin.setValue(config.translate_interval_seconds)
+        self.translate_interval_spin.setToolTip("How often the region is checked for new text")
+        tr_box_layout.addRow("Check Every:", self.translate_interval_spin)
+
+        self.translate_toggle_hotkey_edit = QLineEdit(pretty_hotkey(config.translate_toggle_hotkey))
+        self.translate_toggle_hotkey_edit.setToolTip("e.g. ctrl+alt+t (Windows only)")
+        tr_box_layout.addRow("Toggle Hotkey:", self.translate_toggle_hotkey_edit)
+
+        self.translate_region_hotkey_edit = QLineEdit(pretty_hotkey(config.translate_region_hotkey))
+        self.translate_region_hotkey_edit.setToolTip("e.g. ctrl+alt+r (Windows only)")
+        tr_box_layout.addRow("Select Region Hotkey:", self.translate_region_hotkey_edit)
+
+        self.mode_cycle_hotkey_edit = QLineEdit(pretty_hotkey(config.mode_cycle_hotkey))
+        tr_box_layout.addRow("Switch Mode Shortcut:", self.mode_cycle_hotkey_edit)
+
+        self.always_show_mode_check = QCheckBox()
+        self.always_show_mode_check.setChecked(config.always_show_mode_label)
+        tr_box_layout.addRow("Always Show Current Mode:", self.always_show_mode_check)
+
+        tr_box_group.setLayout(tr_box_layout)
+        tab_translate_layout.addWidget(tr_box_group)
+        tab_translate_layout.addStretch()
+
         # Add tabs to main layout
         self.tabs.addTab(self.tab_general, "General")
         self.tabs.addTab(self.tab_content, "Popup Content")
         self.tabs.addTab(self.tab_appearance, "Popup Appearance")
+        self.tabs.addTab(self.tab_translate, "Translate")
+        self.tabs.addTab(self.tab_advanced, "Advanced")
+
+        self.tab_about = QWidget()
+        about_layout = QVBoxLayout(self.tab_about)
+        about_group = QGroupBox(f"{APP_NAME} {APP_VERSION}")
+        about_inner = QVBoxLayout()
+        about_text = QLabel(
+            f"Screen OCR popup dictionary and translator for Japanese, Chinese and Korean.<br><br>"
+            f"Based on {BASED_ON} by rtr46 "
+            f"(<a href='https://github.com/rtr46/meikipop'>github.com/rtr46/meikipop</a>).<br>"
+            f"Licensed under the GNU General Public License v3.")
+        about_text.setWordWrap(True)
+        about_text.setOpenExternalLinks(True)
+        about_inner.addWidget(about_text)
+        about_group.setLayout(about_inner)
+        about_layout.addWidget(about_group)
+        about_layout.addStretch()
+        self.tabs.addTab(self.tab_about, "About")
         main_layout.addWidget(self.tabs)
 
         # Buttons
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.save_and_accept)
         buttons.rejected.connect(self.reject)
-        main_layout.addWidget(buttons)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName("primary")
+        button_bar = QWidget()
+        button_bar.setObjectName("page")
+        button_bar_layout = QHBoxLayout(button_bar)
+        button_bar_layout.setContentsMargins(24, 10, 18, 16)
+        button_bar_layout.addWidget(buttons)
+        main_layout.addWidget(button_bar)
+        self.setStyleSheet(settings_stylesheet(config.app_theme))
 
         # Calculate Layout Alignment
         self._finalize_layout_styling()
@@ -366,26 +763,105 @@ class SettingsDialog(QDialog):
         # Initialize UI States
         self._update_color_buttons()
         self._update_auto_scan_state(self.auto_scan_check.isChecked())
-        self._update_glens_state(self.ocr_provider_combo.currentText())
+        self._update_glens_state(self.ocr_provider_combo.currentData() or "")
         self._update_kanji_options_state(self.show_kanji_check.isChecked())
+        self._update_translate_key_state(self.translate_engine_combo.currentData())
+        self._update_translate_display_state()
+        self._update_local_ai_state(self.local_ai_enabled_check.isChecked())
+
+    def _update_local_ai_state(self, enabled):
+        """Local AI only appears in the Translation Engine list once enabled on the Advanced page."""
+        for w in (self.local_ai_url_label, self.local_ai_url_edit, self.local_ai_model_label, self.local_ai_model_edit):
+            w.setEnabled(enabled)
+        combo = self.translate_engine_combo
+        idx = combo.findData(LocalAI.NAME)
+        if enabled and idx == -1:
+            combo.addItem(display_name(LocalAI.NAME), LocalAI.NAME)
+        elif not enabled and idx != -1:
+            if combo.currentIndex() == idx:
+                combo.setCurrentIndex(combo.findData(Offline.NAME))
+            combo.removeItem(idx)
+
+    def _update_translate_display_state(self, *_):
+        # Whole-screen translation is always drawn on top of the text
+        is_region = self.translate_area_combo.currentData() == "region"
+        self.translate_display_combo.setEnabled(is_region)
+        if not is_region:
+            self.translate_display_combo.setCurrentIndex(0)
+        # Free Google can't keep up with a whole screen: grey it out there and use Offline instead
+        google_idx = self.translate_engine_combo.findData(GoogleFree.NAME)
+        item = self.translate_engine_combo.model().item(google_idx)
+        if item is not None:
+            item.setEnabled(is_region)
+            item.setToolTip("" if is_region else "Not available for Whole Screen (Google would block you). "
+                                                 "Use Offline, or your own DeepL / Google Cloud key.")
+        if not is_region and self.translate_engine_combo.currentData() == GoogleFree.NAME:
+            self.translate_engine_combo.setCurrentIndex(self.translate_engine_combo.findData(Offline.NAME))
+
+    def _update_translate_key_state(self, engine_name):
+        self.deepl_key_label.setVisible(engine_name == DeepL.NAME)
+        self.deepl_key_edit.setVisible(engine_name == DeepL.NAME)
+        self.gcloud_key_label.setVisible(engine_name == GoogleCloud.NAME)
+        self.gcloud_key_edit.setVisible(engine_name == GoogleCloud.NAME)
 
     def _set_expanding(self, widget):
         """Helper to let a widget expand horizontally"""
         widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def _finalize_layout_styling(self):
-        """ Sets all label columns to that width to align the controls perfectly"""
-        max_label_width = 0
-
-        # Pass 1: Measure largest label
+    def _apply_wording(self):
+        """Swap in the friendlier labels and group titles."""
         for layout in self.form_layouts:
             for i in range(layout.rowCount()):
                 item = layout.itemAt(i, QFormLayout.ItemRole.LabelRole)
-                if item and item.widget():
-                    max_label_width = max(max_label_width, item.widget().sizeHint().width())
+                label = item.widget() if item else None
+                if isinstance(label, QLabel):
+                    key = label.text().rstrip(":").strip()
+                    if key in LABELS:
+                        label.setText(LABELS[key] + ":")
+        for group in self.findChildren(QGroupBox):
+            if group.title() in GROUP_TITLES:
+                group.setTitle(GROUP_TITLES[group.title()])
 
-        # Add a little padding to be safe
-        max_label_width += 5
+    def _add_info_icons(self):
+        self._apply_wording()
+        self._info_placer = InfoIconPlacer(self)
+        for layout in self.form_layouts:
+            for i in range(layout.rowCount()):
+                item = layout.itemAt(i, QFormLayout.ItemRole.LabelRole)
+                label = item.widget() if item else None
+                if not isinstance(label, QLabel):
+                    continue
+                text = HELP.get(label.text().rstrip(":").strip())
+                if not text:
+                    continue
+                icon = QLabel("i", label)
+                icon.setObjectName("info")
+                icon.setFixedSize(16, 16)
+                icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                icon.setToolTip(text)
+                icon.setCursor(Qt.CursorShape.WhatsThisCursor)
+                label.setToolTip(text)
+                label.installEventFilter(self._info_placer)
+
+    def _finalize_layout_styling(self):
+        """ Sets all label columns to that width to align the controls perfectly"""
+        self._add_info_icons()
+        # Pass 1: measure the longest label on each page, so every page lines up on its own
+        pages = [self.tab_general, self.tab_content, self.tab_appearance, self.tab_translate, self.tab_advanced]
+
+        def page_of(layout):
+            w = layout.parentWidget()
+            return next((p for p in pages if w is p or p.isAncestorOf(w)), None)
+
+        widths = {}
+        for layout in self.form_layouts:
+            page = page_of(layout)
+            for i in range(layout.rowCount()):
+                item = layout.itemAt(i, QFormLayout.ItemRole.LabelRole)
+                if item and item.widget():
+                    # Room for the (i) icon after the text, plus a little padding
+                    has_icon = item.widget().findChild(QLabel, "info") is not None
+                    widths[page] = max(widths.get(page, 0), item.widget().sizeHint().width() + (26 if has_icon else 8))
 
         # Pass 2: Apply width and standard styling
         for layout in self.form_layouts:
@@ -397,7 +873,7 @@ class SettingsDialog(QDialog):
             for i in range(layout.rowCount()):
                 item = layout.itemAt(i, QFormLayout.ItemRole.LabelRole)
                 if item and item.widget():
-                    item.widget().setMinimumWidth(max_label_width)
+                    item.widget().setMinimumWidth(widths.get(page_of(layout), 0))
 
     def _update_auto_scan_state(self, is_checked):
         """Grays out auto scan options if the main toggle is off."""
@@ -449,12 +925,12 @@ class SettingsDialog(QDialog):
 
     def save_and_accept(self):
         # Update OCR Provider
-        selected_provider = self.ocr_provider_combo.currentText()
+        selected_provider = self.ocr_provider_combo.currentData()
         if selected_provider != config.ocr_provider:
             self.ocr_processor.switch_provider(selected_provider)
 
         # Update all other config values
-        config.hotkey = self.hotkey_combo.currentText()
+        config.hotkey = self.hotkey_combo.currentData()
         config.glens_low_bandwidth = self.glens_compression_check.isChecked()
         config.max_lookup_length = self.max_lookup_spin.value()
         config.auto_scan_mode = self.auto_scan_check.isChecked()
@@ -482,12 +958,40 @@ class SettingsDialog(QDialog):
         config.font_family = self.font_family_combo.currentFont().family()
         config.font_size_header = self.font_size_header_spin.value()
         config.font_size_definitions = self.font_size_def_spin.value()
+
+        config.app_theme = self.app_theme_combo.currentText()
+        config.translate_enabled = self.translate_enabled_check.isChecked()
+        config.translate_engine = self.translate_engine_combo.currentData()
+        config.deepl_api_key = self.deepl_key_edit.text().strip()
+        config.google_cloud_api_key = self.gcloud_key_edit.text().strip()
+        config.local_ai_enabled = self.local_ai_enabled_check.isChecked()
+        config.local_ai_url = self.local_ai_url_edit.text().strip() or "http://localhost:11434/v1"
+        config.local_ai_model = self.local_ai_model_edit.text().strip() or "qwen2.5:7b"
+        config.translate_source_lang = SOURCE_LANGUAGES.get(self.translate_source_combo.currentText(), "auto")
+        config.translate_target_lang = TARGET_LANGUAGES.get(self.translate_target_combo.currentText(), "en")
+        new_area = self.translate_area_combo.currentData()
+        if new_area == "region" and not config.translate_region and self.translate_controller:
+            self.translate_controller.select_region()
+        config.translate_area = new_area
+        config.translate_display = self.translate_display_combo.currentData()
+        config.translate_show_original = self.translate_show_original_check.isChecked()
+        config.translate_hide_when_empty = self.translate_hide_empty_check.isChecked()
+        config.translate_font_size = self.translate_font_spin.value()
+        config.translate_interval_seconds = self.translate_interval_spin.value()
+        config.translate_toggle_hotkey = self.translate_toggle_hotkey_edit.text().strip().lower()
+        config.translate_region_hotkey = self.translate_region_hotkey_edit.text().strip().lower()
+        config.mode_cycle_hotkey = self.mode_cycle_hotkey_edit.text().strip().lower()
+        config.always_show_mode_label = self.always_show_mode_check.isChecked()
         config.save()
 
         # Tell the live components to re-apply settings
         self.input_loop.reapply_settings()
         self.popup_window.reapply_settings()
         self.tray_icon.reapply_settings()
+        if self.translate_controller:
+            self.translate_controller.reapply_settings()
+            if hasattr(self.tray_icon, '_refresh_translate_check'):
+                self.tray_icon._refresh_translate_check()
         self.ocr_processor.shared_state.screenshot_trigger_event.set()
 
         self.accept()

@@ -1,0 +1,210 @@
+# meikipop/gui/ui_theme.py
+"""Look and feel for Moji's own windows (Settings, tray menu).
+
+Only these windows are styled here; the lookup popup and translate overlays have their
+own themes, so nothing here leaks into them.
+"""
+import os
+import sys
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QGuiApplication
+
+from meikipop.utils.paths import paths
+
+# Each theme: window background, card surface, input field, border, text, muted text, accent, accent text
+APP_THEMES = {
+    "Light":     dict(bg="#F5F5F7", surface="#FFFFFF", field="#FFFFFF", border="#E2E2E7", text="#1C1C1F",
+                      muted="#6E6E78", accent="#2F6FEB", on_accent="#FFFFFF", hover="#ECECF1"),
+    "Dark":      dict(bg="#1B1B1E", surface="#242428", field="#2C2C31", border="#36363C", text="#ECECEF",
+                      muted="#A1A1AA", accent="#5B8DEF", on_accent="#FFFFFF", hover="#303036"),
+    "OLED Dark": dict(bg="#000000", surface="#0B0B0C", field="#121214", border="#202024", text="#E8E8EA",
+                      muted="#8D8D95", accent="#5B8DEF", on_accent="#FFFFFF", hover="#17171A"),
+    # Subtle, creative ones: same clarity, just a different mood
+    "Sakura":    dict(bg="#FAF6F6", surface="#FFFFFF", field="#FFFFFF", border="#EEE2E3", text="#2A2224",
+                      muted="#7D6B6E", accent="#C2577A", on_accent="#FFFFFF", hover="#F5ECED"),
+    "Midnight":  dict(bg="#10141D", surface="#171C28", field="#1D2331", border="#262E3F", text="#E5E9F2",
+                      muted="#95A0B6", accent="#8291F7", on_accent="#0E1220", hover="#202838"),
+    "Sumi":      dict(bg="#1A1917", surface="#23221F", field="#2A2925", border="#35332E", text="#EEEAE2",
+                      muted="#A8A196", accent="#E0663F", on_accent="#FFFFFF", hover="#2E2C28"),
+}
+THEME_CHOICES = ["System"] + list(APP_THEMES.keys())
+
+# Nicer, title-cased names for things whose internal names are stored in settings
+DISPLAY_NAMES = {
+    "meikiocr (local)": "Meiki OCR (Local)",
+    "Google Lens (remote)": "Google Lens (Online)",
+    "Chrome Screen AI (local)": "Chrome Screen AI (Local)",
+    "mida + VOCR6 (local)": "Mida + VOCR6 (Local)",
+    "owocr (Websocket)": "OWOCR (WebSocket)",
+    "Google Translate (free, no key)": "Google Translate (Free, No Key)",
+    "Offline (free, on this PC)": "Offline (Free, Local)",
+    "Microsoft Translator (free, no key)": "Microsoft Translator (Free, No Key)",
+    "Local AI (Ollama / LM Studio)": "Local AI (Ollama / LM Studio)",
+    "DeepL (your API key)": "DeepL (Your API Key)",
+    "Google Cloud (your API key)": "Google Cloud (Your API Key)",
+}
+
+
+def display_name(name: str) -> str:
+    return DISPLAY_NAMES.get(name, name)
+
+
+def resolve_theme(name: str) -> dict:
+    if name == "System" or name not in APP_THEMES:
+        scheme = QGuiApplication.styleHints().colorScheme()
+        name = "Dark" if scheme == Qt.ColorScheme.Dark else "Light"
+    return APP_THEMES[name]
+
+
+def _icon_dir(t: dict) -> str:
+    """Small SVG icons (arrows, switches) drawn in the theme's colours, cached on disk."""
+    d = os.path.join(paths.cache_dir, "ui", t["accent"].lstrip("#") + t["muted"].lstrip("#") + t["field"].lstrip("#"))
+    if os.path.exists(os.path.join(d, "done")):
+        return d.replace("\\", "/")
+    os.makedirs(d, exist_ok=True)
+    m, a, f, b = t["muted"], t["accent"], t["field"], t["border"]
+    icons = {
+        "down.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">'
+                    f'<path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="{m}" stroke-width="1.6" '
+                    f'stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        "up.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">'
+                  f'<path d="M2.5 7.5 6 4l3.5 3.5" fill="none" stroke="{m}" stroke-width="1.6" '
+                  f'stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        "switch_off.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="38" height="22" viewBox="0 0 38 22">'
+                          f'<rect x="1" y="1" width="36" height="20" rx="10" fill="{f}" stroke="{m}" stroke-width="1.2"/>'
+                          f'<circle cx="11" cy="11" r="6" fill="{m}"/></svg>',
+        "switch_on.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="38" height="22" viewBox="0 0 38 22">'
+                         f'<rect x="1" y="1" width="36" height="20" rx="10" fill="{a}" stroke="{a}" stroke-width="1.2"/>'
+                         f'<circle cx="27" cy="11" r="6.5" fill="#FFFFFF"/></svg>',
+        "switch_disabled.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="38" height="22" viewBox="0 0 38 22">'
+                               f'<rect x="1" y="1" width="36" height="20" rx="10" fill="{f}" stroke="{b}" stroke-width="1.2"/>'
+                               f'<circle cx="11" cy="11" r="6" fill="{b}"/></svg>',
+    }
+    for name, svg in icons.items():
+        with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
+            fh.write(svg)
+    open(os.path.join(d, "done"), "w").close()
+    return d.replace("\\", "/")
+
+
+def settings_stylesheet(theme_name: str) -> str:
+    t = resolve_theme(theme_name)
+    icons = _icon_dir(t)
+    font = '"Segoe UI Variable Text", "Segoe UI", "Noto Sans", sans-serif' if sys.platform == "win32" \
+        else '"Noto Sans", "Helvetica Neue", sans-serif'
+    return f"""
+    QDialog, QWidget#page, QScrollArea, QWidget#scrollContent {{
+        background: {t['bg']}; color: {t['text']}; font-family: {font}; font-size: 13px;
+    }}
+    QLabel {{ color: {t['text']}; background: transparent; }}
+    QLabel#brand {{ font-size: 17px; font-weight: 700; padding: 0 0 8px 22px; }}
+    QLabel#pageTitle {{ font-size: 22px; font-weight: 600; padding: 2px 0 6px 2px; }}
+    QLabel#muted {{ color: {t['muted']}; }}
+    QLabel#info {{
+        color: {t['muted']}; border: 1px solid {t['muted']}; border-radius: 8px;
+        font-size: 10px; font-weight: 700; font-family: Georgia, serif; font-style: italic;
+    }}
+    QLabel#info:hover {{ color: {t['accent']}; border-color: {t['accent']}; }}
+    QLabel#recommended {{ color: #3B82F6; font-size: 11px; font-weight: 600; }}
+
+    /* Sidebar */
+    QListWidget#sidebar {{
+        background: {t['bg']}; border: none; outline: none; padding: 6px 0; font-size: 13px;
+    }}
+    QListWidget#sidebar::item {{
+        color: {t['text']}; padding: 9px 14px; margin: 2px 8px; border-radius: 7px;
+    }}
+    QListWidget#sidebar::item:hover {{ background: {t['hover']}; }}
+    QListWidget#sidebar::item:selected {{
+        background: {t['surface']}; color: {t['text']}; border-left: 3px solid {t['accent']}; font-weight: 600;
+    }}
+    QFrame#divider {{ background: {t['border']}; max-width: 1px; }}
+
+    /* Cards */
+    QGroupBox {{
+        background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 10px;
+        margin-top: 30px; padding: 14px 16px 12px 16px; font-weight: 600;
+    }}
+    QGroupBox::title {{
+        subcontrol-origin: margin; subcontrol-position: top left; left: 4px; top: 6px;
+        color: {t['text']}; font-size: 13px;
+    }}
+    QGroupBox QLabel {{ font-weight: 400; }}
+
+    /* Inputs */
+    QComboBox, QFontComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{
+        background: {t['field']}; color: {t['text']}; border: 1px solid {t['border']};
+        border-radius: 7px; padding: 5px 10px; min-height: 20px; font-weight: 400;
+        selection-background-color: {t['accent']}; selection-color: {t['on_accent']};
+    }}
+    QComboBox:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{ border-color: {t['muted']}; }}
+    QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {t['accent']}; }}
+    QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
+        color: {t['muted']}; background: {t['bg']};
+    }}
+    QComboBox::drop-down {{ border: none; width: 26px; }}
+    QComboBox::down-arrow {{ image: url({icons}/down.svg); width: 12px; height: 12px; }}
+    QComboBox QAbstractItemView {{
+        background: {t['surface']}; color: {t['text']}; border: 1px solid {t['border']};
+        border-radius: 8px; padding: 4px; outline: none;
+        selection-background-color: {t['hover']}; selection-color: {t['text']};
+    }}
+    QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {{
+        border: none; width: 20px; background: transparent;
+    }}
+    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url({icons}/up.svg); width: 10px; height: 10px; }}
+    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url({icons}/down.svg); width: 10px; height: 10px; }}
+
+    /* Switches instead of tick boxes */
+    QCheckBox {{ spacing: 8px; background: transparent; font-weight: 400; }}
+    QCheckBox::indicator {{ width: 38px; height: 22px; }}
+    QCheckBox::indicator:unchecked {{ image: url({icons}/switch_off.svg); }}
+    QCheckBox::indicator:checked {{ image: url({icons}/switch_on.svg); }}
+    QCheckBox::indicator:disabled {{ image: url({icons}/switch_disabled.svg); }}
+
+    /* Slider */
+    QSlider::groove:horizontal {{ height: 4px; background: {t['border']}; border-radius: 2px; }}
+    QSlider::sub-page:horizontal {{ background: {t['accent']}; border-radius: 2px; }}
+    QSlider::handle:horizontal {{
+        background: #FFFFFF; border: 2px solid {t['accent']}; width: 14px; height: 14px;
+        margin: -7px 0; border-radius: 9px;
+    }}
+
+    /* Buttons */
+    QPushButton {{
+        background: {t['field']}; color: {t['text']}; border: 1px solid {t['border']};
+        border-radius: 7px; padding: 6px 16px; min-height: 20px; font-weight: 400;
+    }}
+    QPushButton:hover {{ background: {t['hover']}; }}
+    QPushButton:pressed {{ border-color: {t['accent']}; }}
+    QPushButton#primary {{
+        background: {t['accent']}; color: {t['on_accent']}; border: 1px solid {t['accent']}; font-weight: 600;
+    }}
+    QPushButton#primary:hover {{ background: {t['accent']}; border-color: {t['text']}; }}
+
+    /* Scrollbars */
+    QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+    QScrollBar::handle:vertical {{ background: {t['border']}; border-radius: 4px; min-height: 30px; }}
+    QScrollBar::handle:vertical:hover {{ background: {t['muted']}; }}
+    QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{
+        background: none; height: 0;
+    }}
+    QToolTip {{ background: {t['surface']}; color: {t['text']}; border: 1px solid {t['border']}; padding: 5px 8px; }}
+    """
+
+
+def menu_stylesheet(theme_name: str) -> str:
+    t = resolve_theme(theme_name)
+    return f"""
+    QMenu {{
+        background: {t['surface']}; color: {t['text']}; border: 1px solid {t['border']};
+        border-radius: 10px; padding: 6px; font-size: 13px;
+    }}
+    QMenu::item {{ padding: 7px 28px 7px 14px; border-radius: 6px; background: transparent; }}
+    QMenu::item:selected {{ background: {t['hover']}; }}
+    QMenu::item:disabled {{ color: {t['muted']}; }}
+    QMenu::separator {{ height: 1px; background: {t['border']}; margin: 5px 8px; }}
+    QMenu::indicator {{ width: 14px; height: 14px; margin-left: 6px; }}
+    QMenu::right-arrow {{ width: 10px; height: 10px; }}
+    """

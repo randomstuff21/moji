@@ -49,6 +49,8 @@ class ScreenManager(threading.Thread):
                 self.shared_state.screenshot_trigger_event.wait()
                 self.shared_state.screenshot_trigger_event.clear()
                 if not self.shared_state.running: break
+                if config.translate_enabled:
+                    continue  # hover lookups are paused while translate mode is on
                 logger.debug("Screenshot: Triggered!")
 
                 # prevent multiple ocr runs during auto_scan_interval_seconds

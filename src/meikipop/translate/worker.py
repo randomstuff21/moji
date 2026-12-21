@@ -1,0 +1,256 @@
+# meikipop/translate/worker.py
+"""Background loop for translate mode.
+
+Every few hundred milliseconds it screenshots the translate area (a dragged region or a
+whole screen). When the picture changes it runs OCR, works out which bits of text are new
+(ignoring small OCR jitter), translates only those, and sends the result to the overlay.
+"""
+import difflib
+import logging
+import re
+import threading
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
+
+from PIL import Image
+from PyQt6.QtCore import QObject, pyqtSignal
+
+from meikipop.config.config import config, IS_WAYLAND
+from meikipop.translate.engines import get_engine, TranslationError, RateLimited, ModelNotReady, \
+    GoogleFree, Offline, LocalAI
+from meikipop.dictionary.lookup import normalize_long_vowels
+
+if IS_WAYLAND:
+    from meikipop.screenshot import wayland_mss_shim
+    mss = wayland_mss_shim.MSSModuleShim()
+else:
+    import mss
+
+logger = logging.getLogger(__name__)
+
+MAX_JITTER = 0.15  # up to 15% of characters (at least 1) may differ and still count as the same text
+CACHE_SIZE = 500
+MIN_REQUEST_GAP = 1.5      # seconds between two translation requests, at most
+BACKOFF_START = 30         # first pause after a "too many requests" answer, doubling up to BACKOFF_MAX
+BACKOFF_MAX = 300
+CJK = r'\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef'
+
+
+@dataclass
+class TranslatedBlock:
+    original: str
+    translated: str
+    # position inside the area, as fractions 0..1 (left, top, width, height)
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+class TranslateSignals(QObject):
+    # area rect (physical pixels: left, top, width, height) and list of TranslatedBlock.
+    # An empty list means "hide".
+    result = pyqtSignal(dict, list)
+    error = pyqtSignal(str)
+
+
+def parse_region(value: str):
+    try:
+        x, y, w, h = (int(v) for v in value.split(","))
+        if w > 5 and h > 5:
+            return {"left": x, "top": y, "width": w, "height": h}
+    except (ValueError, AttributeError):
+        pass
+    return None
+
+
+def get_translate_area():
+    """The rect to translate: the dragged region, or a whole screen."""
+    if config.translate_area == "region":
+        return parse_region(config.translate_region)
+    try:
+        with mss.mss() as sct:
+            mon = sct.monitors[int(config.translate_area)]
+            return {k: mon[k] for k in ("left", "top", "width", "height")}
+    except (ValueError, IndexError):
+        return None
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _clean(text: str) -> str:
+    """Fix OCR'd long-vowel dashes and join line breaks (no space between CJK characters)."""
+    text = normalize_long_vowels(text)
+    text = re.sub(rf'(?<=[{CJK}])\s*\n\s*(?=[{CJK}])', '', text.strip())
+    return re.sub(r'\s*\n\s*', ' ', text)
+
+
+def _same_text(a: str, b: str) -> bool:
+    """True if two OCR reads are the same text with a little jitter."""
+    a, b = _compact(a), _compact(b)
+    if a == b:
+        return True
+    ops = difflib.SequenceMatcher(None, a, b).get_opcodes()
+    changed = sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal")
+    return changed <= max(1, int(MAX_JITTER * max(len(a), len(b)))) and min(len(a), len(b)) >= 3
+
+
+def _overlaps(a: TranslatedBlock, x, y, w, h) -> bool:
+    return not (a.x + a.w < x or x + w < a.x or a.y + a.h < y or y + h < a.y)
+
+
+class TranslateWorker(threading.Thread):
+    def __init__(self, shared_state, ocr_processor):
+        super().__init__(daemon=True, name="TranslateWorker")
+        self.shared_state = shared_state
+        self.ocr_processor = ocr_processor
+        self.signals = TranslateSignals()
+        self.cache = OrderedDict()
+        self.reset()
+
+    def reset(self):
+        """Forget what's on screen, so the next scan translates again."""
+        self.last_raw = None
+        self.last_found = None
+        self.pending_signature = None
+        self.blocks = []
+        self.empty_since = None
+        self.last_request_time = 0.0
+        self.blocked_until = 0.0
+        self.backoff = 0
+
+    def run(self):
+        logger.debug("Translate thread started.")
+        while self.shared_state.running:
+            try:
+                area = get_translate_area() if (config.translate_enabled and config.is_enabled) else None
+                if not area:
+                    time.sleep(0.3)
+                    continue
+                self._tick(area)
+            except Exception:
+                logger.exception("Error in translate loop. Continuing...")
+                time.sleep(1)
+            time.sleep(max(config.translate_interval_seconds, 0.2))
+
+    def _read_area(self, area):
+        """OCR the area; reuse the last result when the picture hasn't changed."""
+        with mss.mss() as sct:
+            shot = sct.grab(area)
+        if shot.raw == self.last_raw and self.last_found is not None:
+            return self.last_found
+        self.last_raw = shot.raw
+        img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        with self.ocr_processor.ocr_lock:
+            backend = self.ocr_processor.ocr_backend
+            paragraphs = backend.scan(img) if backend else None
+        if paragraphs is None:
+            return None
+        found = []
+        for p in paragraphs:
+            text = _clean(p.full_text)
+            if not _compact(text):
+                continue
+            b = p.box
+            found.append((text, b.center_x - b.width / 2, b.center_y - b.height / 2, b.width, b.height))
+        found.sort(key=lambda f: (round(f[2], 2), f[1]))
+        self.last_found = found
+        return found
+
+    def _tick(self, area):
+        now = time.perf_counter()
+        if now < self.blocked_until:
+            return  # paused after "too many requests"; the overlay already says so
+        found = self._read_area(area)
+        if found is None:
+            return
+
+        if not found:
+            if self.blocks and config.translate_hide_when_empty:
+                self.empty_since = self.empty_since or time.perf_counter()
+                if time.perf_counter() - self.empty_since > 1.0:
+                    self.blocks = []
+                    self.signals.result.emit(area, [])
+            return
+        self.empty_since = None
+
+        # Wait until the text has stopped changing (e.g. visual novel text that types itself out),
+        # so we translate the finished line once instead of every half-written version
+        signature = "|".join(_compact(f[0]) for f in found)
+        if signature != self.pending_signature:
+            self.pending_signature = signature
+            return
+
+        # Reuse translations for text that's (almost) the same as last time, in the same place
+        new_blocks, to_translate = [], []
+        for text, x, y, w, h in found:
+            match = next((b for b in self.blocks if b.translated and not b.translated.startswith("⚠")
+                          and _overlaps(b, x, y, w, h) and _same_text(text, b.original)), None)
+            if match:
+                new_blocks.append(TranslatedBlock(match.original, match.translated, x, y, w, h))
+            else:
+                block = TranslatedBlock(text, "", x, y, w, h)
+                new_blocks.append(block)
+                to_translate.append(block)
+
+        unchanged = not to_translate and len(new_blocks) == len(self.blocks)
+        if to_translate:
+            wait = MIN_REQUEST_GAP - (time.perf_counter() - self.last_request_time)
+            if wait > 0:
+                time.sleep(wait)
+            logger.info(f"Translate: {len(to_translate)} new text block(s), sent as one request")
+            for block, translated in zip(to_translate, self._translate([b.original for b in to_translate])):
+                block.translated = translated
+        self.blocks = new_blocks
+        if not unchanged:
+            self.signals.result.emit(area, list(new_blocks))
+
+    @staticmethod
+    def effective_engine():
+        """Free Google can't keep up with a whole screen, so whole-screen mode uses the offline engine."""
+        if config.translate_area != "region" and config.translate_engine == GoogleFree.NAME:
+            return Offline.NAME
+        if config.translate_engine == LocalAI.NAME and not config.local_ai_enabled:
+            return Offline.NAME
+        return config.translate_engine
+
+    def _translate(self, texts):
+        engine_name, src, tgt = self.effective_engine(), config.translate_source_lang, config.translate_target_lang
+        keys = [(engine_name, src, tgt, t) for t in texts]
+        missing = [t for k, t in zip(keys, texts) if k not in self.cache]
+        if missing:
+            api_key = {"DeepL (your API key)": config.deepl_api_key,
+                       "Google Cloud (your API key)": config.google_cloud_api_key}.get(engine_name, "")
+            self.last_request_time = time.perf_counter()
+            try:
+                results = get_engine(engine_name).translate_batch(missing, src, tgt, api_key)
+                self.backoff = 0
+            except ModelNotReady as e:
+                # First use: the offline model is downloading. Check again shortly.
+                self.blocked_until = time.perf_counter() + 2
+                self.pending_signature = None
+                return [f"⚠ {e}"] + [""] * (len(texts) - 1)
+            except RateLimited as e:
+                # Back off instead of hammering the service (which only makes the block last longer)
+                self.backoff = min(max(BACKOFF_START, self.backoff * 2), BACKOFF_MAX)
+                self.blocked_until = time.perf_counter() + self.backoff
+                self.pending_signature = None
+                msg = (f"{e}. Pausing for {self.backoff}s, then trying again. "
+                       f"Tip: a smaller box or a DeepL key avoids this.")
+                logger.warning(msg)
+                self.signals.error.emit(msg)
+                return [f"⚠ {msg}"] + [""] * (len(texts) - 1)
+            except TranslationError as e:
+                logger.error(str(e))
+                self.signals.error.emit(str(e))
+                self.blocked_until = time.perf_counter() + 10
+                self.pending_signature = None
+                return [f"⚠ {e}"] + [""] * (len(texts) - 1)
+            for t, r in zip(missing, results):
+                self.cache[(engine_name, src, tgt, t)] = r
+            while len(self.cache) > CACHE_SIZE:
+                self.cache.popitem(last=False)
+        return [self.cache.get(k, "") for k in keys]

@@ -40,7 +40,8 @@ class Config:
             'auto_scan_interval_seconds': 0.5,
             'auto_scan_on_mouse_move': True,
             'magpie_compatibility': True,
-            'validated_dict_ts': -1
+            'validated_dict_ts': -1,
+            'app_theme': 'System'
         },
         'Theme': {
             'theme_name': 'Nazeka',
@@ -63,6 +64,28 @@ class Config:
             'color_highlight_reading': '#90EE90',
             'background_opacity': 245,
             'popup_position_mode': 'visual_novel_mode'
+        },
+        'Translate': {
+            'translate_enabled': False,
+            'translate_region': '',
+            'translate_area': 'region',
+            'translate_display': 'inplace',
+            'translate_engine': 'Google Translate (free, no key)',
+            'translate_source_lang': 'auto',
+            'translate_target_lang': 'en',
+            'deepl_api_key': '',
+            'google_cloud_api_key': '',
+            'local_ai_enabled': False,
+            'local_ai_url': 'http://localhost:11434/v1',
+            'local_ai_model': 'qwen2.5:7b',
+            'translate_show_original': False,
+            'translate_hide_when_empty': True,
+            'translate_font_size': 18,
+            'translate_interval_seconds': 0.7,
+            'translate_toggle_hotkey': 'ctrl+alt+t',
+            'translate_region_hotkey': 'ctrl+alt+r',
+            'mode_cycle_hotkey': 'ctrl+alt+m',
+            'always_show_mode_label': False
         }
     }
 

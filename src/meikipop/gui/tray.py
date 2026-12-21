@@ -6,12 +6,14 @@ from PyQt6.QtWidgets import QSystemTrayIcon, QMenu, QApplication
 
 from meikipop.config.config import APP_NAME, config, IS_WINDOWS
 from meikipop.gui.settings_dialog import SettingsDialog
+from meikipop.gui.ui_theme import menu_stylesheet, display_name
 from meikipop.ocr.ocr import OcrProcessor
 from meikipop.utils.paths import paths
 
 
 class TrayIcon(QSystemTrayIcon):
-    def __init__(self, screen_manager, ocr_processor: OcrProcessor, popup_window, input_loop, lookup, parent=None):
+    def __init__(self, screen_manager, ocr_processor: OcrProcessor, popup_window, input_loop, lookup,
+                 translate_controller=None, parent=None):
         # Resolve icon paths using
         icon_path = paths.get_resource_path('icon.ico')
         icon_inactive_path = paths.get_resource_path('icon.inactive.ico')
@@ -33,6 +35,7 @@ class TrayIcon(QSystemTrayIcon):
         self.popup_window = popup_window
         self.input_loop = input_loop
         self.lookup = lookup
+        self.translate_controller = translate_controller
         self.scan_area_actions = []
 
         self.menu = QMenu()
@@ -43,13 +46,14 @@ class TrayIcon(QSystemTrayIcon):
         self.menu.addSeparator()
 
         # OCR Provider Selection
-        ocr_menu = self.menu.addMenu("OCR Provider")
+        ocr_menu = self.menu.addMenu("OCR Engine")
         self.ocr_action_group = QActionGroup(self)
         self.ocr_action_group.setExclusive(True)
         self.ocr_action_group.triggered.connect(self._on_ocr_provider_selected)
 
         for provider_name in self.ocr_processor.available_providers.keys():
-            action = ocr_menu.addAction(provider_name)
+            action = ocr_menu.addAction(display_name(provider_name))
+            action.setData(provider_name)
             action.setCheckable(True)
             if provider_name == config.ocr_provider:
                 action.setChecked(True)
@@ -58,35 +62,35 @@ class TrayIcon(QSystemTrayIcon):
         self.menu.addSeparator()
 
         # Scan Mode Selection
-        scan_mode_menu = self.menu.addMenu("Scan Mode")
+        scan_mode_menu = self.menu.addMenu("Lookup Mode")
         self.scan_mode_action_group = QActionGroup(self)
         self.scan_mode_action_group.setExclusive(True)
         self.scan_mode_action_group.triggered.connect(self._on_scan_mode_selected)
 
-        manual_action = scan_mode_menu.addAction("Manual")
+        manual_action = scan_mode_menu.addAction("Hold Hotkey")
         manual_action.setCheckable(True)
         manual_action.setChecked(not config.auto_scan_mode)
         self.scan_mode_action_group.addAction(manual_action)
 
-        auto_action = scan_mode_menu.addAction("Auto")
+        auto_action = scan_mode_menu.addAction("Continuous Scanning")
         auto_action.setCheckable(True)
         auto_action.setChecked(config.auto_scan_mode)
         self.scan_mode_action_group.addAction(auto_action)
 
         # Scan Area Selection
-        scan_area_menu = self.menu.addMenu("Scan Area")
+        scan_area_menu = self.menu.addMenu("Lookup Area")
         self.scan_area_action_group = QActionGroup(self)
         self.scan_area_action_group.setExclusive(True)
         self.scan_area_action_group.triggered.connect(self._on_scan_area_selected)
 
-        region_action = scan_area_menu.addAction("Custom Region")
+        region_action = scan_area_menu.addAction("Custom Region...")
         region_action.setCheckable(True)
         region_action.setData('region')
         self.scan_area_action_group.addAction(region_action)
         self.scan_area_actions.append(region_action)
 
         for i, res in enumerate(self.screen_manager.get_screens()):
-            action = scan_area_menu.addAction(f"Screen {i} ({res['width']}x{res['height']})")
+            action = scan_area_menu.addAction(f"Screen {i} ({res['width']}×{res['height']})" if i else f"All Screens ({res['width']}×{res['height']})")
             action.setCheckable(True)
             action.setData(i)
             self.scan_area_action_group.addAction(action)
@@ -96,7 +100,32 @@ class TrayIcon(QSystemTrayIcon):
 
         self.menu.addSeparator()
 
-        self.enable_action = self.menu.addAction("Pause meikipop")
+        # Translate mode
+        if self.translate_controller:
+            self.translate_action = self.menu.addAction("Translation Mode")
+            self.translate_action.setCheckable(True)
+            self.translate_action.setChecked(config.translate_enabled)
+            self.translate_action.triggered.connect(self._on_translate_toggled)
+            area_menu = self.menu.addMenu("Capture Area")
+            self.translate_area_group = QActionGroup(self)
+            self.translate_area_group.setExclusive(True)
+            region_area = area_menu.addAction("Custom Region...")
+            region_area.setData("region")
+            for i, res in enumerate(self.screen_manager.get_screens()):
+                if i == 0:
+                    continue  # mss screen 0 is all screens combined
+                a = area_menu.addAction(f"Screen {i} ({res['width']}×{res['height']})")
+                a.setData(str(i))
+            for a in area_menu.actions():
+                a.setCheckable(True)
+                self.translate_area_group.addAction(a)
+            self.translate_area_group.triggered.connect(
+                lambda a: (self.translate_controller.set_area(a.data()), self._refresh_translate_check()))
+            self.translate_controller.on_state_changed = self._refresh_translate_check
+            self._refresh_translate_check()
+            self.menu.addSeparator()
+
+        self.enable_action = self.menu.addAction(f"Pause {APP_NAME}")
         self.enable_action.setCheckable(True)
         self.enable_action.triggered.connect(self.toggle_enabled_state)
         self.activated.connect(self.on_tray_activated)
@@ -105,6 +134,7 @@ class TrayIcon(QSystemTrayIcon):
 
         self.menu.addAction("Quit").triggered.connect(QApplication.instance().quit)
 
+        self.menu.setStyleSheet(menu_stylesheet(config.app_theme))
         self.setContextMenu(self.menu)
         self.setToolTip(APP_NAME)
 
@@ -144,7 +174,7 @@ class TrayIcon(QSystemTrayIcon):
         action_to_check.setChecked(True)
 
     def _on_scan_mode_selected(self, action: QAction):
-        is_auto = action.text() == "Auto"
+        is_auto = action.text() == "Continuous Scanning"
         if is_auto != config.auto_scan_mode:
             config.auto_scan_mode = is_auto
             config.save()
@@ -166,28 +196,40 @@ class TrayIcon(QSystemTrayIcon):
                 config.save()
 
     def _on_ocr_provider_selected(self, action):
-        provider_name = action.text()
+        provider_name = action.data()
         if provider_name != config.ocr_provider:
             self.ocr_processor.switch_provider(provider_name)
 
     def reapply_settings(self):
         """Updates the tray menu's checkmarks to reflect the current config."""
+        self.menu.setStyleSheet(menu_stylesheet(config.app_theme))
         # Update OCR Provider selection
         for action in self.ocr_action_group.actions():
-            if action.text() == config.ocr_provider:
+            if action.data() == config.ocr_provider:
                 action.setChecked(True)
                 break
 
         # Update Scan Mode selection
         for action in self.scan_mode_action_group.actions():
-            is_auto_action = action.text() == "Auto"
+            is_auto_action = action.text() == "Continuous Scanning"
             if is_auto_action == config.auto_scan_mode:
                 action.setChecked(True)
                 break
 
     def show_settings(self):
-        settings_dialog = SettingsDialog(self.ocr_processor, self.popup_window, self.input_loop, self.lookup, self)
+        settings_dialog = SettingsDialog(self.ocr_processor, self.popup_window, self.input_loop, self.lookup, self,
+                                         translate_controller=self.translate_controller)
         settings_dialog.exec()
+
+    def _on_translate_toggled(self):
+        self.translate_controller.toggle()
+        self._refresh_translate_check()
+
+    def _refresh_translate_check(self):
+        if hasattr(self, 'translate_action'):
+            self.translate_action.setChecked(config.translate_enabled)
+            for a in self.translate_area_group.actions():
+                a.setChecked(str(a.data()) == str(config.translate_area))
 
     def prevent_ghost_icon_on_win(self):
         if IS_WINDOWS:

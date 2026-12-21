@@ -17,6 +17,8 @@ from meikipop.ocr.hit_scan import HitScanner
 from meikipop.ocr.ocr import OcrProcessor
 from meikipop.screenshot.screenmanager import ScreenManager
 from meikipop.utils.lastest_queue import LatestValueQueue
+from meikipop.translate.worker import TranslateWorker
+from meikipop.gui.translate_overlay import TranslateController
 
 
 def qt_message_handler(mode, context, message):
@@ -53,6 +55,7 @@ def run_gui():
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    app.setStyle("Fusion")  # consistent base for Moji's own styled windows
 
     input_loop = InputLoop(shared_state)
     popup_window = Popup(shared_state, input_loop)
@@ -62,9 +65,11 @@ def run_gui():
 
     ocr_processor = OcrProcessor(shared_state, screen_manager)
     hit_scanner = HitScanner(shared_state, input_loop, screen_manager)
-    tray_icon = TrayIcon(screen_manager, ocr_processor, popup_window, input_loop, lookup)
+    translate_worker = TranslateWorker(shared_state, ocr_processor)
+    translate_controller = TranslateController(translate_worker, shared_state)
+    tray_icon = TrayIcon(screen_manager, ocr_processor, popup_window, input_loop, lookup, translate_controller)
 
-    for t in [lookup, hit_scanner, ocr_processor, screen_manager, input_loop]:
+    for t in [lookup, hit_scanner, ocr_processor, screen_manager, input_loop, translate_worker]:
         t.start()
 
     ready_message = f"""

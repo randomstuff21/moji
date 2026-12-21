@@ -20,6 +20,7 @@ class OcrProcessor(threading.Thread):
         self.shared_state = shared_state
         self.screen_manager = screen_manager
         self.ocr_backend: Optional[OcrProvider] = None
+        self.ocr_lock = threading.Lock()  # shared with translate mode
 
         self.available_providers = self._discover_providers()
         if not self.available_providers:
@@ -38,7 +39,8 @@ class OcrProcessor(threading.Thread):
                 logger.debug("OCR: Triggered!")
 
                 start_time = time.perf_counter()
-                ocr_result = self.ocr_backend.scan(screenshot)
+                with self.ocr_lock:
+                    ocr_result = self.ocr_backend.scan(screenshot)
                 logger.info(
                     f"{self.ocr_backend.NAME} found {len(ocr_result) if ocr_result else 0} paragraphs in {(time.perf_counter() - start_time):.3f}s.")
                 # todo keep last ocr result?
@@ -60,7 +62,8 @@ class OcrProcessor(threading.Thread):
             logger.info(f"Switching OCR provider to '{provider_name}'...")
             provider_class = self.available_providers[provider_name]
             try:
-                self.ocr_backend = provider_class()
+                with self.ocr_lock:
+                    self.ocr_backend = provider_class()
                 logger.info(f"Successfully switched OCR provider to '{self.ocr_backend.NAME}'")
                 config.ocr_provider = self.ocr_backend.NAME
                 config.save()  # todo fix tray showing wrong provider
