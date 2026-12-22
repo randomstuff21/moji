@@ -160,7 +160,7 @@ class TrayIcon(QSystemTrayIcon):
             self.setIcon(self.icon_inactive)
 
     def update_scan_area_check(self):
-        current_region = config.scan_region
+        current_region = self.screen_manager.scan_area  # may differ from the saved one after a fallback
         action_to_check = None
         for action in self.scan_area_actions:
             if str(action.data()) == str(current_region):

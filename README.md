@@ -101,7 +101,7 @@ here are some tips and recommendations:
 ## how to use
 
 1.  run the application (`meikipop`).
-2.  the first time you run the app in `region` mode, you will be prompted to select an area of your screen to scan.
+2.  it scans your main screen by default. to scan only part of it, right-click the tray icon and choose `Lookup Area` > `Custom Region...`. you will be asked to draw the area again each time the app starts.
 3.  move your mouse over any japanese text on your screen.
 4.  a popup with dictionary entries will appear.
 5.  **right-click the system tray icon** to open the settings, reselect the scan region, change the ocr provider or quit the application.

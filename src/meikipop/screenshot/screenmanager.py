@@ -17,6 +17,8 @@ else:
 
 logger = logging.getLogger(__name__)  # Get the logger
 
+MIN_REGION_SIZE = 10  # pixels; anything smaller is a stray click, not a drawn box
+
 
 # todo doesnt work when monitors change
 class ScreenManager(threading.Thread):
@@ -24,6 +26,7 @@ class ScreenManager(threading.Thread):
         super().__init__(daemon=True, name="ScreenManager")
         self.shared_state = shared_state
         self.monitor = None
+        self.scan_area = None  # the area in use: 'region' or a screen number, as in config.scan_region
         self.last_ocr_put_time = 0.0
         self.last_screenshot = None
         self.last_mouse_pos = None
@@ -37,6 +40,10 @@ class ScreenManager(threading.Thread):
             except (ValueError, IndexError):
                 logger.warning(f"Invalid screen '{config.scan_region}' in config, defaulting to screen 1.")
                 self.set_scan_screen(1)
+        if self.monitor is None:  # no box was drawn, or the saved screen is unplugged
+            # Not saved, so the user's own choice is tried again next time.
+            logger.warning("The saved scan area can't be used. Scanning screen 1 instead.")
+            self.set_scan_screen(1)
 
     def run(self):
         logger.debug("Screenshot thread started.")
@@ -97,13 +104,14 @@ class ScreenManager(threading.Thread):
 
     def set_scan_region(self):
         scan_rect = RegionSelector.get_region()
-        if scan_rect:
+        if scan_rect and min(scan_rect.width(), scan_rect.height()) >= MIN_REGION_SIZE:
             logger.info(f"Set scan area to region {scan_rect}")
             self.monitor = {"top": scan_rect.y(), "left": scan_rect.x(), "width": scan_rect.width(),
                             "height": scan_rect.height()}
+            self.scan_area = "region"
             return True
         else:
-            logger.info("Region selection cancelled.")
+            logger.info("Region selection cancelled or too small.")
             return False
 
     def set_scan_screen(self, screen_index):
@@ -112,6 +120,7 @@ class ScreenManager(threading.Thread):
             if screen_index < len(sct.monitors):
                 logger.info(f"Set scan area to screen {screen_index}")
                 self.monitor = sct.monitors[screen_index]
+                self.scan_area = str(screen_index)
             else:
                 logger.error(f"Cannot set scan screen: index {screen_index} is out of bounds.")
 

@@ -31,7 +31,7 @@ class Config:
     _SCHEMA = {
         'Settings': {
             'hotkey': 'shift',
-            'scan_region': 'region',
+            'scan_region': '1',  # a screen number, 0 for all screens, or 'region'
             'max_lookup_length': 25,
             'glens_low_bandwidth': False,
             'ocr_provider': 'Chrome Screen AI (local)',
