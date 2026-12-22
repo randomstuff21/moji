@@ -31,6 +31,9 @@ your class must have:
         * a `List[Paragraph]` if ocr is successful (return an empty list `[]` if no text is found).
         * `None` if a critical error occurred.
 
+* **runs_locally (optional):** set this to `True` only if screenshots never leave the computer. meikipop may then scan the
+  area around the mouse a second time when the first scan found nothing there.
+
 ## the data model: from your ocr to meikipop's format
 
 the main task of your `scan` method is to convert the output from your ocr engine into meikipop's standard data model.

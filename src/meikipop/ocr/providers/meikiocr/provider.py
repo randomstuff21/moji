@@ -28,6 +28,7 @@ class MeikiOcrProvider(OcrProvider):
     This provider is specifically optimized for recognizing Japanese text from video games.
     """
     NAME = "meikiocr (local)"
+    runs_locally = True
 
     def __init__(self):
         """

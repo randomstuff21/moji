@@ -3,10 +3,13 @@ import logging
 import threading
 from typing import List
 
+from meikipop.config.config import config
 from meikipop.gui.magpie_manager import magpie_manager
 from meikipop.ocr.interface import Paragraph
 
 logger = logging.getLogger(__name__)  # Get the logger
+
+REST_SECONDS = 0.1  # how long the mouse must rest before a closer look around it
 
 
 class HitScanner(threading.Thread):
@@ -21,24 +24,35 @@ class HitScanner(threading.Thread):
         logger.debug("HitScanner thread started.")
         while self.shared_state.running:
             try:
-                ocr_result = self.shared_state.hit_scan_queue.get()
+                screen_text = self.shared_state.hit_scan_queue.get()
                 if not self.shared_state.running: break
                 logger.debug("HitScanner: Triggered")
-                hit_scan_result = self.hit_scan(ocr_result)
+                hit_scan_result = self.hit_scan(screen_text.paragraphs if screen_text else None)
                 self.shared_state.lookup_queue.put(hit_scan_result)
+                if hit_scan_result is None and screen_text and self._wants_closer_look():
+                    if screen_text.look_closer(*self._mouse_position()):
+                        self.shared_state.lookup_queue.put(self.hit_scan(screen_text.paragraphs))
             except:
                 logger.exception("An unexpected error occurred in the hit scan loop. Continuing...")
         logger.debug("HitScanner thread stopped.")
+
+    def _wants_closer_look(self):
+        if not config.is_enabled or config.translate_enabled or not self.input_loop.is_virtual_hotkey_down():
+            return False
+        # A moving mouse or a new screenshot ends the wait early and gets handled first.
+        return not self.shared_state.hit_scan_queue.wait(REST_SECONDS)
+
+    def _mouse_position(self):
+        """Where the mouse is in the scan area, 0 to 1 like OCR boxes."""
+        mouse_x, mouse_y = magpie_manager.transform_raw_to_visual(self.input_loop.get_mouse_pos(), 1)
+        mouse_off_x, mouse_off_y, img_w, img_h = self.screen_manager.get_scan_geometry()
+        return (mouse_x - mouse_off_x) / img_w, (mouse_y - mouse_off_y) / img_h
 
     def hit_scan(self, paragraphs: List[Paragraph]):
         if not paragraphs:
             return None
 
-        mouse_x, mouse_y = magpie_manager.transform_raw_to_visual(self.input_loop.get_mouse_pos(), 1)
-        mouse_off_x, mouse_off_y, img_w, img_h = self.screen_manager.get_scan_geometry()
-        relative_x = mouse_x - mouse_off_x
-        relative_y = mouse_y - mouse_off_y
-        norm_x, norm_y = relative_x / img_w, relative_y / img_h
+        norm_x, norm_y = self._mouse_position()
 
         def is_in_box(point, box):
             if not box: return False

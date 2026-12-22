@@ -82,6 +82,7 @@ def suppress_output():
 
 class ScreenAiOcr(OcrProvider):
     NAME = "Chrome Screen AI (local)"
+    runs_locally = True
 
     # Class-level variables to ensure the native DLL is only initialized ONCE per app lifetime
     _is_initialized = False

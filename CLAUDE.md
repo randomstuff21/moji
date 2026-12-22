@@ -75,7 +75,7 @@ Paths below are relative to `src/meikipop/`.
 ScreenManager -> ocr_queue -> OcrProcessor -> hit_scan_queue -> HitScanner -> lookup_queue -> Lookup -> Popup
 ```
 
-- Moving the mouse re-runs only the hit scan on the last OCR result, not OCR.
+- Moving the mouse re-runs only the hit scan on the last OCR result, not OCR. One exception: if the hotkey is down and nothing is under the resting mouse, `HitScanner` OCRs a small area around it once (`ocr/nearby.py`). This is only for providers with `runs_locally = True`, so online engines never get extra screenshots.
 - In auto-scan mode, `OcrProcessor` sets `screenshot_trigger_event` after each scan to keep the loop going.
 - Never touch widgets from a worker thread. Workers call `Popup.set_latest_data`, and the popup polls it on the Qt main thread.
 - The popup holds `shared_state.screen_lock` while visible, so Moji can't screenshot its own popup.

@@ -40,6 +40,10 @@ class OcrProvider(abc.ABC):
     OcrProcessor. This allows for easily swapping out different OCR backends.
     """
 
+    # Set to True only if screenshots never leave this computer. Moji may then scan the area around
+    # the mouse a second time when the first scan found nothing there.
+    runs_locally = False
+
     @property
     @abc.abstractmethod
     def NAME(self) -> str:

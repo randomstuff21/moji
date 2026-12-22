@@ -28,6 +28,7 @@ THREADS = min(4, os.cpu_count() or 1)
 
 class MidaVocr6Provider(OcrProvider):
     NAME = "mida + VOCR6 (local)"
+    runs_locally = True
 
     def __init__(self):
         logger.info(f"initializing {self.NAME} provider...")

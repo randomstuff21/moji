@@ -13,6 +13,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from meikipop.config.config import config
 from meikipop.gui.ui_theme import display_name
 from meikipop.ocr.interface import OcrProvider
+from meikipop.ocr.nearby import ScreenText
 from meikipop.utils.download import DownloadCancelled
 
 logger = logging.getLogger(__name__)  # Get the logger
@@ -60,12 +61,12 @@ class OcrProcessor(threading.Thread):
                     backend = self.ocr_backend
                     if backend is None:
                         continue  # still loading; _activate asks for a new screenshot
-                    ocr_result = backend.scan(screenshot)
+                    ocr_result = backend.scan(screenshot.copy())  # some engines shrink the image they get
                 logger.info(
                     f"{backend.NAME} found {len(ocr_result) if ocr_result else 0} paragraphs in {(time.perf_counter() - start_time):.3f}s.")
                 # todo keep last ocr result?
 
-                self.shared_state.hit_scan_queue.put(ocr_result)
+                self.shared_state.hit_scan_queue.put(ScreenText(ocr_result, screenshot, backend, self.ocr_lock))
             except:
                 logger.exception("An unexpected error occurred in the ocr loop. Continuing...")
             finally:
