@@ -82,12 +82,13 @@ class DictionaryDownloadTest(unittest.TestCase):
         load.assert_not_called()
         self.assertEqual(self.files(), [])
         self.assertEqual(self.ask.call_args[0][1:], (DAMAGED, "Try Again", "Close Moji"))
+        self.assertFalse(self.ask.call_args[1]["take_focus"])  # typing elsewhere must not close the message
 
     def test_try_again_downloads_again(self):
         right = (self.web / "dictionary.zip").read_bytes()
         self.publish("damaged")
 
-        def repaired(*args):
+        def repaired(*args, **kwargs):
             (self.web / "dictionary.zip").write_bytes(right)
             return True
 

@@ -9,9 +9,14 @@ from meikipop.gui.ui_theme import settings_stylesheet
 from meikipop.utils.paths import paths
 
 
-def build(title: str, text: str, yes: str, no: str = "", parent=None) -> QDialog:
-    """`no` is the default button, so pressing Enter or Esc by accident never agrees to anything."""
+def build(title: str, text: str, yes: str, no: str = "", parent=None, take_focus=True) -> QDialog:
+    """`no` is the default button, so pressing Enter or Esc by accident never agrees to anything.
+
+    Use take_focus=False for a message that appears on its own. The user may be typing somewhere else,
+    and a space or Enter would close it before they could read it.
+    """
     dialog = QDialog(parent)
+    dialog.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, not take_focus)
     dialog.setWindowTitle(APP_NAME)
     dialog.setWindowIcon(QIcon(paths.get_resource_path("icon.ico")))
     dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)  # it may be asked while a game is in front
@@ -44,9 +49,9 @@ def build(title: str, text: str, yes: str, no: str = "", parent=None) -> QDialog
     return dialog
 
 
-def ask(title: str, text: str, yes: str, no: str, parent=None) -> bool:
-    return build(title, text, yes, no, parent).exec() == QDialog.DialogCode.Accepted
+def ask(title: str, text: str, yes: str, no: str, parent=None, take_focus=True) -> bool:
+    return build(title, text, yes, no, parent, take_focus).exec() == QDialog.DialogCode.Accepted
 
 
-def tell(title: str, text: str, parent=None):
-    build(title, text, "OK", parent=parent).exec()
+def tell(title: str, text: str, parent=None, take_focus=True):
+    build(title, text, "OK", parent=parent, take_focus=take_focus).exec()

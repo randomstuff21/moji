@@ -63,7 +63,7 @@ def run(wait_pid=None, files: MojiFiles = None):
     while in_use := files.remove_all_downloads():
         if not dialogs.ask("Some files are still in use",
                            "Close any other Moji that is still open, then try again:\n\n"
-                           + "\n".join(f"•  {name}" for name in in_use), "Try Again", "Stop"):
+                           + "\n".join(f"•  {name}" for name in in_use), "Try Again", "Stop", take_focus=False):
             dialogs.tell("Not everything was removed", "Your settings were kept. You can try again in "
                                                        "Settings > Downloads.")
             return
@@ -76,5 +76,5 @@ def run(wait_pid=None, files: MojiFiles = None):
         if os.path.isdir(files.data_dir) and any(n != os.path.basename(files.cache_dir)
                                                  for n in os.listdir(files.data_dir)):
             text += f"\n\nFiles that Moji didn't create were left in:\n{files.data_dir}"
-    dialogs.tell("Not everything was removed" if left else "Everything was removed", text)
+    dialogs.tell("Not everything was removed" if left else "Everything was removed", text, take_focus=False)
     files.remove_settings_and_logs()  # showing that message created a few small icons again

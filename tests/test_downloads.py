@@ -267,6 +267,7 @@ class TestUninstall(FilesCase):
         wait.assert_called_once_with(1234)
         self.assertEqual(self.snapshot(), self.others())
         self.assertEqual(self.tell.call_args.args[0], "Everything was removed")
+        self.assertFalse(self.tell.call_args.kwargs["take_focus"])
 
     def test_settings_stay_if_something_is_in_use(self):
         self.ask.return_value = False

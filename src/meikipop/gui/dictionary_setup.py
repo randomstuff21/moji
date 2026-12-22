@@ -30,6 +30,7 @@ def ensure_dictionary(file_path: str) -> bool:
         except Exception as e:
             error, text = e, NO_CONNECTION
         logger.error(f"Failed to download dictionary: {error}")
-        if not dialogs.ask("The dictionary couldn't be downloaded", text, "Try Again", "Close Moji"):
+        if not dialogs.ask("The dictionary couldn't be downloaded", text, "Try Again", "Close Moji",
+                           take_focus=False):
             return False
     return True
