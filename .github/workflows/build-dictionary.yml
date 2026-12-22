@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   build-dictionary:
+    if: github.repository == 'rtr46/meikipop'  # a fork must not publish this release every week
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

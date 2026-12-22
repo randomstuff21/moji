@@ -10,7 +10,7 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 - Do only what I asked. List other ideas at the end instead of building them.
 - Test what you changed, then run the full test suite once at the end. Check more thoroughly for risky changes and bugs that are hard to reproduce.
 - The tests barely cover the UI. After a visual change, tell me exactly what to open and what I should see.
-- Build and test for Windows. Don't remove or knowingly break Mac and Linux code.
+- Moji only supports Windows for now. Build and test for Windows. Don't remove or knowingly break Mac and Linux code.
 - Never commit API keys. Users' keys belong only in their own `config.ini`, which is outside the repo.
 - After finishing a task, update PROGRESS.md and remove old entries.
 
@@ -39,8 +39,8 @@ venv/Scripts/python -m unittest discover -s tests     # all tests
 venv/Scripts/python -m unittest tests.test_translate  # one file
 ```
 
-- Tests use plain `unittest`. There is no pytest or linter, and CI only builds binaries, so it won't catch failing tests.
-- `TestOffline` is skipped on Windows, so a local run does not test `translate/offline.py`. Say so when you change that file.
+- Tests use plain `unittest`. There is no pytest or linter. Every push to `main` runs them on Windows and Linux and builds the Windows app (`.github/workflows/main.yml`). It never publishes a release.
+- `TestOffline` is skipped on Windows, so a local run does not test `translate/offline.py`. The Linux job runs it and fails if any of it is skipped. Say so when you change that file. No automated test starts the real translator on Windows, so check that by hand in the exe.
 
 These **overwrite the user's `dictionary.pkl`**, so ask before running them:
 

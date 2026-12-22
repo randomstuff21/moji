@@ -2,6 +2,8 @@
 
 Moji is a modified version of [meikipop](https://github.com/rtr46/meikipop) by rtr46, licensed under the GNU GPL v3 (see LICENSE). Changes so far: Yomitan-style popup layout, extra colour themes, and a fix for OCR misreading the katakana long-vowel mark.
 
+**Moji only supports Windows for now.** The Linux and macOS code from meikipop is still here, but Moji isn't tested on those systems.
+
 ---
 
 # meikipop - universal japanese ocr popup dictionary
@@ -66,11 +68,10 @@ meikipop  # run the application
 
 ### platform support
 
-* **windows, linux (x11)** - these are the primary supported platforms
-* **macos** - supported thanks to community contributions
-* **linux (wayland)** - it can work in principle thanks to community contributions, but may require additional trouble shooting
+* **windows** - the only supported platform for now
+* **linux and macos** - not supported. the code from the original meikipop is still included, but moji isn't tested there and may not work
 
-see for platform specific setup details:
+the original meikipop's setup notes for unsupported platforms:
 <details>
 <summary>macos</summary>
 
