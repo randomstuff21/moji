@@ -1,0 +1,81 @@
+# .github/workflows/offline-translator-check.yml
+# Started by hand: Actions tab > "offline translator check" > Run workflow.
+# Builds Moji.exe and lets it download, unpack, start and time the real offline translator (about 1.4 GB)
+# on a PC without a graphics card. It never publishes a release.
+name: offline translator check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    uses: ./.github/workflows/build-windows.yml
+
+  check:
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: download the built app
+        uses: actions/download-artifact@v4
+        with:
+          name: meikipop-windows-x64
+
+      - name: show this PC
+        run: |
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          $ram = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+          $gpu = (Get-CimInstance Win32_VideoController).Name -join ', '
+          $vulkan = Test-Path "$env:SystemRoot\System32\vulkan-1.dll"
+          $pc = "$($cpu.Name.Trim()), $($cpu.NumberOfCores) cores / $($cpu.NumberOfLogicalProcessors) threads, $ram GB memory. Display: $gpu. Vulkan installed: $vulkan"
+          "PC=$pc" >> $env:GITHUB_ENV
+          "::notice title=PC::$pc"
+
+      - name: check the offline translator with Moji.exe
+        run: |
+          Expand-Archive meikipop.windows.x64.zip app
+          $result = "$PWD\result.json"
+          $moji = Start-Process app\Moji.exe -ArgumentList 'check-offline-translator', "`"$result`"" -PassThru
+          $null = $moji.Handle  # keeps the exit code available
+          if (-not $moji.WaitForExit(20 * 60 * 1000)) { $moji.Kill($true); throw 'Moji.exe did not finish in 20 minutes' }
+          if (-not (Test-Path $result)) { throw "Moji.exe wrote no result (exit code $($moji.ExitCode))" }
+          $r = Get-Content $result -Raw -Encoding utf8 | ConvertFrom-Json
+
+          $lines = @('## Offline translator without a graphics card', '', $env:PC, '',
+                     '| | Seconds |', '|---|---|',
+                     "| Download and unpack (once) | $($r.download_seconds) |",
+                     "| First start | $($r.first_start_seconds) |",
+                     "| Next start | $($r.next_start_seconds) |",
+                     "| All three sentences at once | $($r.all_together_seconds) |", '',
+                     '| Language | Text | Translation | Seconds |', '|---|---|---|---|')
+          foreach ($s in $r.sentences) {
+            $lines += "| $($s.language) | $($s.text) | $($s.translation) | $($s.seconds) |"
+            "::notice title=$($s.language)::$($s.text) -> $($s.translation) ($($s.seconds) s)"
+          }
+          $lines -join "`n" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          "::notice title=Times::download $($r.download_seconds) s, first start $($r.first_start_seconds) s, next start $($r.next_start_seconds) s, all three at once $($r.all_together_seconds) s"
+          if ($moji.ExitCode -ne 0 -or -not $r.ok) { throw "The check failed: $($r.error)" }
+
+      - name: collect the logs
+        if: always()
+        run: |
+          New-Item -ItemType Directory -Force results | Out-Null
+          $data = "$env:LOCALAPPDATA\meikipop"
+          foreach ($file in 'result.json', "$data\moji.log", "$data\offline_translator\engine.log") {
+            if (Test-Path $file) { Copy-Item $file results }
+          }
+          $engine = Get-ChildItem "$data\offline_translator" -Recurse -Filter llama-server.exe | Select-Object -First 1
+          if ($engine) {
+            $devices = (& $engine.FullName --list-devices 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' | '
+            "::notice title=Graphics devices the engine can use::$devices"
+          }
+
+      - name: save the results and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-translator-check
+          path: results

@@ -40,7 +40,9 @@ venv/Scripts/python -m unittest tests.test_translate  # one file
 ```
 
 - Tests use plain `unittest`. There is no pytest or linter. Every push to `main` runs them on Windows and Linux and builds the Windows app (`.github/workflows/main.yml`). It never publishes a release.
-- `TestOffline` is skipped on Windows, so a local run does not test `translate/offline.py`. The Linux job runs it and fails if any of it is skipped. Say so when you change that file. No automated test starts the real translator on Windows, so check that by hand in the exe.
+- `TestOffline` is skipped on Windows, so a local run does not test `translate/offline.py`. The Linux job runs it and fails if any of it is skipped. Say so when you change that file. `tests/test_offline_windows.py` covers unpacking, starting and stopping on Windows with a pretend translator.
+- After changing the offline translator, its engine or its model, start the `offline translator check` job by hand (Actions tab). It runs the real one through the built `Moji.exe` on a PC without a graphics card and reports the translations and times.
+- Pull requests and `v*` releases build for Windows only. The Linux and macOS build files are kept but unused.
 
 These **overwrite the user's `dictionary.pkl`**, so ask before running them:
 

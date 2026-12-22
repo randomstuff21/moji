@@ -135,6 +135,10 @@ def main():
                                           help="Uninstall: delete all downloads, settings and API keys")
     remove_parser.add_argument("--wait-for", type=int, help=argparse.SUPPRESS)  # the Moji that is closing
 
+    check_parser = subparsers.add_parser("check-offline-translator",
+                                         help="Download, start and time the offline translator (about 1.4 GB)")
+    check_parser.add_argument("result_file", help="Where to save the results (JSON)")
+
     args = parser.parse_args()
 
     if args.command == "build-dict":
@@ -150,6 +154,10 @@ def main():
         from meikipop.gui.uninstall import run as remove_everything
         setup_logging()
         remove_everything(args.wait_for)
+    elif args.command == "check-offline-translator":
+        from meikipop.translate.offline_check import run as check_offline_translator
+        setup_logging()
+        sys.exit(0 if check_offline_translator(args.result_file) else 1)
     else:
         run_gui()
 
