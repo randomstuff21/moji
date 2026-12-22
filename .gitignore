@@ -30,3 +30,6 @@ src/meikipop.egg-info/
 bundle-repo
 **.flatpak
 python3-deps.json
+
+# Local progress notes
+PROGRESS.md

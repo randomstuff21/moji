@@ -12,6 +12,7 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 - The tests barely cover the UI. After a visual change, tell me exactly what to open and what I should see.
 - Build and test for Windows. Don't remove or knowingly break Mac and Linux code.
 - Never commit API keys. Users' keys belong only in their own `config.ini`, which is outside the repo.
+- After finishing a task, update PROGRESS.md and remove old entries.
 
 ## Product decisions
 
