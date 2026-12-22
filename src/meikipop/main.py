@@ -14,7 +14,8 @@ from PyQt6.QtCore import qInstallMessageHandler
 from PyQt6.QtWidgets import QApplication
 
 from meikipop.config.config import APP_NAME, APP_VERSION, config
-from meikipop.dictionary.lookup import Lookup
+from meikipop.dictionary.lookup import DICT_PATH, Lookup
+from meikipop.gui.dictionary_setup import ensure_dictionary
 from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
 from meikipop.gui.tray import TrayIcon
@@ -64,6 +65,9 @@ def run_gui():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setStyle("Fusion")  # consistent base for Moji's own styled windows
+
+    if not ensure_dictionary(DICT_PATH):
+        sys.exit(0)  # the user chose to close Moji
 
     input_loop = InputLoop(shared_state)
     popup_window = Popup(shared_state, input_loop)

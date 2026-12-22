@@ -16,6 +16,10 @@ class DownloadCancelled(Exception):
     pass
 
 
+class DownloadDamaged(RuntimeError):
+    """The file isn't the expected one. It was deleted without being used."""
+
+
 def download_file(url, sha256, dest, progress, cancel):
     """Save `url` as `dest`. The file only gets its final name once the checksum matches.
 
@@ -41,7 +45,7 @@ def download_file(url, sha256, dest, progress, cancel):
             digest.update(chunk)
     if digest.hexdigest() != sha256:
         os.remove(part)
-        raise RuntimeError("the downloaded file was damaged")
+        raise DownloadDamaged("the downloaded file was damaged")
     os.replace(part, dest)
 
 

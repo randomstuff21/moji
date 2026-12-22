@@ -2,19 +2,22 @@
 import logging
 import os
 import pickle
+import shutil
+import threading
 import time
-import urllib.request
 import zipfile
-import io
 from collections import defaultdict
 
-from meikipop.utils.paths import paths
 from meikipop.config.config import config
+from meikipop.utils.download import download_file
 from meikipop.utils.downloads import note_downloaded_dictionary
 
 logger = logging.getLogger(__name__)
 
-DICT_URL = "https://github.com/rtr46/meikipop/releases/download/dictionary-latest/dictionary.zip"
+# A fixed copy that is never replaced. "Updating the dictionary" in CLAUDE.md explains how to move to a new one.
+DICTIONARY_RELEASE = "dictionary-2026-12-21"
+DICTIONARY_URL = f"https://github.com/randomstuff21/moji/releases/download/{DICTIONARY_RELEASE}/dictionary.zip"
+DICTIONARY_SHA256 = "26440996ba9f52e47bf0f082a2a3df01df39b1edf90b2ac69b19532708b75e10"
 
 DEFAULT_FREQ = 999_999
 
@@ -23,6 +26,30 @@ WRITTEN_FORM_INDEX = 0
 READING_INDEX = 1
 FREQUENCY_INDEX = 2
 ENTRY_ID_INDEX = 3
+
+
+def download_dictionary(file_path: str):
+    """Save the standard dictionary as `file_path`. Nothing in it is opened unless its checksum matches.
+
+    Raises DownloadDamaged for a wrong checksum, RuntimeError or OSError if it couldn't be downloaded or saved.
+    """
+    folder = os.path.dirname(file_path)
+    archive = os.path.join(folder, f"{DICTIONARY_RELEASE}.zip")
+    unpacked = file_path + ".part"
+    os.makedirs(folder, exist_ok=True)
+    download_file(DICTIONARY_URL, DICTIONARY_SHA256, archive, lambda percent: None, threading.Event())
+    try:
+        with zipfile.ZipFile(archive) as zf, zf.open("dictionary.pkl") as source, open(unpacked, "wb") as target:
+            shutil.copyfileobj(source, target)
+        if os.path.exists(file_path):  # the user imported one in the meantime: keep theirs
+            os.remove(unpacked)
+            return
+        os.replace(unpacked, file_path)
+        note_downloaded_dictionary(file_path)
+    finally:
+        os.remove(archive)
+    logger.info("Dictionary downloaded successfully.")
+
 
 class Dictionary:
     def __init__(self):
@@ -67,30 +94,11 @@ class Dictionary:
                 config.save()
             return True
         except FileNotFoundError:
-            logger.warning(f"Dictionary file not found. Trying download...")
-            if self._download_dictionary():
-                return self.load_dictionary(file_path)  # retry once after download
-            logger.error(
-                "Dictionary could not be downloaded. "
-                "You can build it manually by running 'meikipop build-dict'."
-            )
+            logger.error("Dictionary file not found.")
             return False
         except Exception as e:
             logger.error(f"Failed to load dictionary: {e}")
             return False
-
-    def _download_dictionary(self) -> bool:
-        try:
-            with urllib.request.urlopen(DICT_URL) as response:
-                data = response.read()
-            with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                note_downloaded_dictionary(zf.extract("dictionary.pkl", path=paths.data_dir))
-            logger.info("Dictionary downloaded successfully.")
-            return True
-        except Exception as e:
-            logger.error(f"Failed to download dictionary: {e}")
-            return False
-
 
     def _validate(self):
         """

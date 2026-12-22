@@ -69,7 +69,7 @@ class MojiFiles:
         # key, name, what it's for, [(base folder, subfolder, names Moji creates in it)]
         self._known = [
             ("dictionary", "Dictionary", "Word meanings for the lookup popup.",
-             [(data, "", rf"dictionary\.pkl|{re.escape(DICTIONARY_NOTE)}")]),
+             [(data, "", rf"dictionary\.pkl(\.part)?|dictionary-[\d-]+\.zip(\.part)?|{re.escape(DICTIONARY_NOTE)}")]),
             ("screen_ai", "Chrome Screen AI", "Reads the text on your screen.",
              [(data, "screen_ai", rf"{version}(\.tmp)?|(windows|linux|mac)[a-z0-9-]*-{version}\.zip(\.part)?")]),
             ("offline", "Offline translator", "Translates on this PC.",
