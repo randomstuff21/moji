@@ -34,7 +34,7 @@ class Config:
             'scan_region': 'region',
             'max_lookup_length': 25,
             'glens_low_bandwidth': False,
-            'ocr_provider': 'meikiocr (local)',
+            'ocr_provider': 'Chrome Screen AI (local)',
             'auto_scan_mode': True,
             'auto_scan_mode_lookups_without_hotkey': True,
             'auto_scan_interval_seconds': 0.5,

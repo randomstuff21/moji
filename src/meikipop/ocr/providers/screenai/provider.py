@@ -1,9 +1,12 @@
 import ctypes
 import logging
 import os
+import platform
 import re
+import shutil
 import sys
 import time
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Optional
@@ -13,10 +16,50 @@ from .chrome_screen_ai_pb2 import VisualAnnotation
 
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
 from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs
+from meikipop.utils.download import download_file
+from meikipop.utils.paths import paths
 
 JAPANESE_REGEX = re.compile(r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]')
 
 logger = logging.getLogger(__name__)
+
+# Google's own packages, pinned to one tested version so an update can't break Moji. The id is the
+# SHA-256 in another spelling, so update both together:
+# https://chrome-infra-packages.appspot.com/p/chromium/third_party/screen-ai
+VERSION = "153.12"
+PACKAGE_URL = "https://chrome-infra-packages.appspot.com/dl/chromium/third_party/screen-ai/{name}/+/{id}"
+PACKAGES = {
+    "windows-amd64": ("z4sS9xI0pT7nbNcKbnhPlcI5ykOCHJ_-DXZtx4STrkUC",
+                      "cf8b12f71234a53ee76cd70a6e784f95c239ca43821c9ffe0d766dc78493ae45"),
+    "linux": ("A4PwvEykxpY9h2XIOJMwZ8DDXd0fbE6gUUdd0a5wOKEC",
+              "0383f0bc4ca4c6963d8765c838933067c0c35ddd1f6c4ea051475dd1ae7038a1"),
+    "mac-arm64": ("c1KJeXOTsbZhqcUKnNU4GbTqloYVAbalVYQpaawr_6UC",
+                  "735289797393b1b661a9c50a9cd53819b4ea96861501b6a555842969ac2bffa5"),
+    "mac-amd64": ("Dc6BIsdUtf1NEzAXQRnv3VyWv3DIRRht20XF1gVLOq4C",
+                  "0dce8122c754b5fd4d1330174119efdd5c96bf70c845186ddb45c5d6054b3aae"),
+}
+FREE_SPACE_NEEDED = 400 * 1024 ** 2
+LIBRARY = 'chrome_screen_ai.dll' if sys.platform == 'win32' else 'libchromescreenai.so'
+MANUAL_DIR = Path.home() / ".config" / "screen_ai"  # where people installed it by hand
+DOWNLOAD_DIR = Path(paths.data_dir) / "screen_ai"
+
+
+def package_name():
+    """Which of Google's packages fits this computer, or None."""
+    machine = platform.machine().lower()
+    if sys.platform == "win32":
+        return "windows-amd64" if sys.maxsize > 2 ** 32 else None
+    if sys.platform == "darwin":
+        return "mac-arm64" if machine == "arm64" else "mac-amd64"
+    return "linux" if machine in ("x86_64", "amd64") else None
+
+
+def find_resources():
+    """The folder with the library: a copy installed by hand wins over the downloaded one."""
+    for base in (MANUAL_DIR, DOWNLOAD_DIR / VERSION):
+        if (base / "resources" / LIBRARY).exists():
+            return base / "resources"
+    return None
 
 
 @contextmanager
@@ -47,21 +90,38 @@ class ScreenAiOcr(OcrProvider):
     _cb1 = None
     _cb2 = None
 
+    @classmethod
+    def prepare(cls, progress, cancel):
+        """Download Screen AI from Google, unless it's already here."""
+        if find_resources():
+            return
+        name = package_name()
+        if not name:
+            raise RuntimeError("Google has no Screen AI version for this computer")
+        DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(DOWNLOAD_DIR).free < FREE_SPACE_NEEDED:
+            raise RuntimeError("it needs about 400 MB of free disk space")
+        package_id, sha256 = PACKAGES[name]
+        archive = DOWNLOAD_DIR / f"{name}-{VERSION}.zip"
+        progress(0)
+        download_file(PACKAGE_URL.format(name=name, id=package_id), sha256, str(archive), progress, cancel)
+
+        # Unpack next to the final folder and rename at the end, so a half-unpacked copy is never used
+        final = DOWNLOAD_DIR / VERSION
+        tmp = DOWNLOAD_DIR / f"{VERSION}.tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(tmp)
+        shutil.rmtree(final, ignore_errors=True)
+        os.replace(tmp, final)
+        archive.unlink()
+        logger.info(f"Screen AI {VERSION} installed in {final}")
+
     def __init__(self):
-        base_dir = Path.home() / ".config" / "screen_ai"
-        self.model_dir = base_dir / "resources"
-
-        dll_name = 'chrome_screen_ai.dll' if sys.platform == 'win32' else 'libchromescreenai.so'
-        self.dll_path = self.model_dir / dll_name
-
-        if not self.dll_path.exists():
-            # Provide helpful instructions before failing
-            logger.error(
-                f"Please download the screenai component from this link and extract it to the {base_dir} folder:\n"
-                f"https://chrome-infra-packages.appspot.com/p/chromium/third_party/screen-ai"
-            )
+        self.model_dir = find_resources()
+        if not self.model_dir:
             raise RuntimeError("Screen AI components missing.")
-
+        self.dll_path = self.model_dir / LIBRARY
         self._initialize_library()
 
     def _initialize_library(self):

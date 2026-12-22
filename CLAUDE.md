@@ -19,11 +19,11 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 - Everything must work on first launch with no API key and no technical setup. Options that need a key or a local AI are extras.
 - The UI should look clean and modern, and a newcomer should understand every label.
 - The lookup popup is Yomitan-style: large word with furigana, part-of-speech tags, then definitions. No "forms" section, and frequency stays an optional setting that is off by default.
+- Chrome Screen AI is the default OCR. If it can't load, Meiki OCR fills in for that session. Google Lens is never picked automatically, because it sends screenshots online.
 - Free Google is never used for whole-screen translation, because it gets rate-limited.
 
 Decided but not built yet (update this list when one is finished):
 
-- Chrome Screen AI as the default OCR, downloading its own files on first use and falling back to Meiki OCR if that fails. Today the default is Meiki OCR, Screen AI files must be installed by hand, and an unknown or broken provider falls back to Google Lens, which sends screenshots online.
 - An optional Jiten on/off toggle that colors words by how well the user knows them. The app must work fully without it.
 
 ## Commands
@@ -94,10 +94,12 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 
 ### OCR providers
 
-`OcrProcessor` finds any package in `ocr/providers/` whose `__init__.py` exports an `OcrProvider` subclass. `dummy/` is the template and `docs/CUSTOM_OCR_PROVIDER.md` is the guide.
+`OcrProcessor` finds any package in `ocr/providers/` whose `__init__.py` exports an `OcrProvider` subclass. `ocr/providers/dummy/` is the template and `docs/CUSTOM_OCR_PROVIDER.md` (in the repo root, not `src/meikipop/`) is the guide.
 
+- The saved engine loads on a background thread (`OcrProcessor._load`), so `ocr_backend` is `None` until it is ready. A fallback is never written to `config.ocr_provider`.
+- A provider that needs files downloads them in `prepare()`. Screen AI is pinned: update its version, package ids and SHA-256s together. A copy in `~/.config/screen_ai` wins over the downloaded one.
 - Boxes are 0 to 1 with **center** coordinates.
-- Providers that return lines should use `group_lines_into_paragraphs` from `providers/postprocessing.py`.
+- Providers that return lines should use `group_lines_into_paragraphs` from `ocr/providers/postprocessing.py`.
 - Add a new provider to `datas` and `hiddenimports` in every PyInstaller spec, or it will be missing from the exe.
 
 ### Dictionary

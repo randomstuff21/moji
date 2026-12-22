@@ -12,7 +12,7 @@ from meikipop.config.config import config, APP_NAME, APP_VERSION, BASED_ON, IS_W
 from meikipop.gui.ui_theme import settings_stylesheet, THEME_CHOICES, display_name
 from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
-from meikipop.ocr.ocr import OcrProcessor
+from meikipop.ocr.ocr import OcrProcessor, FALLBACK_PROVIDER
 import mss
 from meikipop.translate.engines import ENGINES, DeepL, GoogleCloud, GoogleFree, MicrosoftFree, Offline, LocalAI, SOURCE_LANGUAGES, TARGET_LANGUAGES
 
@@ -127,7 +127,8 @@ GROUP_TITLES = {
 # Help behind the (i) icon, only where a setting isn't self-explanatory. Keyed by the displayed label.
 HELP = {
     "OCR Engine": "The engine that recognizes text in screenshots.\n\n"
-                  "• Chrome Screen AI (recommended): most accurate on stylized game fonts. Runs locally.\n"
+                  "• Chrome Screen AI (recommended): most accurate on stylized game fonts. Runs locally. "
+                  "Downloads about 77 MB on first use.\n"
                   "• Meiki OCR: fast, Japanese only. Runs locally.\n"
                   "• Google Lens: highly accurate, but screenshots are sent to Google.",
     "Popup Position": "Where the dictionary popup appears.\n\n"
@@ -330,7 +331,10 @@ class SettingsDialog(QDialog):
         self.ocr_provider_combo = QComboBox()
         for name in self.ocr_processor.available_providers.keys():
             self.ocr_provider_combo.addItem(display_name(name), name)
-        self.ocr_provider_combo.setCurrentIndex(max(self.ocr_provider_combo.findData(config.ocr_provider), 0))
+        saved_index = self.ocr_provider_combo.findData(config.ocr_provider)
+        if saved_index < 0:  # that engine no longer exists: show the one Moji falls back to
+            saved_index = max(self.ocr_provider_combo.findData(FALLBACK_PROVIDER), 0)
+        self.ocr_provider_combo.setCurrentIndex(saved_index)
         self.ocr_provider_combo.currentIndexChanged.connect(
             lambda _: self._update_glens_state(self.ocr_provider_combo.currentData()))
         self._set_expanding(self.ocr_provider_combo)

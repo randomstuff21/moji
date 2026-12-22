@@ -46,6 +46,16 @@ class OcrProvider(abc.ABC):
         """A user-friendly name for this provider."""
         raise NotImplementedError
 
+    @classmethod
+    def prepare(cls, progress, cancel):
+        """
+        Optional: download whatever the provider needs before it is created. Runs on a background thread.
+
+        Args:
+            progress: Call with a whole number from 0 to 100 while downloading.
+            cancel: A threading.Event. Stop when it is set (raise DownloadCancelled).
+        """
+
     @abc.abstractmethod
     def scan(self, image: Image.Image) -> Optional[List[Paragraph]]:
         """

@@ -42,6 +42,7 @@ class MeikiOcrProvider(OcrProvider):
 
         except Exception as e:
             logger.error(f"failed to initialize {self.NAME}: {e}", exc_info=True)
+            raise  # the app must know, so it can tell the user and try again
 
     def scan(self, image: Image.Image) -> Optional[List[Paragraph]]:
         """

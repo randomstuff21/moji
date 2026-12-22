@@ -68,6 +68,8 @@ def run_gui():
     translate_worker = TranslateWorker(shared_state, ocr_processor)
     translate_controller = TranslateController(translate_worker, shared_state)
     tray_icon = TrayIcon(screen_manager, ocr_processor, popup_window, input_loop, lookup, translate_controller)
+    ocr_processor.signals.status.connect(translate_controller.show_status)
+    ocr_processor.signals.status.connect(tray_icon.show_status)
 
     for t in [lookup, hit_scanner, ocr_processor, screen_manager, input_loop, translate_worker]:
         t.start()
@@ -91,6 +93,7 @@ def run_gui():
     exit_code = app.exec()
 
     shared_state.running = False
+    ocr_processor.cancel_loading()
     shared_state.screenshot_trigger_event.set()
     shared_state.ocr_queue.put(None)
     shared_state.hit_scan_queue.trigger()

@@ -208,8 +208,10 @@ class BoxOverlay(QWidget):
 class ModeLabel(QWidget):
     """Small pill in the top-right corner that says which mode Moji is in."""
 
-    def __init__(self):
+    def __init__(self, mode_name):
         super().__init__()
+        self.mode_name = mode_name  # function that returns the current mode's name
+        self.status = ""  # stays visible until cleared, e.g. a download in progress
         self.setWindowFlags(WINDOW_FLAGS)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
@@ -219,10 +221,28 @@ class ModeLabel(QWidget):
         layout.addWidget(self.label)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
-        self.timer.timeout.connect(self._timeout)
+        self.timer.timeout.connect(self.settle)
         self._capture_hidden = False
 
-    def flash(self, text: str):
+    def set_status(self, text: str, stays: bool):
+        self.status = text if stays else ""
+        if text and not stays:
+            self.flash(text, 8000)
+        else:
+            self.settle()
+
+    def settle(self):
+        """Go back to what should be visible when nothing is being announced."""
+        if self.status:
+            self.flash(self.status, None)
+        elif config.always_show_mode_label:
+            self.flash(self.mode_name(), None)
+        else:
+            self.timer.stop()
+            self.hide()
+
+    def flash(self, text: str, duration=2500):
+        """Show the text for `duration` milliseconds, or until something replaces it if None."""
         bg, fg, accent = _theme_colors(opaque=True)
         self.label.setText(f'<span style="color:{accent.name()};">●</span>&nbsp; Moji · {html.escape(text)}')
         self.label.setStyleSheet(
@@ -236,14 +256,10 @@ class ModeLabel(QWidget):
         if not self._capture_hidden:
             hide_from_screen_capture(self)
             self._capture_hidden = True
-        if config.always_show_mode_label:
+        if duration is None:
             self.timer.stop()
         else:
-            self.timer.start(2500)
-
-    def _timeout(self):
-        if not config.always_show_mode_label:
-            self.hide()
+            self.timer.start(duration)
 
 
 class TranslateController(QObject):
@@ -262,7 +278,7 @@ class TranslateController(QObject):
         self.toggle_requested.connect(self.toggle)
         self.region_requested.connect(self.select_region)
         self.cycle_requested.connect(self.cycle_mode)
-        self.mode_label = ModeLabel()
+        self.mode_label = ModeLabel(self.mode_name)
         self.on_state_changed = None  # set by the tray to refresh its checkmarks
         self._hotkey_handles = []
         self._last_hotkey_time = 0.0
@@ -315,6 +331,10 @@ class TranslateController(QObject):
 
     def show_mode(self):
         self.mode_label.flash(self.mode_name())
+
+    def show_status(self, text: str, stays: bool):
+        """What the OCR engine is doing, such as downloading. Empty text means nothing to report."""
+        self.mode_label.set_status(text, stays)
 
     def cycle_mode(self):
         """Lookup → Translate a dragged area → Translate the whole screen → Lookup."""
@@ -373,10 +393,7 @@ class TranslateController(QObject):
 
     def reapply_settings(self):
         self.box.apply_style()
-        if config.always_show_mode_label:
-            self.show_mode()
-        else:
-            self.mode_label.hide()
+        self.mode_label.settle()
         self.register_hotkeys()
         self._after_change()
 

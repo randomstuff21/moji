@@ -199,15 +199,22 @@ class TrayIcon(QSystemTrayIcon):
         provider_name = action.data()
         if provider_name != config.ocr_provider:
             self.ocr_processor.switch_provider(provider_name)
+            self._refresh_ocr_check()  # the switch may have failed
 
-    def reapply_settings(self):
-        """Updates the tray menu's checkmarks to reflect the current config."""
-        self.menu.setStyleSheet(menu_stylesheet(config.app_theme))
-        # Update OCR Provider selection
+    def _refresh_ocr_check(self):
         for action in self.ocr_action_group.actions():
             if action.data() == config.ocr_provider:
                 action.setChecked(True)
                 break
+
+    def show_status(self, text: str, stays: bool):
+        """Hovering the tray icon shows what the OCR engine is doing, such as downloading."""
+        self.setToolTip(f"{APP_NAME}: {text}" if text else APP_NAME)
+
+    def reapply_settings(self):
+        """Updates the tray menu's checkmarks to reflect the current config."""
+        self.menu.setStyleSheet(menu_stylesheet(config.app_theme))
+        self._refresh_ocr_check()
 
         # Update Scan Mode selection
         for action in self.scan_mode_action_group.actions():
