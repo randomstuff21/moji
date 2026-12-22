@@ -11,7 +11,7 @@ import re
 import threading
 import time
 import unicodedata
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 
 import cv2
@@ -24,6 +24,7 @@ from meikipop.translate.engines import ENGINES, get_engine, TranslationError, Ra
     GoogleFree, MicrosoftFree, Offline, LocalAI
 from meikipop.dictionary.lookup import normalize_long_vowels
 from meikipop.translate.look import refresh, set_alignment, text_lines
+from meikipop.translate.offline import describe_context
 from meikipop.utils.logger import CONSOLE_ONLY
 
 if IS_WAYLAND:
@@ -36,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 MAX_JITTER = 0.15  # up to 15% of characters (at least 1) may differ and still count as the same text
 CACHE_SIZE = 500
+RECENT_LINES = 4           # earlier lines that the offline translator gets as context
+NEARBY_TEXTS = 6
 MIN_REQUEST_GAP = 1.5      # seconds between two translation requests, at most
 BACKOFF_START = 30         # first pause after a "too many requests" answer, doubling up to BACKOFF_MAX
 BACKOFF_MAX = 300
@@ -148,6 +151,8 @@ class TranslateWorker(threading.Thread):
         self.ocr_processor = ocr_processor
         self.signals = TranslateSignals()
         self.cache = OrderedDict()
+        self.recent = deque(maxlen=RECENT_LINES)  # (original, translation) of the latest lines
+        self.nearby = {}  # text -> other texts on the screen, the closest first
         self.reset()
 
     def reset(self):
@@ -159,6 +164,8 @@ class TranslateWorker(threading.Thread):
         self.pending_signature = None
         self.seen_blocks = []
         self.blocks = []
+        self.recent.clear()
+        self.nearby = {}
         self.empty_since = None
         self.last_request_time = 0.0
         self.blocked_until = 0.0
@@ -273,8 +280,10 @@ class TranslateWorker(threading.Thread):
                 time.sleep(wait)
             logger.info(f"Translate: {len(to_translate)} new text block(s), sent as one request",
                         extra=CONSOLE_ONLY)
+            self._note_nearby(to_translate, found)
             for block, translated in zip(to_translate, self._translate([b.original for b in to_translate])):
                 block.translated = translated
+            self._note_recent(to_translate)
         if self._update_looks(new_blocks):
             unchanged = False
         self.blocks = new_blocks
@@ -293,6 +302,26 @@ class TranslateWorker(threading.Thread):
             return Offline.NAME
         return config.translate_engine
 
+    def _note_nearby(self, blocks, found):
+        """Find what else is on the screen near each new text. A menu label is clearer next to the others."""
+        self.nearby = {}
+        for b in blocks:
+            others = [(abs(b.x + b.w / 2 - x - w / 2) + abs(b.y + b.h / 2 - y - h / 2), text)
+                      for text, x, y, w, h in found if text != b.original]
+            self.nearby[b.original] = [text for _, text in sorted(others)[:NEARBY_TEXTS]]
+
+    def _note_recent(self, blocks):
+        """Dialogue and subtitles appear a line or two at a time. A whole new screen isn't an earlier line."""
+        if len(blocks) > 2:
+            self.recent.clear()
+            return
+        for b in blocks:
+            if b.translated and not b.translated.startswith("⚠") and len(_compact(b.original)) > 3:
+                self.recent.append((b.original, b.translated))
+
+    def _context(self, text) -> str:
+        return describe_context(text, list(self.recent), self.nearby.get(text, ()))
+
     def _translate(self, texts):
         engine_name, src, tgt = self.effective_engine(), config.translate_source_lang, config.translate_target_lang
         keys = [(engine_name, src, tgt, t) for t in texts]
@@ -302,7 +331,9 @@ class TranslateWorker(threading.Thread):
                        "Google Cloud (your API key)": config.google_cloud_api_key}.get(engine_name, "")
             self.last_request_time = time.perf_counter()
             try:
-                results = get_engine(engine_name).translate_batch(missing, src, tgt, api_key)
+                engine = get_engine(engine_name)
+                engine.context = self._context  # only the offline translator uses it, so it stays on this PC
+                results = engine.translate_batch(missing, src, tgt, api_key)
                 self.backoff = 0
             except ModelNotReady as e:
                 # First use: the offline model is downloading. Check again shortly.

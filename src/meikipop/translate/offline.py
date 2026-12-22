@@ -57,6 +57,35 @@ NOT_DOWNLOADED = "The offline translator isn't downloaded. You can download it i
 
 PROMPT = ("Translate the following text into {target}. Note that you should only output the "
           "translated result without any additional explanation:\n\n{text}")
+# Tencent's own wording for translating with context
+PROMPT_WITH_CONTEXT = ("[Background Information]\n{context}\n\nPlease translate the following text into {target}, "
+                       "taking the provided background information into consideration.\n\n[Source Text]\n{text}")
+MAX_CONTEXT = 600       # characters, so a screen full of text can't slow translations down
+
+
+def describe_context(text, recent=(), nearby=()) -> str:
+    """The lines before this one, with their translations, and other text on the screen. "" if there is none."""
+    left = MAX_CONTEXT
+
+    def fitting(items):
+        nonlocal left
+        lines = []
+        for item in items:
+            left -= len(item)
+            if left < 0:
+                break
+            lines.append(item)
+        return lines
+
+    # The newest lines matter most, so they are picked first. They still read best in their own order.
+    before = fitting(f"{original} → {translated}" for original, translated in reversed(recent) if original != text)[::-1]
+    around = fitting(t for t in nearby if t != text)
+    parts = []
+    if before:
+        parts.append("Previous lines and their translations:\n" + "\n".join(before))
+    if around:
+        parts.append("Other text on the same screen:\n" + "\n".join(around))
+    return "\n\n".join(parts)
 
 
 def detect_language(text: str) -> str:
@@ -373,15 +402,18 @@ class OfflineTranslator:
                     return
 
     # ---- translate ----
-    def _translate_one(self, url, text, target_name):
+    def _translate_one(self, url, text, target_name, context=""):
+        prompt = PROMPT_WITH_CONTEXT if context else PROMPT
         r = self._http.post(url + "/v1/chat/completions", timeout=90, json={
-            "messages": [{"role": "user", "content": PROMPT.format(target=target_name, text=text)}],
+            "messages": [{"role": "user", "content": prompt.format(target=target_name, text=text, context=context)}],
             "temperature": 0, "repeat_penalty": 1.05, "max_tokens": min(1024, 64 + 4 * len(text))})
         r.raise_for_status()
         return (r.json()["choices"][0]["message"]["content"] or "").strip()
 
-    def translate_many(self, texts, target_name):
-        """One request per text block, so blocks can never get mixed up."""
+    def translate_many(self, texts, target_name, contexts=None):
+        """One request per text block, so blocks can never get mixed up. `contexts` has one text per block
+        that helps to understand it (see describe_context) and isn't translated itself."""
+        contexts = contexts or [""] * len(texts)
         with self._lock:
             if not self._running():
                 raise RuntimeError("the offline translator isn't running")
@@ -389,7 +421,7 @@ class OfflineTranslator:
             self._busy += 1
         try:
             with ThreadPoolExecutor(PARALLEL) as pool:
-                return list(pool.map(lambda t: self._translate_one(url, t, target_name), texts))
+                return list(pool.map(lambda t, c: self._translate_one(url, t, target_name, c), texts, contexts))
         finally:
             with self._lock:
                 self._busy -= 1

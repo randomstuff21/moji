@@ -37,6 +37,7 @@ class RateLimited(TranslationError):
 class Engine:
     NAME = ""
     NEEDS_KEY = False
+    context = None  # a function that returns the context of a text, for engines that can use it
 
     def translate(self, text: str, source: str, target: str, api_key: str = "") -> str:
         raise NotImplementedError
@@ -153,7 +154,8 @@ class Offline(Engine):
         if message:
             raise ModelNotReady(message)
         try:
-            return offline_translator.translate_many(texts, LANGUAGE_NAMES.get(target, target))
+            contexts = [self.context(t) for t in texts] if self.context else None
+            return offline_translator.translate_many(texts, LANGUAGE_NAMES.get(target, target), contexts)
         except Exception as e:
             raise TranslationError(f"Offline translator failed: {e}") from e
 
