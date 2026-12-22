@@ -9,7 +9,7 @@ from meikipop.utils.paths import paths
 logger = logging.getLogger(__name__)
 
 APP_NAME = "Moji"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.0-beta.1"
 BASED_ON = "meikipop 2.1.2"
 MAX_DICT_ENTRIES = 10
 IS_LINUX = sys.platform.startswith('linux')

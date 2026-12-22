@@ -35,7 +35,7 @@ jobs:
         run: pyinstaller meikipop.win.x64.spec
 
       - name: build windows archive
-        run: powershell -Command "Compress-Archive -Path dist/Moji.exe -DestinationPath dist/Moji.windows.x64.zip"
+        run: powershell -Command "Compress-Archive -Path dist/Moji.exe,LICENSE -DestinationPath dist/Moji.windows.x64.zip"
 
       - name: upload windows artifact
         id: upload

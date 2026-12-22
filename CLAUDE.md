@@ -42,7 +42,7 @@ venv/Scripts/python -m unittest tests.test_translate  # one file
 - Tests use plain `unittest`. There is no pytest or linter. Every push to `main` runs them on Windows and Linux and builds the Windows app (`.github/workflows/main.yml`). It never publishes a release.
 - `TestOffline` is skipped on Windows, so a local run does not test `translate/offline.py`. The Linux job runs it and fails if any of it is skipped. Say so when you change that file. `tests/test_offline_windows.py` covers unpacking, starting and stopping on Windows with a pretend translator.
 - After changing the offline translator, its engine or its model, start the `offline translator check` job by hand (Actions tab). It runs the real one through the built `Moji.exe` on a PC without a graphics card and reports the translations and times.
-- Pull requests and `v*` releases build for Windows only. The Linux and macOS build files are kept but unused.
+- Pull requests and releases are Windows only. The Linux and macOS build files are kept but unused.
 
 These **overwrite the user's `dictionary.pkl`**, so ask before running them:
 
@@ -59,7 +59,7 @@ venv/Scripts/python -m pip install pyinstaller
 venv/Scripts/python -m PyInstaller meikipop.win.x64.spec
 ```
 
-Pushing a `v*` tag publishes a release. Don't do that unless I ask.
+Pushing a `v*` tag publishes a release. Don't do that unless I ask. It needs a matching `APP_VERSION`, notes in `docs/release-notes/<tag>.md`, and a passed `main` run for that commit. `release.yml` then checks that run's zip for personal data and publishes that same zip. A `-` in the version makes it a pre-release. Push only that one tag: the local repo also has upstream's tags.
 
 ## Names
 
