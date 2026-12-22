@@ -1,4 +1,5 @@
 # .github/workflows/pr-build.yml
+# Moji only supports Windows for now. The Linux and macOS build files are still here, but nothing uses them.
 name: pre-release builds
 
 on:
@@ -12,9 +13,3 @@ permissions:
 jobs:
   build-windows:
     uses: ./.github/workflows/build-windows.yml
-  build-linux:
-    uses: ./.github/workflows/build-linux.yml
-  build-flatpak:
-    uses: ./.github/workflows/build-flatpak.yml
-  build-macos:
-    uses: ./.github/workflows/build-macos.yml
