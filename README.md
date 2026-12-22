@@ -115,6 +115,28 @@ changes are saved to a platform-specific user data directory which contains `con
 - linux: `~/.config/meikipop/`
 - macos: `~/Library/Application Support/meikipop/`
 
+## what moji downloads and how to remove it
+
+| download | when | from | size |
+|---|---|---|---|
+| dictionary | first start | [moji's github](https://github.com/randomstuff21/moji/releases) | about 14 mb (41 mb unpacked) |
+| chrome screen ai (reads the text on your screen) | first start | google | about 77 mb (125 mb unpacked) on windows |
+| meiki ocr | only if screen ai can't load, or you choose it | hugging face | |
+| mida + VOCR6 | only if you choose it | hugging face | |
+| offline translator | only if you choose it and click `Download` | github and hugging face | about 1.4 gb |
+
+the dictionary, screen ai and the offline translator are checked against known fingerprints (sha-256) before they are used.
+
+*   **to free up space:** right-click the tray icon, open the settings and go to `Downloads`. tick what you don't need and click `Remove Selected...`. your settings and api keys are kept. the dictionary and the text reader you use are downloaded again when moji needs them.
+*   **to uninstall:** in the same place, click `Remove Everything...`. this also deletes your settings, api keys and imported dictionaries. then delete moji itself.
+*   **to get a newer dictionary:** update moji, remove `Dictionary` under `Downloads` and start moji again. this also replaces dictionaries you imported.
+
+the dictionary contains data from these projects:
+*   [JMdict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project) and [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project), property of the [Electronic Dictionary Research and Development Group](https://www.edrdg.org/), used in conformance with the group's [licence](https://www.edrdg.org/edrdg/licence.html) ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/))
+*   [jiten.moe](https://jiten.moe/other) word frequencies ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/))
+*   [CHISE](https://github.com/chise/ids) kanji components, via [cjkvi-ids](https://github.com/cjkvi/cjkvi-ids) ([GPL v2 or later](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html))
+*   word ending rules from [Nazeka](https://github.com/wareya/nazeka) (public domain)
+
 ## using alternative ocr backends...
 
 meikipop's architecture allows you to choose whatever ocr suits your use case best:

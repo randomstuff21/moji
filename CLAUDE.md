@@ -91,7 +91,7 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - Results reach the GUI through Qt signals to `TranslateController` (`gui/translate_overlay.py`), which owns the overlays, mode switching and global hotkeys (Windows only).
 - Engines live in `translate/engines.py` and are registered in `ENGINES`. The exception type sets the retry: `RateLimited` backs off for longer each time, `ModelNotReady` retries in 2 s, any other `TranslationError` pauses 10 s.
 - Error blocks start with `⚠`. The worker and overlay rely on that prefix to recognize errors.
-- `translate/offline.py` downloads a pinned llama.cpp build and model on first use, then runs it as a local process that closes when idle. When changing either one, update its URL and SHA-256 together.
+- `translate/offline.py` downloads a pinned llama.cpp build and model after the user agrees, then runs it as a local process that closes when idle. When changing either one, update its URL and SHA-256 together.
 
 ### OCR providers
 
@@ -106,9 +106,21 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 ### Dictionary
 
 - `dictionary/customdict.py` reads `dictionary.pkl`. `scripts/build_dictionary.py` and both Yomitan importers write it. A format change must be made in all four.
-- If the file is missing, it is downloaded from the upstream repo's `dictionary-latest` release.
+- If the file is missing, `gui/dictionary_setup.py` downloads the pinned copy from this fork's `dictionary-YYYY-MM-DD` release and checks its SHA-256 before opening it. A `dictionary.pkl` the user built or imported is never checked or replaced.
 - `normalize_long_vowels` in `dictionary/lookup.py` fixes OCR misreading ー. Translate mode uses it too.
 - `config.popup_layout` picks the popup renderer: `yomitan` (default, `gui/entry_render.py`) or `classic` (in `gui/popup.py`). Only `classic` shows formatting from `import-yomitan-dict-html`, because `yomitan` escapes HTML.
+
+#### Updating the dictionary
+
+Do this about once a month: the JMdict licence requires regular updates. Publishing needs my OK each time. **Never replace or delete a published dictionary**, because released versions of Moji depend on it.
+
+1. Download a fresh `dictionary.zip` from upstream's [`dictionary-latest`](https://github.com/rtr46/meikipop/releases/tag/dictionary-latest) release. Never use the `dictionary.pkl` on my PC. It may contain dictionaries I imported.
+2. Inspect it without unpickling. The zip must hold only `dictionary.pkl`, and this must print nothing (Git Bash). If anything looks odd, stop and tell me.
+   `venv/Scripts/python -I -X utf8 -m pickletools dictionary.pkl | grep -E '^ *[0-9]+: .{1,6} +(GLOBAL|STACK_GLOBAL|INST|OBJ|NEWOBJ|NEWOBJ_EX|REDUCE|BUILD|EXT[124]|PERSID|BINPERSID)'`
+3. Check that the data sources and licenses in `scripts/build_dictionary.py` and the last release's notes haven't changed.
+4. Publish the zip unchanged as a new release `dictionary-YYYY-MM-DD` on `randomstuff21/moji`, marked as a pre-release so it never becomes "Latest". Copy the credits from the last one.
+5. Download it back without being signed in and compare the SHA-256.
+6. Update `DICTIONARY_RELEASE` and `DICTIONARY_SHA256` in `dictionary/customdict.py` together, then run `tests.test_dictionary_download`.
 
 ### Settings
 
