@@ -1,4 +1,5 @@
 # meikipop/gui/popup.py
+import dataclasses
 import logging
 import threading
 from typing import List, Optional
@@ -11,7 +12,7 @@ from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication
 from meikipop.config.config import config, IS_MACOS
 from meikipop.dictionary.lookup import DictionaryEntry, KanjiEntry
 from meikipop.gui.magpie_manager import magpie_manager
-from meikipop.gui.entry_render import render_word_entry
+from meikipop.gui.entry_render import MAX_SENSES, render_word_entry
 
 # macOS-specific imports for focus management
 if IS_MACOS:
@@ -22,12 +23,16 @@ if IS_MACOS:
 
 logger = logging.getLogger(__name__)
 
+# The popup never grows taller than this share of the screen the cursor is on.
+MAX_SCREEN_HEIGHT_RATIO = 0.45
+
 
 class Popup(QWidget):
     def __init__(self, shared_state, input_loop):
         super().__init__()
         self._latest_data = None
         self._last_latest_data = None
+        self._last_max_height = None
         self._data_lock = threading.Lock()
         self._previous_active_window_on_mac = None
 
@@ -164,12 +169,15 @@ class Popup(QWidget):
             self._calibrate_empirically()
 
         latest_data = self.get_latest_data()
-        if latest_data and latest_data != self._last_latest_data:
+        max_height = self._max_popup_height()
+        # the height limit also changes when the cursor moves to a screen of another size
+        if latest_data and (latest_data != self._last_latest_data or max_height != self._last_max_height):
             # update popup content
-            full_html, new_size = self._calculate_content_and_size_char_count(latest_data)
+            full_html, new_size = self._fit_content_to_height(latest_data, max_height)
             self.display_label.setText(full_html)
             self.setFixedSize(new_size)
         self._last_latest_data = latest_data
+        self._last_max_height = max_height
 
         if self._latest_data and self.input_loop.is_virtual_hotkey_down() and config.is_enabled \
                 and not config.translate_enabled:
@@ -233,8 +241,70 @@ class Popup(QWidget):
         </div>
         """
 
-    def _calculate_content_and_size_char_count(self, entries: Optional[List[DictionaryEntry]]) -> tuple[
-        Optional[str], Optional[QSize]]:
+    @staticmethod
+    def _max_popup_height() -> int:
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        return int(screen.geometry().height() * MAX_SCREEN_HEIGHT_RATIO)
+
+    @staticmethod
+    def _shown_definitions(entry: DictionaryEntry) -> int:
+        """How many definitions the current layout shows for an entry when there is room.
+        An entry without any still counts as one, because its word takes up space."""
+        count = len(entry.senses)
+        if config.popup_layout == 'yomitan':
+            count = min(count, MAX_SENSES)
+        return max(count, 1)
+
+    def _keep_definitions(self, words: List[DictionaryEntry], keep: int) -> List[DictionaryEntry]:
+        """The first `keep` definitions, best-ranked entries first. Returns shortened copies,
+        because the originals are shared with the lookup cache."""
+        kept = []
+        for entry in words:
+            if keep <= 0:
+                break
+            shown = min(self._shown_definitions(entry), keep)
+            kept.append(dataclasses.replace(entry, senses=entry.senses[:shown]))
+            keep -= shown
+        return kept
+
+    def _fit_content_to_height(self, entries: list, max_height: int) -> tuple[Optional[str], Optional[QSize]]:
+        """Render the entries, dropping whole definitions from the lowest-ranked entries until the
+        popup fits. The top word and its first definition always stay, even if they alone are too tall."""
+        full = self._calculate_content_and_size_char_count(entries)
+        if full[1] is None or full[1].height() <= max_height:
+            return full
+
+        words = [e for e in entries if not isinstance(e, KanjiEntry)]
+        kanji = [e for e in entries if isinstance(e, KanjiEntry)]
+        if not words:
+            return full
+        total = sum(max(len(e.senses), 1) for e in words)
+
+        def render(keep, kanji_shown):
+            kept = self._keep_definitions(words, keep)
+            hidden = total - sum(max(len(e.senses), 1) for e in kept) + len(kanji) - len(kanji_shown)
+            return self._calculate_content_and_size_char_count(kept + kanji_shown, hidden)
+
+        kanji_shown = kanji
+        best = render(1, kanji_shown)
+        if kanji and best[1].height() > max_height:
+            kanji_shown = []
+            best = render(1, kanji_shown)
+
+        # Binary search for the most definitions that fit, so long results stay quick to show.
+        low, high = 2, sum(self._shown_definitions(e) for e in words)
+        while low <= high:
+            keep = (low + high) // 2
+            candidate = render(keep, kanji_shown)
+            if candidate[1].height() <= max_height:
+                best = candidate
+                low = keep + 1
+            else:
+                high = keep - 1
+        return best
+
+    def _calculate_content_and_size_char_count(self, entries: Optional[List[DictionaryEntry]],
+                                               hidden_count: int = 0) -> tuple[Optional[str], Optional[QSize]]:
         if not self.is_calibrated: return None, None
         if not entries: return None, None
 
@@ -318,6 +388,11 @@ class Popup(QWidget):
 
             definitions_html_final = f'{" " if config.compact_mode else "<br>"}<span style="font-size:{config.font_size_definitions}px;">{full_def_text_html}</span>'
             all_html_parts.append(f"{header_html}{definitions_html_final}")
+
+        if hidden_count:
+            all_html_parts.append(f'<div style="margin-top: 4px;"><span style="color: {config.color_foreground}; '
+                                  f'font-size:{max(config.font_size_definitions - 3, 9)}px;">'
+                                  f'+{hidden_count} more</span></div>')
 
         optimal_content_width = self.max_content_width * min(1.0, max_ratio)
         optimal_content_width = max(optimal_content_width, 200)
