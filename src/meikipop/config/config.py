@@ -75,6 +75,7 @@ class Config:
             'translate_target_lang': 'en',
             'deepl_api_key': '',
             'google_cloud_api_key': '',
+            'offline_download': 'ask',  # may the offline translator be downloaded: ask, yes or no
             'local_ai_enabled': False,
             'local_ai_url': 'http://localhost:11434/v1',
             'local_ai_model': 'qwen2.5:7b',

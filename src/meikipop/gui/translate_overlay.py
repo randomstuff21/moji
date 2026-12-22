@@ -17,6 +17,9 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QFontMetricsF, QTextOption
 from PyQt6.QtWidgets import QWidget, QLabel, QVBoxLayout, QApplication
 
 from meikipop.config.config import config
+from meikipop.gui import dialogs
+from meikipop.translate.engines import Offline
+from meikipop.translate.offline import offline_translator
 
 logger = logging.getLogger(__name__)
 
@@ -284,7 +287,12 @@ class TranslateController(QObject):
         self._held_hotkeys = set()  # already fired, and not released yet
         self._release_hook = None
         self._last_hotkey_time = 0.0
+        self._asking = False
+        self._progress_timer = QTimer(self)
+        self._progress_timer.setInterval(1000)
+        self._progress_timer.timeout.connect(self._show_download_progress)
         self.register_hotkeys()
+        QTimer.singleShot(0, self._check_offline)  # translation may still be on from last time
 
     def _hotkey_ready(self) -> bool:
         import time
@@ -313,16 +321,16 @@ class TranslateController(QObject):
             self.inplace.show_blocks(area, blocks)
 
     def toggle(self):
-        if not self._hotkey_ready():
+        if self._asking or not self._hotkey_ready():
             return
         if not config.translate_enabled and config.translate_area == "region" and not config.translate_region:
             if not self.select_region():
                 return
         config.translate_enabled = not config.translate_enabled
         config.save()
+        if self._after_change():
+            self.show_mode()
         logger.info(f"Translate mode {'ON (hover lookups paused)' if config.translate_enabled else 'OFF'}")
-        self._after_change()
-        self.show_mode()
 
     def mode_name(self) -> str:
         if not config.translate_enabled:
@@ -340,7 +348,7 @@ class TranslateController(QObject):
 
     def cycle_mode(self):
         """Lookup → Translate a dragged area → Translate the whole screen → Lookup."""
-        if not self._hotkey_ready():
+        if self._asking or not self._hotkey_ready():
             return
         if not config.translate_enabled:
             if not config.translate_region and not self.select_region():
@@ -359,9 +367,9 @@ class TranslateController(QObject):
         else:
             config.translate_enabled = False
         config.save()
+        if self._after_change():
+            self.show_mode()
         logger.info(f"Mode: {self.mode_name()}")
-        self._after_change()
-        self.show_mode()
 
     def set_area(self, area: str):
         """'region' or a screen number as a string."""
@@ -384,7 +392,54 @@ class TranslateController(QObject):
         self._after_change()
         return True
 
-    def _after_change(self):
+    def _check_offline(self) -> bool:
+        """The offline translator is a big download, so ask first, and only once. Without it
+        translation stays off. Returns False in that case, after telling the user."""
+        if self._asking or not config.translate_enabled or self.worker.effective_engine() != Offline.NAME \
+                or config.offline_download == "yes" or not offline_translator.needs_download():
+            return True
+        config.translate_enabled = False  # nothing should start while the question is open
+        agreed = False
+        if config.offline_download == "ask":
+            self._asking = True
+            try:
+                agreed = dialogs.ask(
+                    "Download the offline translator?",
+                    "This is an AI model that lets Moji translate directly on this PC.\n\n"
+                    "•  It's about 1.4 GB and downloads once.\n"
+                    "•  After that it works without internet, and your text is never sent online.\n\n"
+                    "If you choose Not now, you can download it later in Settings > Translate.",
+                    "Download", "Not now")
+            finally:
+                self._asking = False
+        if agreed:
+            config.translate_enabled = True
+            self.download_offline()  # also saves the settings
+        else:
+            config.offline_download = "no"
+            config.save()
+            self.mode_label.flash("Translation is off: the offline translator isn't downloaded. "
+                                  "Get it in Settings > Translate.", 8000)
+        if self.on_state_changed:
+            self.on_state_changed()
+        return agreed
+
+    def download_offline(self):
+        """The user agreed. Progress shows in the corner, also when there is no text to translate."""
+        offline_translator.download()
+        self._progress_timer.start()
+
+    def _show_download_progress(self):
+        state, message = offline_translator.state()
+        if state == "busy":
+            self.mode_label.set_status(message, True)
+            return
+        self._progress_timer.stop()
+        self.mode_label.set_status("The offline translator is ready." if state == "ready" else message, False)
+
+    def _after_change(self) -> bool:
+        """Returns False when translation could not be turned on (the user has been told why)."""
+        allowed = self._check_offline()
         self.worker.reset()
         self.hide_all()
         if not config.translate_enabled and self.shared_state:
@@ -392,6 +447,7 @@ class TranslateController(QObject):
             self.shared_state.screenshot_trigger_event.set()
         if self.on_state_changed:
             self.on_state_changed()
+        return allowed
 
     def reapply_settings(self):
         self.box.apply_style()

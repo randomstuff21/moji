@@ -1,0 +1,168 @@
+"""The offline translator may only be downloaded after the user agreed. Nothing here touches real
+data: the folder is temporary, settings are never saved, and downloading is replaced."""
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtWidgets import QApplication, QPushButton
+
+from meikipop.config.config import config
+from meikipop.gui import dialogs, translate_overlay, ui_theme
+from meikipop.translate import offline
+from meikipop.translate.engines import MicrosoftFree, Offline
+from meikipop.translate.worker import TranslateWorker
+
+
+class ConsentCase(unittest.TestCase):
+    def setUp(self):
+        self.app = QApplication.instance() or QApplication([])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = os.path.join(folder.name, "offline_translator")
+        self.engine = None
+        self.translator = offline.OfflineTranslator()
+        self.downloaded = []
+
+        def download(_, spec, dest, label):
+            self.downloaded.append(spec["name"])
+            if spec is offline.MODEL_FILE:
+                open(dest, "w").close()
+
+        for patch in (
+                mock.patch.object(config, "save"),
+                mock.patch.object(config, "offline_download", "ask"),
+                mock.patch.object(config, "translate_enabled", False),
+                mock.patch.object(config, "translate_engine", Offline.NAME),
+                mock.patch.object(config, "translate_area", "1"),
+                mock.patch.object(offline, "BASE_DIR", self.base),
+                mock.patch.object(offline, "OLD_MODELS_DIR", os.path.join(folder.name, "old")),
+                mock.patch.object(offline.shutil, "disk_usage", return_value=mock.Mock(free=1 << 40)),
+                mock.patch.object(offline.OfflineTranslator, "_server_path", lambda _: "llama-server"),
+                mock.patch.object(offline.OfflineTranslator, "_download", download),
+                mock.patch.object(offline.OfflineTranslator, "_start"),
+                mock.patch.object(offline.OfflineTranslator, "_watch_idle"),
+                mock.patch.object(ui_theme, "_icon_dir", return_value=folder.name),  # not the real cache
+                mock.patch.object(translate_overlay, "offline_translator", self.translator)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def finish(self):
+        if self.translator._thread:
+            self.translator._thread.join(5)
+
+    def install(self):
+        os.makedirs(self.base)
+        open(os.path.join(self.base, offline.MODEL_FILE["name"]), "w").close()
+
+
+class TestTranslator(ConsentCase):
+    def test_downloads_nothing_without_a_yes(self):
+        for answer in ("ask", "no"):
+            config.offline_download = answer
+            self.assertEqual(self.translator.status(), offline.NOT_DOWNLOADED)
+        self.assertIsNone(self.translator._thread)
+        self.assertFalse(os.path.exists(self.base))
+        self.assertEqual(self.translator.state()[0], "missing")
+
+    def test_download_remembers_the_yes_and_does_not_start_the_engine(self):
+        self.translator.download()
+        self.finish()
+        self.assertEqual(config.offline_download, "yes")
+        self.assertEqual(self.downloaded, [offline.MODEL_FILE["name"]])
+        self.assertEqual(self.translator.state()[0], "ready")
+        self.translator._start.assert_not_called()
+
+    def test_an_existing_download_starts_without_a_yes(self):
+        self.install()
+        self.assertNotEqual(self.translator.status(), offline.NOT_DOWNLOADED)
+        self.finish()
+        self.assertEqual(self.downloaded, [])
+        self.translator._start.assert_called_once()
+
+    def test_a_failed_download_is_reported(self):
+        with mock.patch.object(offline.OfflineTranslator, "_install", side_effect=RuntimeError("no internet")), \
+                self.assertLogs(offline.logger, "ERROR"):
+            self.translator.download()
+            self.finish()
+        self.assertEqual(self.translator.state()[0], "failed")
+
+
+class TestQuestion(ConsentCase):
+    def setUp(self):
+        super().setUp()
+        worker = mock.Mock(effective_engine=TranslateWorker.effective_engine)
+        with mock.patch.object(translate_overlay.TranslateController, "register_hotkeys"):
+            self.controller = translate_overlay.TranslateController(worker)
+        self.addCleanup(self.controller.mode_label.hide)
+        self.addCleanup(self.controller._progress_timer.stop)
+        self.question = mock.patch.object(dialogs, "ask", return_value=False).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def press_shortcut(self):
+        self.controller._last_hotkey_time = 0
+        self.controller.toggle()
+
+    def test_not_now_downloads_nothing_and_never_asks_again(self):
+        for _ in range(3):
+            self.press_shortcut()
+            self.assertFalse(config.translate_enabled)
+            self.assertIn("Settings > Translate", self.controller.mode_label.label.text().replace("&gt;", ">"))
+        self.question.assert_called_once()
+        self.assertEqual(config.offline_download, "no")
+        self.assertIsNone(self.translator._thread)
+
+    def test_translation_is_off_while_the_question_is_open(self):
+        def answer(*_):
+            self.assertFalse(config.translate_enabled)
+            self.press_shortcut()  # must not open a second question
+            return False
+        self.question.side_effect = answer
+        self.press_shortcut()
+        self.question.assert_called_once()
+
+    def test_yes_downloads_and_turns_translation_on(self):
+        self.question.return_value = True
+        self.press_shortcut()
+        self.finish()
+        self.assertTrue(config.translate_enabled)
+        self.assertEqual(self.downloaded, [offline.MODEL_FILE["name"]])
+
+    def test_settings_can_still_download_after_not_now(self):
+        self.press_shortcut()
+        self.controller.download_offline()
+        self.finish()
+        self.press_shortcut()
+        self.assertTrue(config.translate_enabled)
+        self.question.assert_called_once()
+
+    def test_no_question_when_installed_or_with_another_engine(self):
+        config.translate_engine = MicrosoftFree.NAME
+        self.press_shortcut()
+        self.assertTrue(config.translate_enabled)
+        self.press_shortcut()
+        config.translate_engine = Offline.NAME
+        self.install()
+        self.press_shortcut()
+        self.assertTrue(config.translate_enabled)
+        self.question.assert_not_called()
+
+    def test_says_what_it_is(self):
+        self.press_shortcut()
+        title, text, yes, no = self.question.call_args.args
+        self.assertEqual((yes, no), ("Download", "Not now"))
+        for part in ("1.4 GB", "once", "on this PC", "never sent online", "Settings > Translate"):
+            self.assertIn(part, text)
+
+
+class TestDialog(ConsentCase):
+    def test_enter_does_not_agree(self):
+        dialog = dialogs.build("Title", "Text", "Download", "Not now")
+        default = [b.text() for b in dialog.findChildren(QPushButton) if b.isDefault()]
+        self.assertEqual(default, ["Not now"])
+
+
+if __name__ == "__main__":
+    unittest.main()

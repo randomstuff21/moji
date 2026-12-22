@@ -17,6 +17,7 @@ class TestTranslateHotkeys(unittest.TestCase):
         keyboard = mock.Mock()
         with mock.patch.dict(sys.modules, {"keyboard": keyboard}), \
                 mock.patch.object(config, "translate_toggle_hotkey", "ctrl+alt+t"), \
+                mock.patch.object(config, "translate_enabled", False), \
                 mock.patch.object(TranslateController, "toggle"):
             controller = TranslateController(mock.Mock())
             controller.reapply_settings()  # must not add a second release hook

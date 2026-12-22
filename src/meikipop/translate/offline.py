@@ -6,7 +6,7 @@ Model:  Hy-MT3-1.8B by Tencent (Apache-2.0), a small model made only for transla
 Engine: llama.cpp (MIT), the official Windows build. It uses the graphics card through Vulkan and
         falls back to the processor.
 
-Both are downloaded once, on first use, into Moji's data folder and checked against known
+Both are downloaded once, after the user agreed, into Moji's data folder and checked against known
 checksums. The engine is a small background program that only this PC can reach. It is closed when
 Moji closes, and after a few idle minutes to give the graphics memory back.
 """
@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
+from meikipop.config.config import config
 from meikipop.utils.paths import paths
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ PARALLEL = 4            # text blocks translated at the same time
 START_TIMEOUT = 120     # seconds for the model to load
 IDLE_SECONDS = 180      # close the engine after this long without work
 RETRY_SECONDS = 60
+NOT_DOWNLOADED = "The offline translator isn't downloaded. You can download it in Settings > Translate."
 
 PROMPT = ("Translate the following text into {target}. Note that you should only output the "
           "translated result without any additional explanation:\n\n{text}")
@@ -144,13 +146,44 @@ class OfflineTranslator:
     def _running(self):
         return self._proc is not None and self._proc.poll() is None and bool(self._url)
 
+    def needs_download(self):
+        if sys.platform != "win32" and not self._server_path():
+            return False  # there is nothing to download yet: _install explains what's missing
+        return not (self._server_path() and os.path.exists(self._model_path()))
+
+    def state(self):
+        """What Settings shows: "ready", "busy", "failed" or "missing", and a message for the user."""
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return "busy", self._message
+            if not self.needs_download():
+                return "ready", "Downloaded. Works without internet."
+            if self._error:
+                return "failed", f"The download didn't finish: {self._error}"
+            return "missing", "Not downloaded. It's about 1.4 GB, once. Your text then stays on this PC."
+
+    def download(self):
+        """The user agreed: download in the background, without starting the translator yet."""
+        config.offline_download = "yes"
+        config.save()
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return
+            self._error = ""
+            self._message = "Preparing the download..."
+            self._thread = threading.Thread(target=self._prepare, args=(False,), daemon=True, name="OfflineTranslator")
+            self._thread.start()
+
     def status(self):
-        """None when ready to translate, otherwise a short message. Starts whatever is missing."""
+        """None when ready to translate, otherwise a short message. Starts whatever is missing,
+        but never downloads anything the user hasn't agreed to."""
         with self._lock:
             if self._running():
                 return None
             if self._thread and self._thread.is_alive():
                 return self._message
+            if config.offline_download != "yes" and self.needs_download():
+                return NOT_DOWNLOADED
             if self._error and time.time() - self._failed_at < RETRY_SECONDS:
                 return f"Offline translator: {self._error} Retrying in a minute."
             self._error = ""
@@ -159,9 +192,11 @@ class OfflineTranslator:
             self._thread.start()
             return self._message
 
-    def _prepare(self):
+    def _prepare(self, start=True):
         try:
             self._install()
+            if not start:
+                return
             self._start()
             threading.Thread(target=self._watch_idle, daemon=True, name="OfflineIdle").start()
         except Exception as e:

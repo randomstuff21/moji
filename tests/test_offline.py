@@ -10,6 +10,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
+from meikipop.config.config import config
 from meikipop.translate import engines, offline
 
 MODEL = os.urandom(3_000_000)
@@ -62,7 +63,7 @@ class TestOffline(unittest.TestCase):
         self.base = os.path.join(self.dir, "data")
         spec = {"url": f"http://127.0.0.1:{self.srv.server_port}/m", "name": "m.gguf",
                 "sha256": hashlib.sha256(MODEL).hexdigest()}
-        self.patches = [patch.object(offline, "BASE_DIR", self.base), patch.object(offline, "MODEL_FILE", spec),
+        self.patches = [patch.object(config, "offline_download", "yes"), patch.object(offline, "BASE_DIR", self.base), patch.object(offline, "MODEL_FILE", spec),
                         patch.object(offline, "OLD_MODELS_DIR", os.path.join(self.dir, "old")),
                         patch.object(offline.OfflineTranslator, "_server_path", lambda s: self.engine)]
         for p in self.patches:

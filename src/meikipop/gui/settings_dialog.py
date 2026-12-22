@@ -1,5 +1,5 @@
 # meikipop/gui/settings_dialog.py
-from PyQt6.QtCore import Qt, QObject, QEvent
+from PyQt6.QtCore import Qt, QObject, QEvent, QTimer
 from PyQt6.QtGui import QColor, QIcon, QFontDatabase
 from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
                              QSpinBox, QCheckBox, QPushButton, QColorDialog, QVBoxLayout, QHBoxLayout,
@@ -15,6 +15,7 @@ from meikipop.gui.popup import Popup
 from meikipop.ocr.ocr import OcrProcessor, FALLBACK_PROVIDER
 import mss
 from meikipop.translate.engines import ENGINES, DeepL, GoogleCloud, GoogleFree, MicrosoftFree, Offline, LocalAI, SOURCE_LANGUAGES, TARGET_LANGUAGES
+from meikipop.translate.offline import offline_translator
 
 THEMES = {
     "Nazeka": {
@@ -159,7 +160,7 @@ HELP = {
                           "• Microsoft Translator: comparable quality, no key. Text is sent to Microsoft. "
                           "Suitable for full screens.\n"
                           "• Offline: an AI translation model on this PC. No limits, and nothing is sent online. "
-                          "Downloads about 1.4 GB on first use.\n"
+                          "Asks before downloading about 1.4 GB.\n"
                           "• DeepL / Google Cloud: your own API key (both include a free monthly allowance).",
     "DeepL API Key": "Free keys are available at deepl.com/pro-api and end in ':fx'. Stored locally only.",
     "Google Cloud API Key": "A Google Cloud key with the Cloud Translation API enabled. Stored locally only.",
@@ -630,6 +631,26 @@ class SettingsDialog(QDialog):
         self.gcloud_key_edit.setPlaceholderText("Paste your own Google Cloud key")
         tr_layout.addRow(self.gcloud_key_label, self.gcloud_key_edit)
 
+        # The offline translator: a big download, so it can be started, retried and followed here
+        self.offline_label = QLabel("Offline Translator:")
+        self.offline_row = QWidget()
+        offline_layout = QHBoxLayout(self.offline_row)
+        offline_layout.setContentsMargins(0, 0, 0, 0)
+        self.offline_status = QLabel()
+        self.offline_status.setObjectName("muted")
+        self.offline_status.setWordWrap(True)
+        self.offline_button = QPushButton()
+        self.offline_button.setAutoDefault(False)
+        self.offline_button.clicked.connect(self._download_offline)
+        offline_layout.addWidget(self.offline_status, 1)
+        offline_layout.addWidget(self.offline_button)
+        tr_layout.addRow(self.offline_label, self.offline_row)
+        self.offline_timer = QTimer(self)
+        self.offline_timer.setInterval(500)
+        self.offline_timer.timeout.connect(self._update_offline_state)
+        self.offline_timer.start()
+        self._update_offline_state()
+
         # Local AI lives on the Advanced page: it needs extra setup and a capable GPU
         local_group = QGroupBox("Local AI Translation")
         local_layout = QFormLayout()
@@ -811,6 +832,21 @@ class SettingsDialog(QDialog):
         self.deepl_key_edit.setVisible(engine_name == DeepL.NAME)
         self.gcloud_key_label.setVisible(engine_name == GoogleCloud.NAME)
         self.gcloud_key_edit.setVisible(engine_name == GoogleCloud.NAME)
+        self.offline_label.setVisible(engine_name == Offline.NAME)
+        self.offline_row.setVisible(engine_name == Offline.NAME)
+
+    def _update_offline_state(self):
+        state, message = offline_translator.state()
+        self.offline_status.setText(message)
+        self.offline_button.setText("Try Again" if state == "failed" else "Download")
+        self.offline_button.setVisible(state in ("missing", "failed"))
+
+    def _download_offline(self):
+        if self.translate_controller:
+            self.translate_controller.download_offline()
+        else:
+            offline_translator.download()
+        self._update_offline_state()
 
     def _set_expanding(self, widget):
         """Helper to let a widget expand horizontally"""
