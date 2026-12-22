@@ -3,7 +3,6 @@ import io
 import logging
 import math
 import random
-import re
 import time
 from typing import Optional, List, Tuple
 
@@ -14,9 +13,8 @@ from meikipop.config.config import config
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
 from meikipop.ocr.providers.glensv2.lens_betterproto import LensOverlayServerRequest, WritingDirection, \
     LensOverlayServerResponse
-from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs
+from meikipop.ocr.providers.postprocessing import CJK_REGEX, group_lines_into_paragraphs, needs_space
 
-JAPANESE_REGEX = re.compile(r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]')
 
 logger = logging.getLogger(__name__)
 
@@ -76,14 +74,15 @@ class GoogleLensOcrV2(OcrProvider):
                     is_vertical = para.writing_direction == WritingDirection.TOP_TO_BOTTOM
 
                     for line in para.lines:
-                        line_has_japanese = any(JAPANESE_REGEX.search(w.plain_text) for w in line.words)
-                        if not line_has_japanese:
+                        if not any(CJK_REGEX.search(w.plain_text) for w in line.words):
                             continue
 
                         words_in_line = []
                         full_line_text = ""
-                        for word in line.words:
+                        for i, word in enumerate(line.words):
                             clean_word_text = word.plain_text.replace(' ', '')
+                            if i + 1 < len(line.words) and needs_space(clean_word_text, line.words[i + 1].plain_text):
+                                clean_word_text += ' '
 
                             w_box = BoundingBox(
                                 center_x=word.geometry.bounding_box.center_x,

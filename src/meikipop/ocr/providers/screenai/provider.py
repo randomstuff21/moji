@@ -2,7 +2,6 @@ import ctypes
 import logging
 import os
 import platform
-import re
 import shutil
 import sys
 import time
@@ -15,11 +14,10 @@ from PIL import Image
 from .chrome_screen_ai_pb2 import VisualAnnotation
 
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
-from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs
+from meikipop.ocr.providers.postprocessing import CJK_REGEX, group_lines_into_paragraphs, needs_space
 from meikipop.utils.download import download_file
 from meikipop.utils.paths import paths
 
-JAPANESE_REGEX = re.compile(r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]')
 
 logger = logging.getLogger(__name__)
 
@@ -232,8 +230,7 @@ class ScreenAiOcr(OcrProvider):
     def _transform(self, response: VisualAnnotation, img_w: int, img_h: int) -> List[Paragraph]:
         raw_lines = []
         for line_box in response.lines:
-            line_has_japanese = any(JAPANESE_REGEX.search(w.utf8_string) for w in line_box.words)
-            if not line_has_japanese:
+            if not any(CJK_REGEX.search(w.utf8_string) for w in line_box.words):
                 continue
             r = line_box.bounding_box
             line_bbox = BoundingBox(
@@ -247,8 +244,12 @@ class ScreenAiOcr(OcrProvider):
 
             words_in_line = []
             full_line_text = ""
-            for word_box in line_box.words:
-                for symbol in word_box.symbols:
+            for i, word_box in enumerate(line_box.words):
+                following = line_box.words[i + 1].utf8_string if i + 1 < len(line_box.words) else ''
+                for n, symbol in enumerate(word_box.symbols, start=1):
+                    text = symbol.utf8_string
+                    if n == len(word_box.symbols) and following and needs_space(word_box.utf8_string, following):
+                        text += ' '
                     wr = symbol.bounding_box
                     w_bbox = BoundingBox(
                         center_x=(wr.x + wr.width / 2) / img_w,
@@ -257,11 +258,11 @@ class ScreenAiOcr(OcrProvider):
                         height=wr.height / img_h
                     )
                     words_in_line.append(Word(
-                        text=symbol.utf8_string,
+                        text=text,
                         separator='',
                         box=w_bbox
                     ))
-                    full_line_text += symbol.utf8_string
+                    full_line_text += text
 
             raw_lines.append(Paragraph(
                 full_text=full_line_text,
