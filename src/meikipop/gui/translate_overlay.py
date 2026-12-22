@@ -281,6 +281,8 @@ class TranslateController(QObject):
         self.mode_label = ModeLabel(self.mode_name)
         self.on_state_changed = None  # set by the tray to refresh its checkmarks
         self._hotkey_handles = []
+        self._held_hotkeys = set()  # already fired, and not released yet
+        self._release_hook = None
         self._last_hotkey_time = 0.0
         self.register_hotkeys()
 
@@ -397,6 +399,13 @@ class TranslateController(QObject):
         self.register_hotkeys()
         self._after_change()
 
+    def _hotkey_pressed(self, combo, signal):
+        """Windows repeats a held key, so react only once until a key is released. The library's own
+        trigger_on_release option can't be used: with it, combinations like ctrl+alt+t never fire."""
+        if combo not in self._held_hotkeys:
+            self._held_hotkeys.add(combo)
+            signal.emit()
+
     def register_hotkeys(self):
         """Global hotkeys (Windows only for now; uses the same 'keyboard' library as the main hotkey)."""
         try:
@@ -409,12 +418,14 @@ class TranslateController(QObject):
             except (KeyError, ValueError):
                 pass
         self._hotkey_handles = []
+        if self._release_hook is None:
+            self._release_hook = keyboard.on_release(lambda event: self._held_hotkeys.clear())
         for combo, signal in ((config.translate_toggle_hotkey, self.toggle_requested),
                               (config.translate_region_hotkey, self.region_requested),
                               (config.mode_cycle_hotkey, self.cycle_requested)):
             if combo.strip():
                 try:
-                    self._hotkey_handles.append(keyboard.add_hotkey(combo, signal.emit, trigger_on_release=True))
+                    self._hotkey_handles.append(keyboard.add_hotkey(combo, self._hotkey_pressed, args=(combo, signal)))
                     logger.info(f"Translate hotkey registered: {combo}")
                 except Exception as e:
                     logger.error(f"Could not register hotkey '{combo}': {e}")
