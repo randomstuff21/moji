@@ -293,7 +293,7 @@ class TranslateWorker(threading.Thread):
     @staticmethod
     def effective_engine():
         """Free Google can't keep up with a whole screen, so that uses Microsoft (also free, also online).
-        Offline is never picked for Google users automatically: its first use is a 1.4 GB download."""
+        Offline is never picked for Google users automatically: its first use is a download of several GB."""
         if config.translate_engine not in ENGINES:
             return MicrosoftFree.NAME
         if config.translate_area != "region" and config.translate_engine == GoogleFree.NAME:

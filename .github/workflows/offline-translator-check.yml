@@ -1,6 +1,6 @@
 # .github/workflows/offline-translator-check.yml
 # Started by hand: Actions tab > "offline translator check" > Run workflow.
-# Builds Moji.exe and lets it download, unpack, start and time the real offline translator (about 1.4 GB)
+# Builds Moji.exe and lets it download, unpack, start and time the real offline translator (Lightweight, about 3.3 GB)
 # on a PC without a graphics card. It never publishes a release.
 name: offline translator check
 

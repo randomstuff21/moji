@@ -33,6 +33,7 @@ def _start(translator):
 
 def check(translator=offline_translator, sentences=SENTENCES) -> dict:
     config.offline_download = "yes"  # running this command is the consent; it isn't saved
+    config.offline_quality = "lightweight"  # what a PC without a graphics card gets
     result = {"ok": False, "sentences": []}
     try:
         begin = time.perf_counter()

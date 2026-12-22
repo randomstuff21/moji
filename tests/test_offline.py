@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
@@ -28,7 +29,8 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.headers.get("Authorization") != "Bearer " + KEY: return self.out(401, {})
-        text = body["messages"][0]["content"].split("\\n\\n", 1)[1]
+        text = body["messages"][-1]["content"]
+        text = text[text.index("<text>") + 6:-7] if "<text>" in text else text.split("\\n\\n", 1)[1]
         self.out(200, {"choices": [{"message": {"content": " EN " + text + "\\n"}}]})
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), H).serve_forever()
 ''' % sys.executable
@@ -63,7 +65,8 @@ class TestOffline(unittest.TestCase):
         self.base = os.path.join(self.dir, "data")
         spec = {"url": f"http://127.0.0.1:{self.srv.server_port}/m", "name": "m.gguf",
                 "sha256": hashlib.sha256(MODEL).hexdigest()}
-        self.patches = [patch.object(config, "offline_download", "yes"), patch.object(offline, "BASE_DIR", self.base), patch.object(offline, "MODEL_FILE", spec),
+        self.patches = [patch.object(config, "offline_download", "yes"), patch.object(offline, "BASE_DIR", self.base), patch.object(config, "offline_quality", "original"),
+                        patch.dict(offline.MODELS, original=replace(offline.MODELS["original"], file=spec)),
                         patch.object(offline, "OLD_MODELS_DIR", os.path.join(self.dir, "old")),
                         patch.object(offline.OfflineTranslator, "_server_path", lambda s: self.engine)]
         for p in self.patches:
@@ -107,7 +110,7 @@ class TestOffline(unittest.TestCase):
         self.assertEqual(Files.ranges, [1_000_000])
 
     def test_damaged_download_is_rejected(self):
-        offline.MODEL_FILE["sha256"] = "0" * 64
+        offline.MODELS["original"].file["sha256"] = "0" * 64
         self.t.status()
         self.t._thread.join(20)
         self.assertIn("damaged", self.t.status())

@@ -136,7 +136,7 @@ def main():
     remove_parser.add_argument("--wait-for", type=int, help=argparse.SUPPRESS)  # the Moji that is closing
 
     check_parser = subparsers.add_parser("check-offline-translator",
-                                         help="Download, start and time the offline translator (about 1.4 GB)")
+                                         help="Download, start and time the offline translator (about 3.3 GB)")
     check_parser.add_argument("result_file", help="Where to save the results (JSON)")
 
     args = parser.parse_args()

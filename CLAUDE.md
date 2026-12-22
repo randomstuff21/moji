@@ -95,7 +95,8 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - The offline translator also gets the last few lines and nearby text as context (`describe_context` in `translate/offline.py`). Online engines must never receive it.
 - Engines live in `translate/engines.py` and are registered in `ENGINES`. The exception type sets the retry: `RateLimited` backs off for longer each time, `ModelNotReady` retries in 2 s, any other `TranslationError` pauses 10 s.
 - Error blocks start with `⚠`. The worker and overlay rely on that prefix to recognize errors.
-- `translate/offline.py` downloads a pinned llama.cpp build and model after the user agrees, then runs it as a local process that closes when idle. When changing either one, update its URL and SHA-256 together.
+- `translate/offline.py` downloads a pinned llama.cpp build and model after the user agrees, then runs it as a local process that closes when idle. When changing either one, update its URL, SHA-256 and size together.
+- The models are the levels in `MODELS`: `lightweight` and `balanced`, plus `original` only for people who already have it. `config.offline_quality` is empty until the user chooses. A yes to one level never downloads another. Each level has its own entry in `utils/downloads.py` and its texts in `gui/quality_picker.py`.
 
 ### OCR providers
 
@@ -104,7 +105,7 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - The saved engine loads on a background thread (`OcrProcessor._load`), so `ocr_backend` is `None` until it is ready. A fallback is never written to `config.ocr_provider`.
 - A provider that needs files downloads them in `prepare()`. Screen AI is pinned: update its version, package ids and SHA-256s together. A copy in `~/.config/screen_ai` wins over the downloaded one.
 - Boxes are 0 to 1 with **center** coordinates.
-- Providers that return lines should use `group_lines_into_paragraphs` from `ocr/providers/postprocessing.py`.
+- Providers that return lines should use `group_lines_into_paragraphs` from `ocr/providers/postprocessing.py`. Skip lines without `CJK_REGEX` (it includes Korean), and use `needs_space` between words, because Korean needs its spaces.
 - Add a new provider to `datas` and `hiddenimports` in every PyInstaller spec, or it will be missing from the exe.
 
 ### Dictionary

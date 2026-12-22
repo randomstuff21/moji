@@ -98,8 +98,8 @@ class DownloadsPage(QWidget):
             elif OCR_ENGINES.get(item.key) == config.ocr_provider:
                 lines += ["", f"{item.name} is your current OCR engine, so Moji may download it again the next time "
                               f"it starts. To prevent that, first choose another engine in Settings > General."]
-            elif item.key == "offline":
-                lines += ["", "Moji will ask before downloading the offline translator again."]
+            elif item.key.startswith("offline_"):
+                lines += ["", f"Moji will ask before downloading \"{item.name}\" again."]
         return "\n".join(lines)
 
     def remove_selected(self):
@@ -128,8 +128,10 @@ class DownloadsPage(QWidget):
 
     def _remove(self, key) -> bool:
         """Stop whatever uses these files, then delete them. False if they're still in use."""
-        if key == "offline":
-            if self.translate_controller:
+        offline = key.startswith("offline_")
+        if offline:
+            last = sum(other.startswith("offline_") for other in (d.key for d in self.files.list())) <= 1
+            if self.translate_controller and last:  # another model can take over
                 self.translate_controller.stop_offline_translation()
             offline_translator.block()
         stopped_ocr = key in OCR_ENGINES and self.ocr_processor.release(OCR_ENGINES[key])
@@ -142,7 +144,7 @@ class DownloadsPage(QWidget):
         except InUse as e:
             logger.warning(f"{self.files.name(key)} is in use: {e}")
         finally:
-            if key == "offline":
+            if offline:
                 offline_translator.unblock(removed)
             if stopped_ocr and removed:
                 self.ocr_processor.signals.status.emit(

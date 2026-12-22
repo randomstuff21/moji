@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 REMOVING = ".removing"  # files get this ending first, so a half-deleted download is never used
 DICTIONARY_NOTE = "dictionary.downloaded.json"
+OFFLINE_ENGINE = "offline_engine"
 
 
 class InUse(Exception):
@@ -72,9 +73,14 @@ class MojiFiles:
              [(data, "", rf"dictionary\.pkl(\.part)?|dictionary-[\d-]+\.zip(\.part)?|{re.escape(DICTIONARY_NOTE)}")]),
             ("screen_ai", "Chrome Screen AI", "Reads the text on your screen.",
              [(data, "screen_ai", rf"{version}(\.tmp)?|(windows|linux|mac)[a-z0-9-]*-{version}\.zip(\.part)?")]),
-            ("offline", "Offline translator", "Translates on this PC.",
-             [(data, "offline_translator",
-               r"engine-b\d+(\.tmp)?|engine\.zip(\.part)?|engine\.log|Hy-MT[\w.-]+\.gguf(\.part)?"),
+            *((key, f"Offline translator: {name}", "Translates on this PC.",
+               [(data, "offline_translator", rf"{model}[\w.-]+\.gguf(\.part)?")])
+              for key, name, model in (("offline_lightweight", "Lightweight", "gemma-4-E2B"),
+                                       ("offline_balanced", "Balanced", "gemma-4-E4B"),
+                                       ("offline_original", "Original", "Hy-MT"))),
+            # Shared by all models, so it only shows up on its own when no model is left
+            (OFFLINE_ENGINE, "Offline translator", "The program that runs the translation models.",
+             [(data, "offline_translator", r"engine-b\d+(\.tmp)?|engine\.zip(\.part)?|engine\.log"),
               (data, "translate_models", r"[a-z]{2}_[a-z]{2}")]),
             ("meiki", "Meiki OCR", "Reads the text on your screen if Screen AI can't.",
              [(str(hf_dir), "", meiki), (str(hf_dir), ".locks", meiki)] if hf_dir else []),
@@ -101,8 +107,19 @@ class MojiFiles:
         return found
 
     def _paths(self, key):
+        paths = self._own_paths(key)
+        if key.startswith("offline_"):
+            others = [k[0] for k in self._known if k[0].startswith("offline_") and k[0] not in (key, OFFLINE_ENGINE)]
+            last = not any(self._own_paths(other) for other in others)
+            if key == OFFLINE_ENGINE:
+                return paths if last else []
+            if paths and last:
+                paths += self._own_paths(OFFLINE_ENGINE)  # nothing needs it anymore
+        return paths
+
+    def _own_paths(self, key):
         paths = [path for place in next(k[3] for k in self._known if k[0] == key) for path in self._find(*place)]
-        if key == "offline":  # only real Argos models from older Moji versions
+        if key == OFFLINE_ENGINE:  # only real Argos models from older Moji versions
             old = os.path.join(self.data_dir, "translate_models")
             paths = [p for p in paths if os.path.dirname(p) != old
                      or os.path.exists(os.path.join(p, "sentencepiece.model")) or p.endswith(REMOVING)]
@@ -226,12 +243,15 @@ def remove_pending(files: MojiFiles):
         return
     still_waiting = []
     known = [k[0] for k in files._known]
+    if "offline" in waiting:  # saved by a version that had only one model
+        waiting = [key for key in waiting if key != "offline"] + ["offline_original", OFFLINE_ENGINE]
     for key in waiting:
         if key not in known:
             continue
         try:
             files.remove(key)
-            if key == "offline":
+            if key == f"offline_{config.offline_quality or 'original'}":
+                config.offline_quality = ""
                 config.offline_download = "ask"
         except InUse as e:
             logger.warning(f"Could not remove {files.name(key)}, trying again next time: {e}")

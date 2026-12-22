@@ -10,10 +10,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication, QPushButton
 
 from meikipop.config.config import config
-from meikipop.gui import dialogs, translate_overlay, ui_theme
+from meikipop.gui import dialogs, quality_picker, translate_overlay, ui_theme
 from meikipop.translate import offline
 from meikipop.translate.engines import MicrosoftFree, Offline
 from meikipop.translate.worker import TranslateWorker
+
+
+LIGHTWEIGHT, BALANCED, ORIGINAL = (offline.MODELS[level].file["name"] for level in
+                                   ("lightweight", "balanced", "original"))
 
 
 class ConsentCase(unittest.TestCase):
@@ -28,12 +32,13 @@ class ConsentCase(unittest.TestCase):
 
         def download(_, spec, dest, label):
             self.downloaded.append(spec["name"])
-            if spec is offline.MODEL_FILE:
-                open(dest, "w").close()
+            open(dest, "w").close()
 
         for patch in (
                 mock.patch.object(config, "save"),
                 mock.patch.object(config, "offline_download", "ask"),
+                mock.patch.object(config, "offline_quality", ""),
+                mock.patch.object(offline, "graphics_memory", return_value=8 * 1024 ** 3),
                 mock.patch.object(config, "translate_enabled", False),
                 mock.patch.object(config, "translate_engine", Offline.NAME),
                 mock.patch.object(config, "translate_area", "1"),
@@ -53,9 +58,9 @@ class ConsentCase(unittest.TestCase):
         if self.translator._thread:
             self.translator._thread.join(5)
 
-    def install(self):
-        os.makedirs(self.base)
-        open(os.path.join(self.base, offline.MODEL_FILE["name"]), "w").close()
+    def install(self, name=LIGHTWEIGHT):
+        os.makedirs(self.base, exist_ok=True)
+        open(os.path.join(self.base, name), "w").close()
 
 
 class TestTranslator(ConsentCase):
@@ -71,7 +76,7 @@ class TestTranslator(ConsentCase):
         self.translator.download()
         self.finish()
         self.assertEqual(config.offline_download, "yes")
-        self.assertEqual(self.downloaded, [offline.MODEL_FILE["name"]])
+        self.assertEqual(self.downloaded, [LIGHTWEIGHT])
         self.assertEqual(self.translator.state()[0], "ready")
         self.translator._start.assert_not_called()
 
@@ -128,7 +133,7 @@ class TestQuestion(ConsentCase):
         self.press_shortcut()
         self.finish()
         self.assertTrue(config.translate_enabled)
-        self.assertEqual(self.downloaded, [offline.MODEL_FILE["name"]])
+        self.assertEqual(self.downloaded, [LIGHTWEIGHT])
 
     def test_settings_can_still_download_after_not_now(self):
         self.press_shortcut()
@@ -149,12 +154,119 @@ class TestQuestion(ConsentCase):
         self.assertTrue(config.translate_enabled)
         self.question.assert_not_called()
 
+    def test_not_now_keeps_the_model_that_is_here(self):
+        self.install(ORIGINAL)
+        config.offline_quality = "balanced"
+        self.press_shortcut()
+        self.question.assert_called_once()
+        self.assertTrue(config.translate_enabled)
+        self.assertEqual((config.offline_quality, self.downloaded), ("original", []))
+
     def test_says_what_it_is(self):
         self.press_shortcut()
         title, text, yes, no = self.question.call_args.args
         self.assertEqual((yes, no), ("Download", "Not now"))
-        for part in ("1.4 GB", "once", "on this PC", "never sent online", "Settings > Translate"):
-            self.assertIn(part, text)
+        for part in ("3.3 GB", "Lightweight", "once", "on this PC", "never sent online", "Settings > Translate"):
+            self.assertIn(part, title + text)
+
+
+class TestLevels(ConsentCase):
+    def test_new_users_get_what_fits_their_pc(self):
+        for gigabytes, level in ((0, "lightweight"), (8, "lightweight"), (12, "balanced")):
+            with mock.patch.object(offline, "graphics_memory", return_value=gigabytes * 1024 ** 3):
+                self.assertEqual(self.translator.level(), level)
+
+    def test_people_with_the_old_model_keep_it(self):
+        self.install(ORIGINAL)
+        self.assertEqual((self.translator.level(), self.translator.needs_download()), ("original", False))
+
+    def test_an_old_unfinished_download_is_still_the_old_model(self):
+        config.offline_download = "yes"
+        self.translator.status()
+        self.finish()
+        self.assertEqual(self.downloaded, [ORIGINAL])
+
+    def test_another_level_is_not_downloaded_without_a_new_yes(self):
+        self.install(ORIGINAL)
+        config.offline_quality = "balanced"
+        self.translator.status()
+        self.finish()
+        self.assertEqual(self.downloaded, [])
+        self.assertEqual(self.translator._working_on, "original")  # keeps translating with what is here
+
+    def test_switches_to_the_new_level_once_it_is_downloaded(self):
+        self.install(ORIGINAL)
+        self.translator._loaded = "original"
+        with mock.patch.object(offline.OfflineTranslator, "_running", return_value=True), \
+                mock.patch.object(offline.OfflineTranslator, "stop") as stop:
+            self.assertIsNone(self.translator.status())
+            self.translator.download("balanced")
+            self.finish()
+            self.assertEqual(self.downloaded, [BALANCED])
+            self.assertIsNotNone(self.translator.status())
+            stop.assert_called_once()
+        self.finish()
+        self.assertEqual(self.translator._working_on, "balanced")
+
+    def test_a_yes_while_the_translator_starts_is_not_lost(self):
+        self.install(ORIGINAL)
+        self.translator._loaded = "original"
+        with mock.patch.object(offline.OfflineTranslator, "is_busy", return_value=True):
+            self.translator.download("balanced")
+        self.assertEqual(self.downloaded, [])
+        with mock.patch.object(offline.OfflineTranslator, "_running", return_value=True):
+            self.assertIsNone(self.translator.status())  # keeps translating
+            self.finish()
+        self.assertEqual(self.downloaded, [BALANCED])
+
+    def test_enough_disk_space_for_the_picked_model(self):
+        with mock.patch.object(offline.shutil, "disk_usage", return_value=mock.Mock(free=5e9)), \
+                self.assertLogs(offline.logger, "ERROR"):
+            self.translator.download("balanced")
+            self.finish()
+        self.assertEqual(self.downloaded, [])
+        self.assertIn("6 GB of free disk space", self.translator.state("balanced")[1])
+        self.assertEqual(self.translator.state("lightweight")[0], "missing")
+
+    def test_each_model_gets_the_wording_it_understands(self):
+        gemma = offline.build_request("gemma", "やめる", "English", "Around: はい")["messages"]
+        self.assertEqual(gemma[1]["content"], "<context>\nAround: はい\n</context>\n\n<text>やめる</text>")
+        self.assertNotIn("system", str(offline.build_request("hunyuan", "やめる", "English")))
+
+
+class TestPicker(ConsentCase):
+    def picker(self):
+        picker = quality_picker.QualityPicker(self.translator)
+        self.addCleanup(picker.timer.stop)
+        return picker
+
+    def shown(self, picker):
+        return [level for level, card in picker.cards.items() if not card.isHidden()]
+
+    def test_new_users_see_two_levels_and_one_recommendation(self):
+        picker = self.picker()
+        self.assertEqual(self.shown(picker), ["lightweight", "balanced"])
+        self.assertEqual([level for level, c in picker.cards.items() if not c.badge.isHidden()], ["lightweight"])
+        self.assertEqual(picker.level(), "lightweight")
+
+    def test_the_old_model_shows_only_for_people_who_have_it(self):
+        self.install(ORIGINAL)
+        picker = self.picker()
+        self.assertEqual(self.shown(picker), ["lightweight", "balanced", "original"])
+        self.assertEqual(picker.level(), "original")
+        self.assertTrue(picker.cards["original"].button.isHidden())
+
+    def test_picking_downloads_nothing_until_the_button_is_clicked(self):
+        picker = self.picker()
+        picker.download.connect(self.translator.download)
+        picker.cards["balanced"].radio.setChecked(True)
+        self.assertEqual((picker.level(), self.downloaded), ("balanced", []))
+        picker.cards["balanced"].button.click()
+        self.finish()
+        picker.refresh()
+        self.assertEqual(self.downloaded, [BALANCED])
+        self.assertEqual(config.offline_quality, "balanced")
+        self.assertEqual(picker.cards["balanced"].status.text(), "Downloaded")
 
 
 class TestDialog(ConsentCase):

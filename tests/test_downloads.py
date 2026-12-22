@@ -38,7 +38,7 @@ class FilesCase(unittest.TestCase):
                 self.cache / "ui" / "x" / "down.svg",
                 self.data / "screen_ai" / screenai.VERSION / "resources" / "lib.dll",
                 self.data / "offline_translator" / f"engine-{offline.ENGINE_TAG}" / "llama-server.exe",
-                self.data / "offline_translator" / offline.MODEL_FILE["name"],
+                self.data / "offline_translator" / offline.MODELS["original"].file["name"],
                 self.data / "offline_translator" / "engine.log",
                 self.data / "translate_models" / "ja_en" / "sentencepiece.model",
                 *(self.data / "models" / "mida_vocr6" / m.filename for m in (mida.MIDA, mida.VOCR, mida.VOCR_V)),
@@ -51,6 +51,8 @@ class FilesCase(unittest.TestCase):
         self.files = MojiFiles(self.data, self.data, self.cache, self.hf)
         for patch in (mock.patch.object(config, "save"), mock.patch.object(config, "remove_at_next_start", ""),
                       mock.patch.object(config, "offline_download", "yes"),
+                      mock.patch.object(config, "offline_quality", ""),
+                      mock.patch.object(offline, "BASE_DIR", str(self.data / "offline_translator")),
                       mock.patch.object(config, "translate_enabled", False),
                       mock.patch.object(config, "ocr_provider", DEFAULT_PROVIDER),
                       mock.patch.object(ui_theme, "_icon_dir", return_value=str(self.root))):
@@ -70,12 +72,12 @@ class FilesCase(unittest.TestCase):
 class TestMojiFiles(FilesCase):
     def test_lists_each_download_with_its_size(self):
         found = {d.key: d.size for d in self.files.list()}
-        self.assertEqual(found, {"dictionary": 10, "screen_ai": 10, "offline": 40, "meiki": 40, "mida": 30})
+        self.assertEqual(found, {"dictionary": 10, "screen_ai": 10, "offline_original": 40, "meiki": 40, "mida": 30})
         self.assertEqual([downloads.readable_size(s) for s in (10, 77_000_000, 1_400_000_000)],
                          ["less than 1 MB", "77 MB", "1.4 GB"])
 
     def test_removes_only_what_was_picked(self):
-        for key, gone in (("offline", ("offline_translator", "translate_models")), ("screen_ai", ("screen_ai",)),
+        for key, gone in (("offline_original", ("offline_translator", "translate_models")), ("screen_ai", ("screen_ai",)),
                           ("mida", ("models",)), ("dictionary", ("dictionary.pkl",))):
             before = self.snapshot()
             self.files.remove(key)
@@ -86,6 +88,20 @@ class TestMojiFiles(FilesCase):
             for name in gone:
                 self.assertFalse((self.data / name).exists())
         self.assertTrue((self.data / "config.ini").exists())
+
+    def test_each_translation_model_can_be_removed_on_its_own(self):
+        folder = self.data / "offline_translator"
+        for level in ("lightweight", "balanced"):
+            (folder / offline.MODELS[level].file["name"]).write_text("x" * 10)
+        names = {d.key: d.name for d in self.files.list() if d.key.startswith("offline")}
+        self.assertEqual(names, {f"offline_{level}": f"Offline translator: {model.title}"
+                                 for level, model in offline.MODELS.items()})
+        for level in ("balanced", "original"):
+            self.files.remove(f"offline_{level}")
+            self.assertFalse((folder / offline.MODELS[level].file["name"]).exists())
+            self.assertTrue((folder / f"engine-{offline.ENGINE_TAG}").exists())  # the others need it
+        self.files.remove("offline_lightweight")
+        self.assertFalse(folder.exists())
 
     def test_only_meiki_models_leave_the_shared_folder(self):
         self.files.remove("meiki")
@@ -134,17 +150,17 @@ class TestMojiFiles(FilesCase):
     @unittest.skipUnless(sys.platform == "win32", "only Windows locks open files")
     def test_a_locked_file_means_nothing_is_deleted(self):
         before = self.snapshot()
-        with open(self.data / "offline_translator" / offline.MODEL_FILE["name"], "rb"):
+        with open(self.data / "offline_translator" / offline.MODELS["original"].file["name"], "rb"):
             with self.assertRaises(InUse):
-                self.files.remove("offline")
+                self.files.remove("offline_original")
             self.assertEqual(self.snapshot(), before)
-        self.files.remove("offline")
+        self.files.remove("offline_original")
         self.assertFalse((self.data / "offline_translator").exists())
 
     def test_leftovers_of_an_interrupted_removal_are_cleaned_up(self):
         engine = self.data / "offline_translator" / f"engine-{offline.ENGINE_TAG}"
         engine.rename(str(engine) + downloads.REMOVING)
-        self.files.remove("offline")
+        self.files.remove("offline_original")
         self.assertFalse((self.data / "offline_translator").exists())
 
     def test_knows_which_dictionary_was_downloaded(self):
@@ -168,11 +184,17 @@ class TestNextStart(FilesCase):
         self.assertTrue((self.data / "screen_ai").exists())
         self.assertEqual((config.remove_at_next_start, config.offline_download), ("", "ask"))
 
-    def test_keeps_waiting_while_in_use(self):
+    def test_a_removal_saved_by_an_older_version_still_happens(self):
         config.remove_at_next_start = "offline"
+        remove_pending(self.files)
+        self.assertFalse((self.data / "offline_translator").exists())
+        self.assertEqual((config.remove_at_next_start, config.offline_download), ("", "ask"))
+
+    def test_keeps_waiting_while_in_use(self):
+        config.remove_at_next_start = "offline_original"
         with mock.patch.object(self.files, "remove", side_effect=InUse("x")), self.assertLogs(downloads.logger):
             remove_pending(self.files)
-        self.assertEqual((config.remove_at_next_start, config.offline_download), ("offline", "yes"))
+        self.assertEqual((config.remove_at_next_start, config.offline_download), ("offline_original", "yes"))
 
 
 class TestPage(FilesCase):
@@ -199,7 +221,7 @@ class TestPage(FilesCase):
         before = self.snapshot()
         self.assertFalse(self.page.remove_button.isEnabled())
         self.ask.return_value = False
-        self.pick("offline", "dictionary")
+        self.pick("offline_original", "dictionary")
         self.page.remove_everything()
         self.assertEqual(self.snapshot(), before)
         self.translator.block.assert_not_called()
@@ -208,10 +230,17 @@ class TestPage(FilesCase):
         def block():
             self.assertTrue((self.data / "offline_translator").exists())
         self.translator.block.side_effect = block
-        self.pick("offline")
+        self.pick("offline_original")
         self.controller.stop_offline_translation.assert_called_once()
         self.translator.unblock.assert_called_once_with(True)
-        self.assertNotIn("offline", self.page.checks)
+        self.assertNotIn("offline_original", self.page.checks)
+
+    def test_translation_stays_on_when_another_model_is_left(self):
+        (self.data / "offline_translator" / offline.MODELS["balanced"].file["name"]).write_text("x")
+        self.page.refresh()
+        self.pick("offline_original")
+        self.controller.stop_offline_translation.assert_not_called()
+        self.translator.block.assert_called_once()
 
     def test_warns_about_imported_dictionaries(self):
         self.pick("dictionary")
@@ -294,6 +323,7 @@ class TestStopping(FilesCase):
             translator.download()  # ignored while blocked
             self.assertFalse(translator._thread.is_alive())
             self.assertEqual(translator.status(), offline.NOT_DOWNLOADED)
+        self.files.remove("offline_original")
         translator.unblock(True)
         self.assertEqual(config.offline_download, "ask")
 

@@ -60,7 +60,7 @@ def resolve_theme(name: str) -> dict:
 def _icon_dir(t: dict) -> str:
     """Small SVG icons (arrows, switches) drawn in the theme's colours, cached on disk."""
     d = os.path.join(paths.cache_dir, "ui", t["accent"].lstrip("#") + t["muted"].lstrip("#") + t["field"].lstrip("#"))
-    done = os.path.join(d, "done2")  # raise the number when an icon is added or changed
+    done = os.path.join(d, "done3")  # raise the number when an icon is added or changed
     if os.path.exists(done):
         return d.replace("\\", "/")
     os.makedirs(d, exist_ok=True)
@@ -81,6 +81,11 @@ def _icon_dir(t: dict) -> str:
         "switch_disabled.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="38" height="22" viewBox="0 0 38 22">'
                                f'<rect x="1" y="1" width="36" height="20" rx="10" fill="{f}" stroke="{b}" stroke-width="1.2"/>'
                                f'<circle cx="11" cy="11" r="6" fill="{b}"/></svg>',
+        "radio_on.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">'
+                        f'<circle cx="9" cy="9" r="7.5" fill="{f}" stroke="{a}" stroke-width="1.6"/>'
+                        f'<circle cx="9" cy="9" r="4" fill="{a}"/></svg>',
+        "radio_off.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">'
+                         f'<circle cx="9" cy="9" r="7.5" fill="{f}" stroke="{m}" stroke-width="1.2"/></svg>',
         "tick.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">'
                     f'<rect x="1" y="1" width="16" height="16" rx="4" fill="{a}" stroke="{a}"/>'
                     f'<path d="M5 9.2 8 12l5-6" fill="none" stroke="{t['on_accent']}" stroke-width="2" '
@@ -175,6 +180,15 @@ def settings_stylesheet(theme_name: str) -> str:
     QCheckBox#tick::indicator:unchecked {{ image: url({icons}/tick_off.svg); }}
     QCheckBox#tick::indicator:checked {{ image: url({icons}/tick.svg); }}
     QPushButton:disabled {{ color: {t['muted']}; background: {t['bg']}; }}
+
+    /* Choices that need more than a line of text */
+    QFrame#levelCard {{ background: {t['field']}; border: 1px solid {t['border']}; border-radius: 9px; }}
+    QFrame#levelCard:hover {{ border-color: {t['muted']}; }}
+    QFrame#levelCard[selected="true"] {{ border: 1px solid {t['accent']}; }}
+    QRadioButton {{ color: {t['text']}; background: transparent; spacing: 8px; font-weight: 600; }}
+    QRadioButton::indicator {{ width: 18px; height: 18px; }}
+    QRadioButton::indicator:unchecked {{ image: url({icons}/radio_off.svg); }}
+    QRadioButton::indicator:checked {{ image: url({icons}/radio_on.svg); }}
 
     /* Slider */
     QSlider::groove:horizontal {{ height: 4px; background: {t['border']}; border-radius: 2px; }}

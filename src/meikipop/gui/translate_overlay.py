@@ -20,7 +20,8 @@ from PyQt6.QtWidgets import QWidget, QLabel, QVBoxLayout, QApplication
 from meikipop.config.config import config
 from meikipop.gui import blend, dialogs
 from meikipop.translate.engines import Offline
-from meikipop.translate.offline import offline_translator
+from meikipop.translate.offline import MODELS, offline_translator
+from meikipop.utils.downloads import readable_size
 
 logger = logging.getLogger(__name__)
 
@@ -412,23 +413,32 @@ class TranslateController(QObject):
         if self._asking or not config.translate_enabled or self.worker.effective_engine() != Offline.NAME \
                 or config.offline_download == "yes" or not offline_translator.needs_download():
             return True
+        usable = offline_translator.usable_level()  # another level that is already downloaded
+        if usable and config.offline_download == "no":
+            return True
+        model = MODELS[offline_translator.level()]
         config.translate_enabled = False  # nothing should start while the question is open
         agreed = False
         if config.offline_download == "ask":
             self._asking = True
             try:
                 agreed = dialogs.ask(
-                    "Download the offline translator?",
+                    f"Download the offline translator ({model.title})?",
                     "This is an AI model that lets Moji translate directly on this PC.\n\n"
-                    "•  It's about 1.4 GB and downloads once.\n"
+                    f"•  It's about {readable_size(model.size)} and downloads once.\n"
+                    f"•  It uses about {model.memory} of graphics memory while translating.\n"
                     "•  After that it works without internet, and your text is never sent online.\n\n"
-                    "If you choose Not now, you can download it later in Settings > Translate.",
+                    "You can choose another quality, or download it later, in Settings > Translate.",
                     "Download", "Not now")
             finally:
                 self._asking = False
         if agreed:
             config.translate_enabled = True
             self.download_offline()  # also saves the settings
+        elif usable:
+            config.offline_quality = usable  # keep translating with the one that is here
+            config.translate_enabled = agreed = True
+            config.save()
         else:
             config.offline_download = "no"
             config.save()
@@ -438,9 +448,9 @@ class TranslateController(QObject):
             self.on_state_changed()
         return agreed
 
-    def download_offline(self):
+    def download_offline(self, level=None):
         """The user agreed. Progress shows in the corner, also when there is no text to translate."""
-        offline_translator.download()
+        offline_translator.download(level)
         self._progress_timer.start()
 
     def stop_offline_translation(self):

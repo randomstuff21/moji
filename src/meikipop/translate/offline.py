@@ -1,8 +1,8 @@
 # meikipop/translate/offline.py
 """Free offline translation that runs on this PC (no key, no limits, nothing sent online).
 
-Model:  Hy-MT3-1.8B by Tencent (Apache-2.0), a small model made only for translation and trained
-        to cope with OCR mistakes.
+Models: Gemma 4 E2B ("Lightweight") and E4B ("Balanced") by Google, both Apache-2.0. People who already
+        had Hy-MT3-1.8B by Tencent (Apache-2.0) keep it as "Original".
 Engine: llama.cpp (MIT), the official Windows build. It uses the graphics card through Vulkan and
         falls back to the processor.
 
@@ -24,10 +24,12 @@ import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 
 import requests
 
 from meikipop.config.config import config
+from meikipop.utils.graphics import graphics_memory
 from meikipop.utils.paths import paths
 
 logger = logging.getLogger(__name__)
@@ -42,13 +44,37 @@ ENGINE_FILE = {
     "sha256": "c12b1deb323c3ec7158d6c16184fcd701b7da2ec5ad1c7d929c50931d3c14edf",
     "name": "engine.zip",
 }
-MODEL_FILE = {
-    "url": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/"
-           "02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf",
-    "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
-    "name": "Hy-MT3-1.8B-Q4_K_M.gguf",
+
+
+@dataclass(frozen=True)
+class Model:
+    title: str
+    file: dict
+    size: int        # bytes to download
+    memory: str      # graphics memory it uses, measured
+    prompts: str     # which wording it understands: "gemma" or "hunyuan"
+
+
+MODELS = {
+    "lightweight": Model("Lightweight", {
+        "url": "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/"
+               "675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf",
+        "sha256": "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
+        "name": "gemma-4-E2B_q4_0-it.gguf"}, 3_349_516_256, "1.5 GB", "gemma"),
+    "balanced": Model("Balanced", {
+        "url": "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/"
+               "4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf",
+        "sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+        "name": "gemma-4-E4B_q4_0-it.gguf"}, 5_154_941_280, "3.1 GB", "gemma"),
+    # The only model before the quality setting existed. Kept for people who have it, not offered to others.
+    "original": Model("Original", {
+        "url": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/"
+               "02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf",
+        "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+        "name": "Hy-MT3-1.8B-Q4_K_M.gguf"}, 1_348_432_160, "1.8 GB", "hunyuan"),
 }
-FREE_SPACE_NEEDED = 2 * 1024 ** 3
+BALANCED_MEMORY = 9.5 * 1024 ** 3   # graphics memory that fits Balanced, the desktop and a demanding game
+SPARE_SPACE = 1024 ** 3  # must stay free on the disk after the download
 PARALLEL = 4            # text blocks translated at the same time
 START_TIMEOUT = 120     # seconds for the model to load
 IDLE_SECONDS = 180      # close the engine after this long without work
@@ -60,6 +86,9 @@ PROMPT = ("Translate the following text into {target}. Note that you should only
 # Tencent's own wording for translating with context
 PROMPT_WITH_CONTEXT = ("[Background Information]\n{context}\n\nPlease translate the following text into {target}, "
                        "taking the provided background information into consideration.\n\n[Source Text]\n{text}")
+GEMMA_SYSTEM = ("You translate text from a screen (a video game, visual novel, show or website) into natural {target}. "
+                "The context only helps you understand the text: never translate or repeat it. Reply with the "
+                "{target} translation of what is inside <text>, and nothing else.")
 MAX_CONTEXT = 600       # characters, so a screen full of text can't slow translations down
 
 
@@ -86,6 +115,23 @@ def describe_context(text, recent=(), nearby=()) -> str:
     if around:
         parts.append("Other text on the same screen:\n" + "\n".join(around))
     return "\n\n".join(parts)
+
+
+def recommended() -> str:
+    """The best level for this PC, with room left for a game."""
+    return "balanced" if graphics_memory() >= BALANCED_MEMORY else "lightweight"
+
+
+def build_request(prompts: str, text: str, target: str, context: str = "") -> dict:
+    """The part of the request that differs between models."""
+    if prompts == "gemma":
+        context = f"<context>\n{context}\n</context>\n\n" if context else ""
+        return {"messages": [{"role": "system", "content": GEMMA_SYSTEM.format(target=target)},
+                             {"role": "user", "content": f"{context}<text>{text}</text>"}],
+                "chat_template_kwargs": {"enable_thinking": False}}
+    prompt = PROMPT_WITH_CONTEXT if context else PROMPT
+    return {"messages": [{"role": "user", "content": prompt.format(target=target, text=text, context=context)}],
+            "repeat_penalty": 1.05}
 
 
 def detect_language(text: str) -> str:
@@ -153,6 +199,8 @@ class OfflineTranslator:
         self._proc = None
         self._job = None
         self._url = ""
+        self._loaded = ""        # the level the running engine uses
+        self._working_on = ""    # the level that is being downloaded or started
         self._busy = 0
         self._last_used = 0.0
         self._cancel = threading.Event()  # stops a download or start that is under way
@@ -163,8 +211,28 @@ class OfflineTranslator:
 
     # ---- state ----
     @staticmethod
-    def _model_path():
-        return os.path.join(BASE_DIR, MODEL_FILE["name"])
+    def _model_path(level):
+        return os.path.join(BASE_DIR, MODELS[level].file["name"])
+
+    def installed(self, level) -> bool:
+        return bool(self._server_path()) and os.path.exists(self._model_path(level))
+
+    def _first_installed(self):
+        return next((level for level in ("balanced", "lightweight", "original") if self.installed(level)), "")
+
+    def level(self) -> str:
+        """The level the user chose. Without a choice: what they already have, or the best one for this PC."""
+        if config.offline_quality in MODELS:
+            return config.offline_quality
+        if self._first_installed():
+            return self._first_installed()
+        # A yes without a level is from before the quality setting, when there was only one model
+        return "original" if config.offline_download == "yes" else recommended()
+
+    def usable_level(self) -> str:
+        """The level to translate with right now: until the chosen one is downloaded, one that is. "" if none."""
+        level = self.level()
+        return level if self.installed(level) else self._first_installed()
 
     @staticmethod
     def _engine_dir():
@@ -184,26 +252,38 @@ class OfflineTranslator:
     def needs_download(self):
         if sys.platform != "win32" and not self._server_path():
             return False  # there is nothing to download yet: _install explains what's missing
-        return not (self._server_path() and os.path.exists(self._model_path()))
+        return not self.installed(self.level())
 
-    def state(self):
-        """What Settings shows: "ready", "busy", "failed" or "missing", and a message for the user."""
+    def state(self, level=None):
+        """What Settings shows for a level: "ready", "busy", "failed" or "missing", and a message for the user."""
+        level = level or self.level()
         with self._lock:
-            if self._thread and self._thread.is_alive():
+            if self._thread and self._thread.is_alive() and self._working_on == level:
                 return "busy", self._message
-            if not self.needs_download():
-                return "ready", "Downloaded. Works without internet."
-            if self._error:
+            if self.installed(level):
+                return "ready", "Downloaded"
+            if self._error and self._working_on == level:
                 return "failed", f"The download didn't finish: {self._error}"
-            return "missing", "Not downloaded. It's about 1.4 GB, once. Your text then stays on this PC."
+            return "missing", "Not downloaded"
 
-    def download(self):
-        """The user agreed: download in the background, without starting the translator yet."""
-        config.offline_download = "yes"
-        config.save()
+    def is_busy(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def download(self, level=None):
+        """The user agreed to this level: choose it and download it in the background, without starting it yet."""
+        level = level or self.level()
         with self._lock:
-            if self._blocked or (self._thread and self._thread.is_alive()):
+            if self._blocked:
                 return
+            config.offline_quality = level
+            config.offline_download = "yes"
+            config.save()
+            if not self.is_busy():  # otherwise status() starts it later
+                self._start_download(level)
+
+    def _start_download(self, level):
+        with self._lock:
+            self._working_on = level
             self._cancel.clear()
             self._error = ""
             self._message = "Preparing the download..."
@@ -216,16 +296,25 @@ class OfflineTranslator:
         with self._lock:
             if self._blocked:
                 return NOT_DOWNLOADED
-            if self._running():
+            level = self.usable_level()
+            if self._running() and self._loaded == level:
+                failed_lately = self._error and time.time() - self._failed_at < RETRY_SECONDS
+                if level != self.level() and config.offline_download == "yes" and not self.is_busy() \
+                        and not failed_lately:
+                    self._start_download(self.level())  # agreed to, but not finished: get it while translating
                 return None
-            if self._thread and self._thread.is_alive():
+            if self.is_busy():
                 return self._message
-            if config.offline_download != "yes" and self.needs_download():
-                return NOT_DOWNLOADED
-            if self._error and time.time() - self._failed_at < RETRY_SECONDS:
+            if not level:
+                if config.offline_download != "yes" and self.needs_download():
+                    return NOT_DOWNLOADED
+                level = self.level()
+            if self._error and self._working_on == level and time.time() - self._failed_at < RETRY_SECONDS:
                 return f"Offline translator: {self._error} Retrying in a minute."
             self._cancel.clear()
             self._error = ""
+            self.stop()  # it may still use the level from before
+            self._working_on = level
             self._message = "Starting the offline translator..."
             self._thread = threading.Thread(target=self._prepare, daemon=True, name="OfflineTranslator")
             self._thread.start()
@@ -247,10 +336,14 @@ class OfflineTranslator:
 
     # ---- install ----
     def _install(self):
+        level = self._working_on or self.level()
+        model, path = MODELS[level], self._model_path(level)
         os.makedirs(BASE_DIR, exist_ok=True)
-        need_model = not os.path.exists(self._model_path())
-        if need_model and shutil.disk_usage(BASE_DIR).free < FREE_SPACE_NEEDED:
-            raise RuntimeError("needs about 2 GB of free disk space")
+        need_model = not os.path.exists(path)
+        have = os.path.getsize(path + ".part") if os.path.exists(path + ".part") else 0
+        needed = max(model.size - have, 0) + SPARE_SPACE
+        if need_model and shutil.disk_usage(BASE_DIR).free < needed:
+            raise RuntimeError(f"it needs about {needed / 1e9:.0f} GB of free disk space")
         if not self._server_path():
             if sys.platform != "win32":
                 raise RuntimeError("needs llama-server installed on this system")
@@ -266,7 +359,7 @@ class OfflineTranslator:
             if not self._server_path():
                 raise RuntimeError("the downloaded engine is incomplete")
         if need_model:
-            self._download(MODEL_FILE, self._model_path(), "Downloading the offline translator (step 2 of 2)")
+            self._download(model.file, path, f"Downloading {model.title} (step 2 of 2)")
         self._remove_old_models()
 
     def _download(self, spec, dest, label):
@@ -337,7 +430,8 @@ class OfflineTranslator:
             port = s.getsockname()[1]
         key = secrets.token_hex(16)
         env = dict(os.environ, LLAMA_API_KEY=key)  # not on the command line, where other programs can read it
-        cmd = [self._server_path(), "-m", self._model_path(), "--host", "127.0.0.1", "--port", str(port),
+        level = self._working_on or self.level()
+        cmd = [self._server_path(), "-m", self._model_path(level), "--host", "127.0.0.1", "--port", str(port),
                "-c", "8192", "--parallel", str(PARALLEL), "--jinja", "--no-ui", "--cache-ram", "0"] + extra
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         with open(os.path.join(BASE_DIR, "engine.log"), "w", encoding="utf-8") as log:
@@ -345,7 +439,7 @@ class OfflineTranslator:
                                     creationflags=flags, cwd=os.path.dirname(self._server_path()))
         job = _kill_with_parent(proc)
         with self._lock:
-            self._proc, self._job, self._url = proc, job, ""
+            self._proc, self._job, self._url, self._loaded = proc, job, "", level
         url = f"http://127.0.0.1:{port}"
         deadline = time.time() + START_TIMEOUT
         while time.time() < deadline and proc.poll() is None:
@@ -388,7 +482,9 @@ class OfflineTranslator:
             self._blocked = False
             if removed:
                 self._error = ""
-                config.offline_download = "ask"
+                if not self.installed(config.offline_quality or "original"):
+                    config.offline_quality = ""  # back to whatever is left, or the best one for this PC
+                    config.offline_download = "ask"
 
     def _watch_idle(self):
         while True:
@@ -403,12 +499,11 @@ class OfflineTranslator:
 
     # ---- translate ----
     def _translate_one(self, url, text, target_name, context=""):
-        prompt = PROMPT_WITH_CONTEXT if context else PROMPT
         r = self._http.post(url + "/v1/chat/completions", timeout=90, json={
-            "messages": [{"role": "user", "content": prompt.format(target=target_name, text=text, context=context)}],
-            "temperature": 0, "repeat_penalty": 1.05, "max_tokens": min(1024, 64 + 4 * len(text))})
+            "temperature": 0, "max_tokens": min(1024, 64 + 4 * len(text)),
+            **build_request(MODELS[self._loaded or "original"].prompts, text, target_name, context)})
         r.raise_for_status()
-        return (r.json()["choices"][0]["message"]["content"] or "").strip()
+        return re.sub(r"</?text>", "", r.json()["choices"][0]["message"]["content"] or "").strip()
 
     def translate_many(self, texts, target_name, contexts=None):
         """One request per text block, so blocks can never get mixed up. `contexts` has one text per block

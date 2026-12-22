@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 import zipfile
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -86,8 +87,10 @@ class TestOfflineOnWindows(unittest.TestCase):
                 mock.patch.object(offline, "OLD_MODELS_DIR", os.path.join(folder.name, "old")),
                 mock.patch.object(offline, "ENGINE_FILE", {"url": web + "/engine", "name": "engine.zip",
                                                            "sha256": hashlib.sha256(self.engine).hexdigest()}),
-                mock.patch.object(offline, "MODEL_FILE", {"url": web + "/model", "name": offline.MODEL_FILE["name"],
-                                                          "sha256": hashlib.sha256(MODEL).hexdigest()})):
+                mock.patch.object(config, "offline_quality", ""),
+                mock.patch.dict(offline.MODELS, lightweight=replace(offline.MODELS["lightweight"], file={
+                    "url": web + "/model", "name": offline.MODELS["lightweight"].file["name"],
+                    "sha256": hashlib.sha256(MODEL).hexdigest()}))):
             patch.start()
             self.addCleanup(patch.stop)
         self.translator = offline.OfflineTranslator()
