@@ -71,6 +71,7 @@ class Config:
             'translate_region': '',
             'translate_area': 'region',
             'translate_display': 'inplace',
+            'translate_style': 'blend',  # how translations on top of the text look: blend or solid
             'translate_engine': 'Google Translate (free, no key)',
             'translate_source_lang': 'auto',
             'translate_target_lang': 'en',

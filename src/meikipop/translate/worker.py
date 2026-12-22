@@ -14,6 +14,8 @@ import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass
 
+import cv2
+import numpy as np
 from PIL import Image
 from PyQt6.QtCore import QObject, pyqtSignal
 
@@ -21,6 +23,7 @@ from meikipop.config.config import config, IS_WAYLAND
 from meikipop.translate.engines import ENGINES, get_engine, TranslationError, RateLimited, ModelNotReady, \
     GoogleFree, MicrosoftFree, Offline, LocalAI
 from meikipop.dictionary.lookup import normalize_long_vowels
+from meikipop.translate.look import refresh, set_alignment, text_lines
 from meikipop.utils.logger import CONSOLE_ONLY
 
 if IS_WAYLAND:
@@ -48,6 +51,7 @@ class TranslatedBlock:
     y: float
     w: float
     h: float
+    look: object = None  # a look.Look, only for the "Blend In" style
 
 
 class TranslateSignals(QObject):
@@ -127,6 +131,12 @@ def _same_text(a: str, b: str, ignore_numbers: bool = False) -> bool:
     return changed <= max(1, int(MAX_JITTER * max(len(a), len(b)))) and min(len(a), len(b)) >= 3
 
 
+def blends_in() -> bool:
+    """Whether translations are drawn over the text and made to look like the original."""
+    return config.translate_style == "blend" and \
+        not (config.translate_area == "region" and config.translate_display == "box")
+
+
 def _overlaps(a: TranslatedBlock, x, y, w, h) -> bool:
     return not (a.x + a.w < x or x + w < a.x or a.y + a.h < y or y + h < a.y)
 
@@ -144,6 +154,8 @@ class TranslateWorker(threading.Thread):
         """Forget what's on screen, so the next scan translates again."""
         self.last_raw = None
         self.last_found = None
+        self.last_image = None   # what was read last, and where the lines in it are (for the Blend In style)
+        self.last_lines = {}
         self.pending_signature = None
         self.seen_blocks = []
         self.blocks = []
@@ -179,16 +191,39 @@ class TranslateWorker(threading.Thread):
             paragraphs = backend.scan(img) if backend else None
         if paragraphs is None:
             return None
+        self.last_image = cv2.cvtColor(np.frombuffer(shot.bgra, np.uint8).reshape(shot.height, shot.width, 4),
+                                       cv2.COLOR_BGRA2RGB) if blends_in() else None
+        self.last_lines = {}
         found = []
         for p in paragraphs:
             text = _clean(p.full_text)
             if not _has_source_text(text):
                 continue
             b = p.box
-            found.append((text, b.center_x - b.width / 2, b.center_y - b.height / 2, b.width, b.height))
+            position = (b.center_x - b.width / 2, b.center_y - b.height / 2, b.width, b.height)
+            found.append((text, *position))
+            self.last_lines[position] = p
         found.sort(key=lambda f: (round(f[2], 2), f[1]))
         self.last_found = found
         return found
+
+    def _update_looks(self, blocks) -> bool:
+        """Blend In style: find out what the text looks like now. Returns True if that visibly changed."""
+        if self.last_image is None:
+            return False
+        changed = False
+        height, width = self.last_image.shape[:2]
+        for block in blocks:
+            paragraph = self.last_lines.get((block.x, block.y, block.w, block.h))
+            if paragraph is None:
+                continue
+            look = refresh(self.last_image, *text_lines(paragraph, width, height), block.look)
+            if look is not block.look:
+                block.look = look
+                changed = True
+        if changed:
+            set_alignment([b.look for b in blocks if b.look], width)
+        return changed
 
     def _tick(self, area):
         now = time.perf_counter()
@@ -215,11 +250,11 @@ class TranslateWorker(threading.Thread):
             match = next((b for b in self.blocks if b.translated and not b.translated.startswith("⚠")
                           and _overlaps(b, x, y, w, h) and _same_text(text, b.original, ignore_numbers=True)), None)
             if match and _numbers(text) == _numbers(match.original):
-                new_blocks.append(TranslatedBlock(match.original, match.translated, x, y, w, h))
+                new_blocks.append(TranslatedBlock(match.original, match.translated, x, y, w, h, match.look))
                 continue
             swapped = _swap_numbers(match.original, text, match.translated) if match else None
             if swapped is not None:
-                new_blocks.append(TranslatedBlock(text, swapped, x, y, w, h))
+                new_blocks.append(TranslatedBlock(text, swapped, x, y, w, h, match.look))
                 renumbered = True
                 continue
             settled = any(_overlaps(TranslatedBlock("", "", sx, sy, sw, sh), x, y, w, h)
@@ -240,6 +275,8 @@ class TranslateWorker(threading.Thread):
                         extra=CONSOLE_ONLY)
             for block, translated in zip(to_translate, self._translate([b.original for b in to_translate])):
                 block.translated = translated
+        if self._update_looks(new_blocks):
+            unchanged = False
         self.blocks = new_blocks
         if not unchanged:
             self.signals.result.emit(area, list(new_blocks))

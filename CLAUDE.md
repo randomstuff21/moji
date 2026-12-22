@@ -91,6 +91,7 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - It translates only new, settled text: a block must read the same on two scans in a row, small OCR differences are ignored, and changed numbers are swapped into the existing translation.
 - `TranslateWorker.effective_engine()` can override the user's chosen engine.
 - Results reach the GUI through Qt signals to `TranslateController` (`gui/translate_overlay.py`), which owns the overlays, mode switching and global hotkeys (Windows only).
+- `config.translate_style` is `blend` (default) or `solid`. For `blend`, the worker finds each text's colors, size, alignment and free space in the screenshot (`translate/look.py`, screenshot pixels), and `gui/blend.py` places and draws the translation. `look.refresh` returns the same object when nothing visibly changed: that is what prevents flicker.
 - Engines live in `translate/engines.py` and are registered in `ENGINES`. The exception type sets the retry: `RateLimited` backs off for longer each time, `ModelNotReady` retries in 2 s, any other `TranslationError` pauses 10 s.
 - Error blocks start with `⚠`. The worker and overlay rely on that prefix to recognize errors.
 - `translate/offline.py` downloads a pinned llama.cpp build and model after the user agrees, then runs it as a local process that closes when idle. When changing either one, update its URL and SHA-256 together.

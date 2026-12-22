@@ -105,7 +105,7 @@ LABELS = {
     "From": "Source Language",
     "To": "Target Language",
     "Translate Area": "Capture Area",
-    "Show Translation": "Overlay Style",
+    "Show Translation": "Translation Position",
     "Hide When No Text": "Auto-Hide When Text Clears",
     "Font Size": "Overlay Font Size",
     "Check Every": "Refresh Interval",
@@ -175,9 +175,14 @@ HELP = {
                       "especially well with Japanese, Chinese and Korean.",
     "Capture Area": "Custom Region translates only a region you select (ideal for subtitles and dialogue boxes). "
                     "A screen translates everything on that monitor.",
-    "Overlay Style": "Overlay on Text: each translation is drawn over its source text.\n"
+    "Translation Position": "Overlay on Text: each translation is drawn over its source text.\n"
                      "Panel Below Region: the full translation appears in a panel beneath the region, leaving "
                      "the original visible.",
+    "Translation Style": "How translations drawn over the text look.\n\n"
+                         "• Blend In: matches the original's colors, size and alignment, so it looks like part of "
+                         "the game or page.\n"
+                         "• Solid Box: a box in your Color Preset. Always the same look and easy to spot.",
+    "Overlay Font Size": "Used by Solid Box and by the panel. Blend In uses the size of the original text.",
     "Show Original Text": "Displays the source text above the translation. Panel style only.",
     "Refresh Interval": "How often the capture area is checked for new text. Lower is more responsive; higher "
                         "uses less CPU.",
@@ -699,6 +704,14 @@ class SettingsDialog(QDialog):
         self.translate_display_combo.setCurrentIndex(max(self.translate_display_combo.findData(config.translate_display), 0))
         self.translate_display_label = QLabel("Show Translation:")
         tr_layout.addRow(self.translate_display_label, self.translate_display_combo)
+        self.translate_display_combo.currentIndexChanged.connect(self._update_translate_style_state)
+
+        self.translate_style_combo = QComboBox()
+        self.translate_style_combo.addItem("Blend In", "blend")
+        self.translate_style_combo.addItem("Solid Box", "solid")
+        self.translate_style_combo.setCurrentIndex(max(self.translate_style_combo.findData(config.translate_style), 0))
+        self.translate_style_combo.currentIndexChanged.connect(self._update_translate_style_state)
+        tr_layout.addRow("Translation Style:", self.translate_style_combo)
 
         tr_group.setLayout(tr_layout)
         tab_translate_layout.addWidget(tr_group)
@@ -801,6 +814,7 @@ class SettingsDialog(QDialog):
         self._update_kanji_options_state(self.show_kanji_check.isChecked())
         self._update_translate_key_state(self.translate_engine_combo.currentData())
         self._update_translate_display_state()
+        self._update_translate_style_state()
         self._update_local_ai_state(self.local_ai_enabled_check.isChecked())
 
     def _update_local_ai_state(self, enabled):
@@ -831,6 +845,11 @@ class SettingsDialog(QDialog):
                                                  "Use Microsoft, Offline, or your own DeepL / Google Cloud key.")
         if not is_region and self.translate_engine_combo.currentData() == GoogleFree.NAME:
             self.translate_engine_combo.setCurrentIndex(self.translate_engine_combo.findData(MicrosoftFree.NAME))
+
+    def _update_translate_style_state(self, *_):
+        on_text = self.translate_display_combo.currentData() == "inplace"
+        self.translate_style_combo.setEnabled(on_text)
+        self.translate_font_spin.setEnabled(not on_text or self.translate_style_combo.currentData() == "solid")
 
     def _update_translate_key_state(self, engine_name):
         self.deepl_key_label.setVisible(engine_name == DeepL.NAME)
@@ -1023,6 +1042,7 @@ class SettingsDialog(QDialog):
             self.translate_controller.select_region()
         config.translate_area = new_area
         config.translate_display = self.translate_display_combo.currentData()
+        config.translate_style = self.translate_style_combo.currentData()
         config.translate_show_original = self.translate_show_original_check.isChecked()
         config.translate_hide_when_empty = self.translate_hide_empty_check.isChecked()
         config.translate_font_size = self.translate_font_spin.value()

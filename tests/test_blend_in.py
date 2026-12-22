@@ -1,0 +1,293 @@
+"""The "Blend In" translation style. The screens are drawn here, so nothing real is read or saved."""
+import os
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+from PyQt6.QtCore import QRectF
+from PyQt6.QtGui import QFont, QImage, QPainter
+from PyQt6.QtWidgets import QApplication
+
+from meikipop.config.config import Config, config
+from meikipop.gui import blend
+from meikipop.gui.translate_overlay import InPlaceOverlay
+from meikipop.ocr.interface import BoundingBox, Paragraph, Word
+from meikipop.translate import look as looks
+from meikipop.translate import worker as worker_module
+from meikipop.translate.worker import TranslatedBlock, TranslateWorker
+
+WIDTH, HEIGHT = 600, 300
+GREY, WHITE, BLUE = (40, 44, 52), (250, 250, 250), (30, 90, 200)
+
+
+def screen(color=GREY):
+    return np.full((HEIGHT, WIDTH, 3), color, np.uint8)
+
+
+def busy_screen(seed=1):
+    """Coarse colored noise, like a detailed game scene."""
+    small = np.random.default_rng(seed).integers(0, 160, (HEIGHT // 10, WIDTH // 10, 3), np.uint8)
+    return small.repeat(10, axis=0).repeat(10, axis=1)
+
+
+def write(image, x, y, count, size=20, color=WHITE, outline=None):
+    """Pretend characters: crosses that fill most of a square. Returns the box of the line."""
+    for i in range(count):
+        left = x + i * size
+        strokes = ((y + size // 2 - 2, y + size // 2 + 2, left + 1, left + size - 1),
+                   (y + 1, y + size - 1, left + size // 2 - 2, left + size // 2 + 2))
+        for grow, c in ((2, outline), (0, color)):
+            if c is not None:
+                for a, b, c0, c1 in strokes:
+                    image[a - grow:b + grow, c0 - grow:c1 + grow] = c
+    return x, y, x + count * size, y + size
+
+
+def read(image, *lines, size=20, **more):
+    return looks.read_look(image, list(lines), size, **more)
+
+
+def close(a, b, by=12):
+    return max(abs(int(x) - int(y)) for x, y in zip(a, b)) <= by
+
+
+def paragraph(lines, vertical=False, size=20):
+    words = []
+    for x, y, count in lines:
+        for i in range(count):
+            left, top = (x, y + i * size) if vertical else (x + i * size, y)
+            words.append(Word("字", "", BoundingBox((left + size / 2) / WIDTH, (top + size / 2) / HEIGHT,
+                                                   size * 0.9 / WIDTH, size * 0.9 / HEIGHT)))
+    return Paragraph("字" * len(words), words, BoundingBox(0.5, 0.5, 0.5, 0.5), vertical)
+
+
+class TestLines(unittest.TestCase):
+    def test_finds_lines_and_size_from_the_characters(self):
+        lines, size, vertical = looks.text_lines(paragraph([(50, 40, 8), (50, 70, 3)]), WIDTH, HEIGHT)
+        self.assertEqual(len(lines), 2)
+        self.assertAlmostEqual(size, 20, delta=1)
+        self.assertFalse(vertical)
+
+    def test_vertical_columns(self):
+        lines, size, vertical = looks.text_lines(paragraph([(200, 40, 6), (170, 40, 4)], True), WIDTH, HEIGHT)
+        self.assertEqual(len(lines), 2)
+        self.assertAlmostEqual(size, 20, delta=1)
+        self.assertTrue(vertical)
+
+    def test_works_without_character_boxes(self):
+        p = Paragraph("字", [], BoundingBox(0.5, 0.5, 0.2, 0.1), False)
+        self.assertEqual(looks.text_lines(p, WIDTH, HEIGHT)[0], [(240, 135, 360, 165)])
+
+
+class TestReadLook(unittest.TestCase):
+    def test_plain_background_and_letter_color(self):
+        image = screen()
+        found = read(image, write(image, 100, 100, 6, color=(255, 210, 60)))
+        self.assertIsNone(found.patch)
+        self.assertIsNone(found.outline)
+        self.assertEqual(found.background, GREY)
+        self.assertTrue(close(found.color, (255, 210, 60)), found.color)
+
+    def test_outlined_subtitle_on_a_busy_background(self):
+        image = busy_screen()
+        found = read(image, write(image, 100, 100, 8, size=30, outline=(0, 0, 0)), size=30)
+        self.assertIsNotNone(found.patch)
+        self.assertTrue(close(found.color, WHITE), found.color)
+        self.assertGreater(looks.contrast(found.color, found.outline), 7)
+
+    def test_soft_cover_hides_the_letters(self):
+        image = busy_screen()
+        box = write(image, 100, 100, 8, size=30, outline=(0, 0, 0))
+        found = read(image, box, size=30)
+        x, y = found.patch_at
+        covered = found.patch[box[1] - y:box[3] - y, box[0] - x:box[2] - x]
+        self.assertTrue((covered[..., 3] == 255).all())
+        self.assertLess(covered[..., :3].max(), 200)  # nothing is left of the white letters
+
+    def test_translation_is_readable_when_the_letter_color_is_unclear(self):
+        found = read(screen((128, 128, 128)), (100, 100, 200, 120))
+        self.assertGreater(looks.contrast(found.color, found.background), looks.MIN_CONTRAST)
+
+    def test_covers_strokes_that_the_ocr_box_cut_off_but_not_a_frame(self):
+        image = screen()
+        image[60:62, :] = WHITE  # a frame above the text
+        x0, y0, x1, y1 = write(image, 100, 100, 6)
+        found = read(image, (x0, y0, x1 - 8, y1 - 4))
+        self.assertGreaterEqual(found.box[2] + found.pad, x1 - 1)
+        self.assertGreaterEqual(found.box[3] + found.pad, y1 - 1)
+        self.assertGreater(found.box[1], 62)
+
+    def test_room_stops_at_the_edge_of_a_button(self):
+        image = screen()
+        image[80:140, 80:300] = BLUE
+        left, top, right, bottom = read(image, write(image, 150, 100, 4)).room
+        self.assertTrue(80 <= left < 100 and 280 < right <= 300 and top >= 80 and bottom <= 140)
+
+    def test_text_at_the_edges_and_outside_of_the_screen(self):
+        image = screen()
+        self.assertIsNotNone(read(image, (0, 0, WIDTH, HEIGHT)))
+        self.assertIsNotNone(read(image, (-10, -5, 30, 15)))
+        self.assertIsNone(read(image, (WIDTH + 5, 0, WIDTH + 50, 20)))
+
+
+class TestAlignment(unittest.TestCase):
+    def aligned(self, image, *texts):
+        found = [read(image, *lines) for lines in texts]
+        looks.set_alignment(found, WIDTH)
+        return [f.align for f in found]
+
+    def test_menu_is_left_and_button_is_centered(self):
+        image = screen()
+        menu = [[write(image, 40, 40 + 40 * i, 3 + i)] for i in range(3)]
+        self.assertEqual(self.aligned(image, *menu), ["left"] * 3)
+        image = screen()
+        image[80:140, 80:300] = BLUE
+        self.assertEqual(self.aligned(image, [write(image, 150, 100, 4)]), ["center"])
+
+    def test_lines_of_one_text(self):
+        image = screen()
+        centered = [write(image, 200, 100, 10), write(image, 240, 130, 6)]
+        self.assertEqual(self.aligned(image, centered), ["center"])
+        image = screen()
+        right = [write(image, 200, 100, 10), write(image, 280, 130, 6)]
+        self.assertEqual(self.aligned(image, right), ["right"])
+
+
+class TestFit(unittest.TestCase):
+    def setUp(self):
+        self.app = QApplication.instance() or QApplication([])
+
+    def look(self, **more):
+        values = dict(lines=[(100, 100, 200, 120)], size=20.0, color=WHITE, background=GREY, align="left",
+                      room=(20, 80, 500, 160))
+        return looks.Look(**{**values, **more})
+
+    def test_uses_the_original_size_when_there_is_space(self):
+        item = blend.fit("Settings", self.look(), 1.0, QFont())
+        self.assertEqual(item.font_px, 20)
+        self.assertEqual(item.rect.left(), 100)
+        self.assertTrue(item.fits)
+
+    def test_scaled_displays(self):
+        self.assertEqual(blend.fit("Settings", self.look(), 0.5, QFont()).font_px, blend.SMALLEST)
+        self.assertEqual(blend.fit("Settings", self.look(size=30.0), 0.5, QFont()).font_px, 15)
+
+    def test_long_text_shrinks_but_stays_readable_and_gets_a_background(self):
+        item = blend.fit("A very long translation " * 20, self.look(room=(100, 100, 200, 120)), 1.0, QFont())
+        self.assertFalse(item.fits)
+        self.assertGreaterEqual(item.font_px, blend.SMALLEST)
+
+    def test_does_not_run_into_other_text(self):
+        first, second = self.look(), self.look(lines=[(260, 100, 360, 120)], room=(210, 80, 500, 160))
+        blocks = [SimpleNamespace(translated="A rather long translation", look=x) for x in (first, second)]
+        a, b = blend.arrange(blocks, 1.0, QFont(), QRectF(0, 0, WIDTH, HEIGHT))
+        self.assertFalse(a.rect.intersects(QRectF(260, 100, 100, 20)))
+        self.assertFalse(a.rect.intersects(b.rect))
+
+
+class TestOnScreen(unittest.TestCase):
+    """The worker and the overlay together, with a pretend screenshot and OCR."""
+
+    def setUp(self):
+        self.app = QApplication.instance() or QApplication([])
+        for name, value in (("translate_style", "blend"), ("translate_area", "1"), ("translate_display", "inplace"),
+                            ("font_family", "")):
+            patch = mock.patch.object(config, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.paragraphs = [paragraph([(100, 100, 6)])]
+        ocr = SimpleNamespace(ocr_lock=threading.Lock(),
+                              ocr_backend=SimpleNamespace(scan=lambda image: self.paragraphs))
+        self.worker = TranslateWorker(SimpleNamespace(running=False), ocr)
+        self.worker._translate = lambda texts: ["Hello there"] * len(texts)
+        self.shown = []
+        self.worker.signals.result.connect(lambda area, blocks: self.shown.append(blocks))
+        self.area = {"left": 0, "top": 0, "width": WIDTH, "height": HEIGHT}
+
+    def scan(self, image):
+        raw = np.dstack([image[..., ::-1], np.zeros((HEIGHT, WIDTH), np.uint8)]).tobytes()
+        shot = SimpleNamespace(raw=raw, bgra=raw, size=(WIDTH, HEIGHT), width=WIDTH, height=HEIGHT)
+        with mock.patch.object(worker_module.mss, "mss") as mss, \
+                mock.patch.object(worker_module, "MIN_REQUEST_GAP", 0):
+            mss.return_value.__enter__.return_value.grab.return_value = shot
+            self.worker._tick(self.area)
+
+    def test_blend_in_is_the_default(self):
+        self.assertEqual(Config._SCHEMA["Translate"]["translate_style"], "blend")
+
+    def test_nothing_is_redrawn_while_the_text_only_wobbles(self):
+        image = screen()
+        write(image, 100, 100, 6)
+        self.scan(image)
+        self.scan(image)
+        self.assertEqual(len(self.shown), 1)
+        for i in range(1, 5):
+            self.paragraphs = [paragraph([(100 + i % 2, 100 - i % 2, 6)])]
+            other = image.copy()
+            other[250:260, 10 * i:10 * i + 10] = WHITE  # something moves elsewhere
+            self.scan(other)
+        self.assertEqual(len(self.shown), 1)
+
+    def test_follows_a_new_background_and_scrolling(self):
+        image = screen()
+        write(image, 100, 100, 6)
+        self.scan(image)
+        self.scan(image)
+        highlighted = screen(BLUE)
+        write(highlighted, 100, 100, 6)
+        self.scan(highlighted)
+        self.assertEqual(self.shown[-1][0].look.background, BLUE)
+        scrolled = screen(BLUE)
+        write(scrolled, 100, 90, 6)
+        self.paragraphs = [paragraph([(100, 90, 6)])]
+        self.scan(scrolled)
+        self.assertEqual(len(self.shown), 3)
+        self.assertLess(abs(self.shown[-1][0].look.box[1] - 90), 4)
+
+    def test_solid_box_and_panel_skip_the_extra_work(self):
+        image = screen()
+        for style, area, display in (("solid", "1", "inplace"), ("blend", "region", "box")):
+            config.translate_style, config.translate_area, config.translate_display = style, area, display
+            self.worker.reset()
+            self.scan(image)
+            self.scan(image)
+            self.assertIsNone(self.shown[-1][0].look)
+
+    def paint(self, image, blocks):
+        overlay = InPlaceOverlay()
+        self.addCleanup(overlay.deleteLater)
+        overlay.show_blocks(self.area, blocks)
+        overlay.hide()
+        overlay.resize(WIDTH, HEIGHT)
+        picture = QImage(image.tobytes(), WIDTH, HEIGHT, WIDTH * 3, QImage.Format.Format_RGB888) \
+            .convertToFormat(QImage.Format.Format_RGB32)
+        painter = QPainter(picture)
+        overlay.render(painter, flags=overlay.RenderFlag.DrawChildren)
+        painter.end()
+        data = np.frombuffer(picture.constBits().asstring(WIDTH * HEIGHT * 4), np.uint8)
+        return data.reshape(HEIGHT, WIDTH, 4)[..., 2::-1]
+
+    def test_overlay_covers_only_the_original_text(self):
+        image = screen()
+        x0, y0, x1, y1 = write(image, 100, 100, 6, color=(255, 0, 0))
+        found = read(image, (x0, y0, x1, y1))
+        found.color, found.align = (0, 255, 0), "left"
+        after = self.paint(image, [TranslatedBlock("字", "Hi", 0.1, 0.1, 0.1, 0.1, found)])
+        red = (after[..., 0] > 150) & (after[..., 1] < 100)
+        self.assertFalse(red.any(), "part of the original is still visible")
+        changed = (after != screen()).any(axis=2)
+        self.assertTrue(changed.any(), "the translation is missing")
+        ys, xs = np.where(changed)
+        self.assertTrue(xs.min() >= x0 - 4 and xs.max() <= x1 + 4 and ys.min() >= y0 - 8 and ys.max() <= y1 + 8)
+
+    def test_overlay_still_shows_errors(self):
+        after = self.paint(screen(), [TranslatedBlock("字", "⚠ No internet", 0.1, 0.1, 0.1, 0.1)])
+        self.assertTrue((after != screen()).any())
+
+
+if __name__ == "__main__":
+    unittest.main()

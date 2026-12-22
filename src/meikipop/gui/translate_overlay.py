@@ -2,7 +2,8 @@
 """What translate mode shows on screen.
 
 Two styles:
-  - "inplace": each translation is drawn right on top of its original text (like Google Lens).
+  - "inplace": each translation is drawn right on top of its original text (like Google Lens), either
+    blended into the picture (see blend.py) or in a solid box.
   - "box": one box with all the text, just under (or above) the dragged region.
 Clicks pass straight through both, and on Windows they're hidden from screenshots so Moji
 never reads its own English back in.
@@ -17,7 +18,7 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QFontMetricsF, QTextOption
 from PyQt6.QtWidgets import QWidget, QLabel, QVBoxLayout, QApplication
 
 from meikipop.config.config import config
-from meikipop.gui import dialogs
+from meikipop.gui import blend, dialogs
 from meikipop.translate.engines import Offline
 from meikipop.translate.offline import offline_translator
 
@@ -67,6 +68,8 @@ class InPlaceOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.blocks = []
+        self.placed = []  # Blend In style: where and how large each translation is drawn
+        self.scale = 1.0
         self._capture_hidden = False
 
     def show_blocks(self, area: dict, blocks: list):
@@ -74,11 +77,18 @@ class InPlaceOverlay(QWidget):
         geo = physical_to_logical(area)
         if self.geometry() != geo:
             self.setGeometry(geo)
+        self.scale = geo.width() / max(area["width"], 1)
+        blended = [b for b in blocks if b.look and b.translated and not b.translated.startswith("⚠")]
+        self.placed = blend.arrange(blended, self.scale, self._base_font(), QRectF(0, 0, geo.width(), geo.height()))
         self.show()
         if not self._capture_hidden:
             hide_from_screen_capture(self)
             self._capture_hidden = True
         self.update()
+
+    @staticmethod
+    def _base_font():
+        return QFont(config.font_family) if config.font_family else QFont()
 
     def _fit_font(self, text, rect: QRectF, base: QFont, max_w: float):
         """Pick a legible, consistent font size; widen short boxes slightly before shrinking text."""
@@ -109,7 +119,7 @@ class InPlaceOverlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         bg, fg, accent = _theme_colors(opaque=True)
-        base = QFont(config.font_family) if config.font_family else QFont()
+        base = self._base_font()
         W, H = self.width(), self.height()
         pad = 3
         option = QTextOption()
@@ -129,8 +139,12 @@ class InPlaceOverlay(QWidget):
             painter.setFont(font)
             painter.setPen(QColor("#FFB4A8"))
             painter.drawText(rect.adjusted(12, 10, -12, -10), errors[0], option)
+        for item in self.placed:
+            blend.paint_cover(painter, item, self.scale)
+        for item in self.placed:  # after all covers, so no cover can hide a translation
+            blend.paint_text(painter, item, base)
         for b in self.blocks:
-            if not b.translated or b.translated.startswith("⚠"):
+            if b.look or not b.translated or b.translated.startswith("⚠"):
                 continue
             orig_rect = QRectF(b.x * W - pad, b.y * H - pad, max(b.w * W, 40) + 2 * pad, b.h * H + 2 * pad)
             inner = orig_rect.adjusted(pad, pad, -pad, -pad)

@@ -1,0 +1,373 @@
+# meikipop/translate/look.py
+"""Works out what a piece of on-screen text looks like, so its translation can blend in.
+
+read_look() gets the screenshot and the text's lines and finds the text color, size and alignment,
+what is behind the text, and how much empty space there is around it. Everything is in screenshot pixels.
+
+There are two kinds of background:
+  - plain (menus, web pages, dialogue boxes): one color covers the original text without a visible edge.
+  - busy (video, scenery, gradients): a soft, blurred copy of what is around the letters covers them.
+"""
+import statistics
+from dataclasses import dataclass, field, replace
+from typing import Optional
+
+import cv2
+import numpy as np
+
+PLAIN_TOLERANCE = 7     # color difference (0-255) that still counts as the same plain background
+PLAIN_SHARE = 0.72      # how much of the surroundings must have that color
+MIN_CONTRAST = 3.0      # below this the original text color would be hard to read
+SAME_COLOR = 28         # smaller differences than this are not worth redrawing for
+SAME_BACKGROUND = 7     # the same, for the average difference of a blurred background
+
+
+@dataclass
+class Look:
+    lines: list                 # the original lines: (left, top, right, bottom)
+    size: float                 # height of a character
+    color: tuple                # RGB of the letters
+    background: tuple           # RGB behind the letters (the average if it's busy)
+    align: str = ""             # left, center or right, once set_alignment() has decided
+    room: tuple = (0, 0, 0, 0)  # the area the translation may use: left, top, right, bottom
+    vertical: bool = False
+    outline: Optional[tuple] = None  # RGB of a thin line around the letters
+    patch: Optional[np.ndarray] = field(default=None, repr=False)  # RGBA cover, only for busy backgrounds
+    patch_at: tuple = (0, 0)
+    found: list = field(default_factory=list, repr=False)  # the lines exactly as the OCR gave them
+    thumb: Optional[np.ndarray] = field(default=None, repr=False)  # tiny copy of the original, to notice changes
+
+    @property
+    def box(self):
+        return union(self.lines)
+
+    @property
+    def pad(self):
+        """How far the cover reaches past the letters: enough for soft edges, outlines and shadows."""
+        return cover_pad(self.size)
+
+
+def cover_pad(size):
+    return max(2, round(size * 0.12))
+
+
+def union(rects):
+    return (min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects))
+
+
+def text_lines(paragraph, width, height):
+    """The paragraph's lines in pixels, and the height of its characters.
+
+    OCR engines only give a box for the whole paragraph and one for each character, so a new line starts
+    where the next character isn't beside (or, in vertical text, below) the previous one."""
+    vertical = bool(paragraph.is_vertical)
+
+    def pixels(box):
+        w, h = box.width * width, box.height * height
+        x, y = box.center_x * width - w / 2, box.center_y * height - h / 2
+        return x, y, x + w, y + h
+
+    groups = []
+    for word in paragraph.words or []:
+        r = pixels(word.box)
+        if r[2] - r[0] < 1 or r[3] - r[1] < 1:
+            continue
+        if groups:
+            line = union(groups[-1])
+            a, b = (0, 2) if vertical else (1, 3)       # across the line
+            c = 1 if vertical else 0                    # along the line
+            shared = min(line[b], r[b]) - max(line[a], r[a])
+            if shared > 0.3 * min(line[b] - line[a], r[b] - r[a]) and r[c] >= groups[-1][-1][c] - 2:
+                groups[-1].append(r)
+                continue
+        groups.append([r])
+    if not groups:
+        whole = pixels(paragraph.box)
+        return [tuple(round(v) for v in whole)], float(min(whole[2] - whole[0], whole[3] - whole[1])), vertical
+
+    lines, sizes = [], []
+    for g in groups:
+        line = union(g)
+        thickness = line[2] - line[0] if vertical else line[3] - line[1]
+        # Chinese, Japanese and Korean characters all take up the same square, so the distance
+        # between them is a better measure than the height, which depends on the characters
+        i = 1 if vertical else 0
+        steps = [(b[i] + b[i + 2] - a[i] - a[i + 2]) / 2 for a, b in zip(g, g[1:])]
+        step = statistics.median(steps) if len(steps) >= 2 else 0
+        sizes.append((step if 0.85 * thickness < step < 1.35 * thickness else thickness * 1.05, len(g)))
+        lines.append((int(line[0]), int(line[1]), int(np.ceil(line[2])), int(np.ceil(line[3]))))
+    total = sum(n for _, n in sizes)
+    return lines, float(max(s for s, n in sizes if n >= total / len(sizes) / 2)), vertical
+
+
+def _luminance(color):
+    c = np.asarray(color, dtype=float) / 255
+    c = np.where(c <= 0.03928, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return float(c @ (0.2126, 0.7152, 0.0722))
+
+
+def contrast(a, b):
+    """How well two colors can be told apart: 1 (not at all) to 21 (black on white)."""
+    a, b = _luminance(a), _luminance(b)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+
+def black_or_white(behind):
+    return (0, 0, 0) if contrast((0, 0, 0), behind) > contrast((255, 255, 255), behind) else (255, 255, 255)
+
+
+def _color(pixels):
+    return tuple(int(v) for v in np.median(pixels, axis=0))
+
+
+def _difference(pixels, color):
+    return _largest(np.abs(pixels.astype(np.int16) - np.asarray(color, dtype=np.int16)))
+
+
+def _largest(rgb):
+    """The largest of the three color values. Much faster than .max(axis=-1)."""
+    return np.maximum(np.maximum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
+
+
+def _letter_colors(crop, inside, around, background, plain):
+    """Find the colors that the letters have and their surroundings don't.
+    Returns the letter color, the outline color (or None) and a mask of all letter pixels."""
+    pixels = crop[inside]
+    sample = pixels[::max(1, len(pixels) // 3000)].astype(np.float32)
+    count = min(5, len(sample))
+    cv2.setRNGSeed(1)  # the same picture must always give the same colors
+    _, _, centers = cv2.kmeans(sample, count, None, (3, 12, 2.0), 1, cv2.KMEANS_PP_CENTERS)
+    flat = crop.reshape(-1, 3).astype(np.float32)
+    # The nearest color for each pixel: |p - c|^2 = |p|^2 - 2pc + |c|^2, and |p|^2 is the same for every c
+    labels = ((centers ** 2).sum(axis=1) - 2 * flat @ centers.T).argmin(axis=1).reshape(crop.shape[:2])
+    share_inside = np.bincount(labels[inside], minlength=count) / max(inside.sum(), 1)
+    share_around = np.bincount(labels[around], minlength=count) / max(around.sum(), 1)
+    extra = share_inside - share_around
+    letters = [i for i in range(count) if extra[i] > 0.03 and
+               (not plain or np.abs(centers[i] - background).max() > 30)]
+    if not letters:
+        return None, None, np.zeros(inside.shape, bool)
+    mask = np.isin(labels, letters) & inside
+    # An outline lies around the letter, so the letter's own color is the one deepest inside
+    depth = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3)
+    biggest = max(extra[i] for i in letters)
+    main = [i for i in letters if extra[i] >= 0.3 * biggest]
+    # Soft edges look a lot like the background, so colors far from it count more
+    depths = {i: float(depth[mask & (labels == i)].mean()) *
+              min(np.abs(centers[i] - background).max(), 100) for i in main}
+    fill = max(main, key=depths.get)
+    chosen = mask & (labels == fill)
+    fill_pixels = crop[chosen]
+    if plain:  # thin letters are mostly soft edges: the pixels furthest from the background are the real color
+        away = _difference(fill_pixels, background)
+        fill_pixels = fill_pixels[away >= np.percentile(away, 70)]
+    else:
+        deep = depth[chosen]
+        fill_pixels = fill_pixels[deep >= np.percentile(deep, 60)]
+    color = _color(fill_pixels)
+
+    outline = None
+    for i in main:
+        # Soft edges are a mix of the letter and the background. An outline has a color of its own.
+        line = np.asarray(color, float) - background
+        t = np.clip((centers[i] - background) @ line / max(line @ line, 1), 0, 1)
+        own_color = np.abs(centers[i] - (background + t * line)).max() > 45
+        if i != fill and own_color and contrast(centers[i], color) > 2.5:
+            outline = _color(crop[mask & (labels == i)])
+    return color, outline, mask
+
+
+def _soft_cover(crop, letters, cover, size):
+    """What is behind the letters, guessed from the pixels around them and blurred."""
+    grow = max(1, round(size * 0.07))
+    hidden = cv2.dilate(letters.astype(np.uint8), np.ones((2 * grow + 1, 2 * grow + 1), np.uint8))
+    scale = min(1.0, 8 / size)  # a blurred picture needs few pixels, and small pictures are quick
+    small = (max(2, round(crop.shape[1] * scale)), max(2, round(crop.shape[0] * scale)))
+    weight = cv2.resize((1 - hidden).astype(np.float32), small, interpolation=cv2.INTER_AREA)
+    picture = cv2.resize(crop.astype(np.float32) * (1 - hidden)[..., None].astype(np.float32), small,
+                         interpolation=cv2.INTER_AREA)
+    total, amount = np.zeros_like(picture), np.zeros_like(weight)
+    for sigma, strength in ((0.3, 1.0), (1.0, 0.02), (3.0, 0.0005)):  # far pixels only count where none are near
+        s = max(size * scale * sigma, 0.6)
+        total += strength * cv2.GaussianBlur(picture, (0, 0), s)
+        amount += strength * cv2.GaussianBlur(weight, (0, 0), s)
+    behind = cv2.resize(total / np.maximum(amount, 1e-6)[..., None], (crop.shape[1], crop.shape[0]),
+                        interpolation=cv2.INTER_CUBIC)
+    soft = max(2, round(size * 0.18))
+    wide = cv2.dilate(cover.astype(np.uint8), np.ones((2 * soft + 1, 2 * soft + 1), np.uint8)).astype(np.float32)
+    edge = cv2.GaussianBlur(wide, (0, 0), soft / 2)
+    alpha = np.where(cover, 1.0, edge)
+    return np.dstack([np.clip(behind, 0, 255), alpha * 255]).astype(np.uint8)
+
+
+def _whole_letters(crop, lines, background, size):
+    """OCR boxes often cut off a comma or the end of a stroke. Make the lines include those pieces, so
+    nothing sticks out from under the cover. Anything larger, such as a frame, is left alone."""
+    different = (_difference(crop, background) > 20).astype(np.uint8)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(different, connectivity=8)
+    near, far = round(size * 0.2), round(size * 0.65)
+    x0, y0 = stats[1:, 0], stats[1:, 1]
+    x1, y1 = x0 + stats[1:, 2], y0 + stats[1:, 3]
+    result = []
+    for a, b, c, d in lines:
+        ours = (x0 < c + near) & (x1 > a - near) & (y0 < d + near) & (y1 > b - near) & \
+               (x0 >= a - far) & (x1 <= c + far) & (y0 >= b - far) & (y1 <= d + far) & \
+               (x0 > 0) & (y0 > 0) & (x1 < crop.shape[1]) & (y1 < crop.shape[0])
+        result.append((min(a, *x0[ours]), min(b, *y0[ours]), max(c, *x1[ours]), max(d, *y1[ours]))
+                      if ours.any() else (a, b, c, d))
+    return [tuple(int(v) for v in r) for r in result]
+
+
+def _room(image, box, background, plain, size, pad):
+    """Empty space around the text that the translation may also use. It's usually longer than the original."""
+    height, width = image.shape[:2]
+    x0, y0, x1, y1 = box
+    if not plain:  # nothing here is really empty, so stay close to the original
+        return (max(0, x0 - round(6 * size)), max(0, y0 - round(size)),
+                min(width, x1 + round(6 * size)), min(height, y1 + round(size)))
+
+    def free(pixels, axis):
+        """How many rows or columns are empty, counted from the text."""
+        if pixels.size == 0:
+            return 0
+        colors = np.median(pixels[::2] if axis == 0 else pixels[:, ::2], axis=axis)
+        shown = (colors[None] if axis == 0 else colors[:, None]).astype(np.int16)
+        even = (_largest(np.abs(pixels.astype(np.int16) - shown)) <= PLAIN_TOLERANCE + 5).mean(axis=axis) >= 0.985
+        # The color may change slowly, as in a gradient, but not suddenly: that is the edge of something
+        steps = np.abs(np.diff(colors, axis=0, prepend=[background])).max(axis=1) <= PLAIN_TOLERANCE
+        same = even & steps & (np.abs(colors - background).max(axis=1) <= 40)
+        return len(same) if same.all() else int(same.argmin())
+
+    gap, far, near = round(size * 0.25), round(20 * size), round(4 * size)
+    right = free(image[y0:y1, x1 + pad:x1 + far], 0)
+    left = free(image[y0:y1, max(0, x0 - far):max(0, x0 - pad)][:, ::-1], 0)
+    x0, x1 = min(x0, x0 - pad - left + gap), max(x1, x1 + pad + right - gap)
+    x0, x1 = max(0, x0), min(width, x1)
+    down = free(image[y1 + pad:y1 + near, x0:x1], 1)
+    up = free(image[max(0, y0 - near):max(0, y0 - pad), x0:x1][::-1], 1)
+    return x0, max(0, min(y0, y0 - pad - up + gap)), x1, min(height, max(y1, y1 + pad + down - gap))
+
+
+def _thumb(image, box, size):
+    m = round(size * 0.3)
+    crop = image[max(0, box[1] - m):box[3] + m, max(0, box[0] - m):box[2] + m]
+    return cv2.resize(crop, (24, 8), interpolation=cv2.INTER_AREA).astype(np.int16)
+
+
+def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) -> Optional[Look]:
+    """`image` is an RGB array. Returns None if the text isn't inside it."""
+    height, width = image.shape[:2]
+    found = lines
+    lines = [(max(0, a), max(0, b), min(width, c), min(height, d)) for a, b, c, d in lines]
+    lines = [r for r in lines if r[2] - r[0] >= 2 and r[3] - r[1] >= 2]
+    if not lines:
+        return None
+    size = max(float(size), 6.0)
+    pad = cover_pad(size)
+    box = union(lines)
+    margin = max(4, round(size * 0.7)) + pad
+    left, top = max(0, box[0] - margin), max(0, box[1] - margin)
+    crop = image[top:box[3] + margin, left:box[2] + margin]
+    inside, cover, near = (np.zeros(crop.shape[:2], bool) for _ in range(3))
+    reach = pad + max(2, round(size * 0.25))
+    for a, b, c, d in lines:
+        for mask, grow in ((inside, 1), (cover, pad), (near, reach)):
+            mask[max(0, b - grow - top):d + grow - top, max(0, a - grow - left):c + grow - left] = True
+    around = near & ~cover
+    if not around.any():  # the text fills the whole area
+        around = ~inside if (~inside).any() else inside
+    ring = crop[around]
+    background = _color(ring)
+    plain = float((_difference(ring, background) <= PLAIN_TOLERANCE).mean()) >= (
+        PLAIN_SHARE if old is None else PLAIN_SHARE + (0.12 if old.patch is not None else -0.12))  # don't flip-flop
+
+    if plain:
+        lines = [(a + left, b + top, c + left, d + top) for a, b, c, d in _whole_letters(
+            crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], background, size)]
+        box = union(lines)
+    color, outline, letters = _letter_colors(crop, inside, around, np.asarray(background, float), plain)
+    if color is None:
+        color = black_or_white(background)
+    look = Look(lines, size, color, background, vertical=vertical, outline=outline, found=found,
+                room=_room(image, box, background, plain, size, pad), thumb=_thumb(image, box, size))
+    if not plain:
+        soft = _soft_cover(crop, letters, cover, size)
+        look.patch, look.patch_at = np.ascontiguousarray(soft), (left, top)
+        look.background = tuple(int(v) for v in soft[cover][:, :3].mean(axis=0))
+    if look.outline is None:
+        if contrast(look.color, look.background) < MIN_CONTRAST:
+            look.color = black_or_white(look.background)
+        if not plain:
+            look.outline = black_or_white(look.color)
+    elif contrast(look.color, look.outline) < MIN_CONTRAST:
+        look.outline = black_or_white(look.color)
+    return look
+
+
+def refresh(image, lines, size, vertical, old: Optional[Look]) -> Optional[Look]:
+    """The look of text that was already on screen before. Returns `old` itself if nothing changed."""
+    if old is not None and float(np.abs(_thumb(image, old.box, old.size) - old.thumb).mean()) < 2.5:
+        return old  # quick check first: most text on a changing screen stays the same
+    if old is not None and len(lines) == len(old.found) and vertical == old.vertical:
+        moved = max(abs(a - b) for a, b in zip(union(lines), union(old.found)))
+        if moved > max(3.0, old.size * 0.25):
+            new = read_look(image, lines, size, vertical, old)
+            return replace(new, align=old.align) if new else None  # for example by scrolling
+        new = read_look(image, old.found, old.size, vertical, old)  # OCR boxes always wobble a little: ignore that
+        return steady(old, new) if new else None
+    return read_look(image, lines, size, vertical)
+
+
+def steady(old: Look, new: Look) -> Look:
+    """Keep the old look unless the difference is worth redrawing for."""
+    if max(abs(a - b) for a, b in zip(old.color, new.color)) > SAME_COLOR or \
+            (old.patch is None) != (new.patch is None):
+        return replace(new, size=old.size, align=old.align)
+    if old.patch is None:
+        same = max(abs(a - b) for a, b in zip(old.background, new.background)) <= PLAIN_TOLERANCE
+    else:
+        same = old.patch.shape == new.patch.shape and \
+            float(np.abs(old.patch[..., :3].astype(np.int16) - new.patch[..., :3]).mean()) <= SAME_BACKGROUND
+    if same:
+        old.thumb = new.thumb
+        return old
+    return replace(new, size=old.size, align=old.align, color=old.color, outline=old.outline)
+
+
+def set_alignment(looks, width):
+    """Decide which side each text lines up on, from its own lines, its neighbours and the space around it."""
+    for look in looks:
+        if look.align:
+            continue  # decided earlier, and it shouldn't jump around
+        x0, y0, x1, y1 = look.box
+        slack = max(3.0, look.size * 0.3)
+        if look.vertical:
+            look.align = "center"
+            continue
+        if len(look.lines) > 1:
+            spread = {"left": [r[0] for r in look.lines], "center": [(r[0] + r[2]) / 2 for r in look.lines],
+                      "right": [r[2] for r in look.lines]}
+            spread = {side: max(v) - min(v) for side, v in spread.items()}
+            best = min(spread, key=spread.get)
+            look.align = "left" if spread["left"] <= slack else best
+            continue
+        votes = {"left": 0, "center": 0, "right": 0}
+        for other in looks:
+            if other is look or other.vertical or not 0.7 < other.size / look.size < 1.4:
+                continue
+            o = other.box
+            if max(o[1] - y1, y0 - o[3]) > 5 * look.size:
+                continue  # too far up or down to belong together
+            votes["left"] += abs(o[0] - x0) <= slack
+            votes["right"] += abs(o[2] - x1) <= slack
+            votes["center"] += abs((o[0] + o[2]) - (x0 + x1)) / 2 <= slack / 2
+        best = max(votes, key=votes.get)
+        if votes[best] and best != "right" or votes["right"] > 1:
+            look.align = best
+            continue
+        # Alone: the same space on both sides, such as in a button or a subtitle, means centered
+        before, after = x0 - look.room[0], look.room[2] - x1
+        in_button = look.patch is None and 0 < look.room[0] and look.room[2] < width and \
+            abs(before - after) <= 2 * slack and before < 12 * look.size
+        in_area = abs((x0 + x1) - width) <= width * 0.03
+        look.align = "center" if in_button or in_area else "left"
