@@ -7,6 +7,7 @@ import time
 from pynput import mouse
 
 from meikipop.config.config import config, IS_LINUX, IS_MACOS
+from meikipop.utils.logger import CONSOLE_ONLY
 
 if IS_LINUX:
     from Xlib import display as xlib_display
@@ -169,7 +170,7 @@ class InputLoop(threading.Thread):
 
                 # trigger screenshots + ocr in manual mode
                 if hotkey_is_pressed and not hotkey_was_pressed and not config.auto_scan_mode:
-                    logger.info(f"Input: Hotkey '{config.hotkey}' pressed. Triggering screenshot.")
+                    logger.info(f"Input: Hotkey '{config.hotkey}' pressed. Triggering screenshot.", extra=CONSOLE_ONLY)
                     self.shared_state.screenshot_trigger_event.set()
 
                 # trigger initial screenshots + ocr in auto mode
@@ -186,7 +187,7 @@ class InputLoop(threading.Thread):
                     self.shared_state.hit_scan_queue.trigger()
 
                 if hotkey_was_pressed and not hotkey_is_pressed:
-                    logger.info(f"Input: Hotkey '{config.hotkey}' released.")
+                    logger.info(f"Input: Hotkey '{config.hotkey}' released.", extra=CONSOLE_ONLY)
 
                 last_mouse_pos = current_mouse_pos
                 hotkey_was_pressed = hotkey_is_pressed

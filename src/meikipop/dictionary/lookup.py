@@ -10,6 +10,7 @@ from typing import Dict, List, Tuple
 from meikipop.config.config import config, MAX_DICT_ENTRIES, DICT_PATH
 from meikipop.dictionary.customdict import Dictionary, WRITTEN_FORM_INDEX, READING_INDEX, FREQUENCY_INDEX, ENTRY_ID_INDEX, DEFAULT_FREQ
 from meikipop.dictionary.deconjugator import Deconjugator, Form
+from meikipop.utils.logger import CONSOLE_ONLY
 
 KANJI_REGEX = re.compile(r'[\u4e00-\u9faf]')
 JAPANESE_SEPARATORS = {
@@ -41,7 +42,7 @@ def normalize_long_vowels(text: str) -> str:
             chars[i] = 'ー'
     fixed = ''.join(chars)
     if fixed != text:
-        logger.info(f"Fixed long-vowel marks: {text} -> {fixed}")
+        logger.info(f"Fixed long-vowel marks: {text} -> {fixed}", extra=CONSOLE_ONLY)
     return fixed
 
 
@@ -107,7 +108,8 @@ class Lookup(threading.Thread):
     def lookup(self, lookup_string: str) -> List:
         if not lookup_string:
             return []
-        logger.info(f"Looking up: {lookup_string}")  # keep at info level so people know whats up
+        # keep at info level so people know whats up
+        logger.info(f"Looking up: {lookup_string}", extra=CONSOLE_ONLY)
 
         text = normalize_long_vowels(lookup_string.strip())
         text = text[:config.max_lookup_length]

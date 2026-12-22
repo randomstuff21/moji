@@ -21,6 +21,7 @@ from meikipop.config.config import config, IS_WAYLAND
 from meikipop.translate.engines import ENGINES, get_engine, TranslationError, RateLimited, ModelNotReady, \
     GoogleFree, MicrosoftFree, Offline, LocalAI
 from meikipop.dictionary.lookup import normalize_long_vowels
+from meikipop.utils.logger import CONSOLE_ONLY
 
 if IS_WAYLAND:
     from meikipop.screenshot import wayland_mss_shim
@@ -235,7 +236,8 @@ class TranslateWorker(threading.Thread):
             wait = MIN_REQUEST_GAP - (time.perf_counter() - self.last_request_time)
             if wait > 0:
                 time.sleep(wait)
-            logger.info(f"Translate: {len(to_translate)} new text block(s), sent as one request")
+            logger.info(f"Translate: {len(to_translate)} new text block(s), sent as one request",
+                        extra=CONSOLE_ONLY)
             for block, translated in zip(to_translate, self._translate([b.original for b in to_translate])):
                 block.translated = translated
         self.blocks = new_blocks

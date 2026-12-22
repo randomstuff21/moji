@@ -5,6 +5,7 @@ from typing import List, Optional
 from PIL import Image
 
 from meikipop.ocr.interface import BoundingBox, OcrProvider, Paragraph, Word
+from meikipop.utils.logger import CONSOLE_ONLY
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class ScreenText:
                 added.append(Paragraph(p.full_text, words, box, p.is_vertical))
         # At the end, so text from the full scan always wins
         self.paragraphs += added
-        logger.info(f"Closer look around the mouse found {len(added)} paragraphs.")
+        logger.info(f"Closer look around the mouse found {len(added)} paragraphs.", extra=CONSOLE_ONLY)
         return bool(added)
 
     @staticmethod

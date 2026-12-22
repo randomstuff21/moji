@@ -15,6 +15,7 @@ from meikipop.gui.ui_theme import display_name
 from meikipop.ocr.interface import OcrProvider
 from meikipop.ocr.nearby import ScreenText
 from meikipop.utils.download import DownloadCancelled
+from meikipop.utils.logger import CONSOLE_ONLY
 
 logger = logging.getLogger(__name__)  # Get the logger
 
@@ -63,7 +64,8 @@ class OcrProcessor(threading.Thread):
                         continue  # still loading; _activate asks for a new screenshot
                     ocr_result = backend.scan(screenshot.copy())  # some engines shrink the image they get
                 logger.info(
-                    f"{backend.NAME} found {len(ocr_result) if ocr_result else 0} paragraphs in {(time.perf_counter() - start_time):.3f}s.")
+                    f"{backend.NAME} found {len(ocr_result) if ocr_result else 0} paragraphs in {(time.perf_counter() - start_time):.3f}s.",
+                    extra=CONSOLE_ONLY)
                 # todo keep last ocr result?
 
                 self.shared_state.hit_scan_queue.put(ScreenText(ocr_result, screenshot, backend, self.ocr_lock))

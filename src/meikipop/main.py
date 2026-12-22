@@ -1,5 +1,11 @@
 # meikipop/main.py
+# First of all, so errors while loading the rest of Moji are saved too
+from meikipop.utils.logger import LogFile, setup_logging, start_log_file
+
+start_log_file()
+
 import argparse
+import logging
 import signal
 import sys
 import threading
@@ -7,7 +13,6 @@ import threading
 from PyQt6.QtCore import qInstallMessageHandler
 from PyQt6.QtWidgets import QApplication
 
-from meikipop.utils.logger import setup_logging
 from meikipop.config.config import APP_NAME, APP_VERSION
 from meikipop.dictionary.lookup import Lookup
 from meikipop.gui.input import InputLoop
@@ -83,7 +88,10 @@ def run_gui():
 
     --------------------------------------------------
     """
-    print(ready_message)
+    if isinstance(sys.stdout, LogFile):  # there is no terminal to press Ctrl+C in
+        logging.getLogger(__name__).info(f"{APP_NAME} {APP_VERSION} is running.")
+    else:
+        print(ready_message)
 
     def signal_handler(sig, frame):
         QApplication.quit()
