@@ -4,11 +4,8 @@
 Each engine turns a block of text into another language. Users pick one in
 Settings > Translate. Engines that need an API key use the user's own key.
 """
-import json
 import logging
 import re
-import threading
-import time
 
 import requests
 
@@ -144,75 +141,64 @@ class GoogleCloud(Engine):
 
 
 class Offline(Engine):
-    """Free, unlimited, runs on this PC. Rougher than DeepL, but never rate-limited."""
+    """Free, unlimited, runs on this PC. See offline.py."""
     NAME = "Offline (free, on this PC)"
 
     def translate(self, text, source, target, api_key=""):
         return self.translate_batch([text], source, target, api_key)[0]
 
     def translate_batch(self, texts, source, target, api_key=""):
+        from meikipop.translate.offline import offline_translator
+        message = offline_translator.status()
+        if message:
+            raise ModelNotReady(message)
         try:
-            from meikipop.translate.offline import offline_models, detect_language
-            import ctranslate2, sentencepiece  # noqa: F401  (just checking they're installed)
-        except ImportError:
-            raise TranslationError("Offline translation isn't installed yet. In your Moji folder, "
-                                   "run: pip install -e .")
-        src = source if source != "auto" else detect_language("".join(texts))
-        if src == target:
-            return list(texts)
-        steps = [(src, target)] if "en" in (src, target) else [(src, "en"), ("en", target)]
-        for pair in steps:
-            msg = offline_models.status(*pair)
-            if msg:
-                raise ModelNotReady(msg)
-        out = list(texts)
-        for pair in steps:
-            out = offline_models.get(*pair).translate_many(out)
-        return out
+            return offline_translator.translate_many(texts, LANGUAGE_NAMES.get(target, target))
+        except Exception as e:
+            raise TranslationError(f"Offline translator failed: {e}") from e
 
 
 class MicrosoftFree(Engine):
-    """Microsoft Translator through the free endpoint Microsoft Edge uses. No key.
-    Unofficial like free Google, but it takes many lines in one request and is far less strict."""
+    """Microsoft Translator through the free endpoint the Edge browser uses. No key.
+    Unofficial. The older token-based address (edge.microsoft.com/translate/auth) was retired in
+    mid-2026; this is its replacement: a plain list of strings in, one result per string out."""
     NAME = "Microsoft Translator (free, no key)"
-    _token = None
-    _token_time = 0.0
-    _lock = threading.Lock()
-
-    @classmethod
-    def _get_token(cls, force=False):
-        with cls._lock:
-            if force or not cls._token or time.time() - cls._token_time > 8 * 60:
-                r = requests.get("https://edge.microsoft.com/translate/auth", timeout=TIMEOUT,
-                                 headers={"User-Agent": "Mozilla/5.0"})
-                r.raise_for_status()
-                cls._token, cls._token_time = r.text.strip(), time.time()
-            return cls._token
+    URL = "https://edge.microsoft.com/translate/translatetext"
+    MAX_CHARS = 10000   # per request (the service allows 50,000)
+    CODES = {"zh": "zh-Hans"}
 
     def translate(self, text, source, target, api_key=""):
         return self.translate_batch([text], source, target, api_key)[0]
 
     def translate_batch(self, texts, source, target, api_key=""):
-        params = {"api-version": "3.0", "to": target}
-        if source != "auto":
-            params["from"] = "zh-Hans" if source == "zh" else source
-        body = [{"Text": t} for t in texts]
+        out, chunk, size = [], [], 0
+        for t in texts:
+            if chunk and size + len(t) > self.MAX_CHARS:
+                out += self._request(chunk, source, target)
+                chunk, size = [], 0
+            chunk.append(t)
+            size += len(t)
+        return out + (self._request(chunk, source, target) if chunk else [])
+
+    def _request(self, texts, source, target):
+        params = {"from": "" if source == "auto" else self.CODES.get(source, source),
+                  "to": self.CODES.get(target, target), "isEnterpriseClient": "false"}
         try:
-            for attempt in range(2):
-                r = requests.post("https://api-edge.cognitive.microsofttranslator.com/translate",
-                                  params=params, json=body, timeout=TIMEOUT,
-                                  headers={"Authorization": f"Bearer {self._get_token(force=attempt > 0)}"})
-                if r.status_code == 401 and attempt == 0:
-                    continue  # token expired: get a fresh one and retry once
-                break
+            r = requests.post(self.URL, params=params, json=list(texts), timeout=TIMEOUT)
             if r.status_code == 429:
                 raise RateLimited("Microsoft's free translator is limiting requests")
+            if r.status_code == 404:
+                raise TranslationError("Microsoft's free translator has moved or shut down. "
+                                       "Pick another Translation Engine in Settings.")
             r.raise_for_status()
-            return [item["translations"][0]["text"] for item in r.json()]
+            results = [item["translations"][0]["text"] for item in r.json()]
         except TranslationError:
             raise
         except Exception as e:
             raise TranslationError(f"Microsoft (free) failed: {e}") from e
+        if len(results) != len(texts):
+            raise TranslationError("Microsoft (free) returned an incomplete answer.")
+        return results
 
 
 LANGUAGE_NAMES = {"ja": "Japanese", "zh": "Chinese", "ko": "Korean", "en": "English", "es": "Spanish",

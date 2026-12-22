@@ -30,8 +30,6 @@ dependencies = [
     "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
     "lxml",
     "platformdirs",
-    "ctranslate2>=4.5",
-    "sentencepiece>=0.2",
 ]
 
 [project.scripts]

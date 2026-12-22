@@ -10,6 +10,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass
 
@@ -17,8 +18,8 @@ from PIL import Image
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from meikipop.config.config import config, IS_WAYLAND
-from meikipop.translate.engines import get_engine, TranslationError, RateLimited, ModelNotReady, \
-    GoogleFree, Offline, LocalAI
+from meikipop.translate.engines import ENGINES, get_engine, TranslationError, RateLimited, ModelNotReady, \
+    GoogleFree, MicrosoftFree, Offline, LocalAI
 from meikipop.dictionary.lookup import normalize_long_vowels
 
 if IS_WAYLAND:
@@ -88,9 +89,36 @@ def _clean(text: str) -> str:
     return re.sub(r'\s*\n\s*', ' ', text)
 
 
-def _same_text(a: str, b: str) -> bool:
-    """True if two OCR reads are the same text with a little jitter."""
+def _numbers(text: str):
+    return re.findall(r"\d+", unicodedata.normalize("NFKC", text))
+
+
+def _has_source_text(text: str) -> bool:
+    """False for things like '10:02', '36' or 'NVIDIA DLSS', which need no translation."""
+    return bool(re.search(r"[\u3041-\u30fa\u3400-\u9fff\uac00-\ud7af]", text))
+
+
+def _swap_numbers(old_text: str, new_text: str, translated: str):
+    """Same sentence, different numbers (countdowns, scores): update the numbers in the existing
+    translation. Returns None when that can't be done safely, so the text gets translated again."""
+    old, new = _numbers(old_text), _numbers(new_text)
+    if len(old) != len(new) or sorted(old) != sorted(_numbers(translated)):
+        return None
+    mapping = {}
+    for o, n in zip(old, new):
+        if mapping.setdefault(o, n) != n:
+            return None
+    return re.sub(r"\d+", lambda m: mapping[m.group()], unicodedata.normalize("NFKC", translated))
+
+
+def _same_text(a: str, b: str, ignore_numbers: bool = False) -> bool:
+    """True if two OCR reads are the same text with a little jitter. A changed number is a real
+    change (unless ignore_numbers), never jitter."""
     a, b = _compact(a), _compact(b)
+    if ignore_numbers:
+        a, b = re.sub(r"\d+", "0", a), re.sub(r"\d+", "0", b)
+    elif _numbers(a) != _numbers(b):
+        return False
     if a == b:
         return True
     ops = difflib.SequenceMatcher(None, a, b).get_opcodes()
@@ -116,6 +144,7 @@ class TranslateWorker(threading.Thread):
         self.last_raw = None
         self.last_found = None
         self.pending_signature = None
+        self.seen_blocks = []
         self.blocks = []
         self.empty_since = None
         self.last_request_time = 0.0
@@ -152,7 +181,7 @@ class TranslateWorker(threading.Thread):
         found = []
         for p in paragraphs:
             text = _clean(p.full_text)
-            if not _compact(text):
+            if not _has_source_text(text):
                 continue
             b = p.box
             found.append((text, b.center_x - b.width / 2, b.center_y - b.height / 2, b.width, b.height))
@@ -177,26 +206,31 @@ class TranslateWorker(threading.Thread):
             return
         self.empty_since = None
 
-        # Wait until the text has stopped changing (e.g. visual novel text that types itself out),
-        # so we translate the finished line once instead of every half-written version
-        signature = "|".join(_compact(f[0]) for f in found)
-        if signature != self.pending_signature:
-            self.pending_signature = signature
-            return
-
-        # Reuse translations for text that's (almost) the same as last time, in the same place
-        new_blocks, to_translate = [], []
+        # Reuse translations for text that's (almost) the same as last time, in the same place.
+        # New blocks wait until they appear the same way on two reads in a row (so typewriter text
+        # settles), without letting one ticking timer block the rest of the screen.
+        new_blocks, to_translate, renumbered = [], [], False
         for text, x, y, w, h in found:
             match = next((b for b in self.blocks if b.translated and not b.translated.startswith("⚠")
-                          and _overlaps(b, x, y, w, h) and _same_text(text, b.original)), None)
-            if match:
+                          and _overlaps(b, x, y, w, h) and _same_text(text, b.original, ignore_numbers=True)), None)
+            if match and _numbers(text) == _numbers(match.original):
                 new_blocks.append(TranslatedBlock(match.original, match.translated, x, y, w, h))
-            else:
-                block = TranslatedBlock(text, "", x, y, w, h)
-                new_blocks.append(block)
-                to_translate.append(block)
+                continue
+            swapped = _swap_numbers(match.original, text, match.translated) if match else None
+            if swapped is not None:
+                new_blocks.append(TranslatedBlock(text, swapped, x, y, w, h))
+                renumbered = True
+                continue
+            settled = any(_overlaps(TranslatedBlock("", "", sx, sy, sw, sh), x, y, w, h)
+                          and _same_text(text, st, ignore_numbers=True) for st, sx, sy, sw, sh in self.seen_blocks)
+            if not settled:
+                continue
+            block = TranslatedBlock(text, "", x, y, w, h)
+            new_blocks.append(block)
+            to_translate.append(block)
+        self.seen_blocks = found
 
-        unchanged = not to_translate and len(new_blocks) == len(self.blocks)
+        unchanged = not to_translate and not renumbered and len(new_blocks) == len(self.blocks)
         if to_translate:
             wait = MIN_REQUEST_GAP - (time.perf_counter() - self.last_request_time)
             if wait > 0:
@@ -210,9 +244,12 @@ class TranslateWorker(threading.Thread):
 
     @staticmethod
     def effective_engine():
-        """Free Google can't keep up with a whole screen, so whole-screen mode uses the offline engine."""
+        """Free Google can't keep up with a whole screen, so that uses Microsoft (also free, also online).
+        Offline is never picked for Google users automatically: its first use is a 1.4 GB download."""
+        if config.translate_engine not in ENGINES:
+            return MicrosoftFree.NAME
         if config.translate_area != "region" and config.translate_engine == GoogleFree.NAME:
-            return Offline.NAME
+            return MicrosoftFree.NAME
         if config.translate_engine == LocalAI.NAME and not config.local_ai_enabled:
             return Offline.NAME
         return config.translate_engine

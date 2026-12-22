@@ -77,19 +77,27 @@ class InPlaceOverlay(QWidget):
             self._capture_hidden = True
         self.update()
 
-    def _fit_font(self, text, rect: QRectF, base: QFont):
-        """Largest font (up to the configured size) whose wrapped text fits the rect."""
+    def _fit_font(self, text, rect: QRectF, base: QFont, max_w: float):
+        """Pick a legible, consistent font size; widen short boxes slightly before shrinking text."""
         size = config.translate_font_size
         font = QFont(base)
+        # Keep the overlay size consistent across nearby labels by letting short boxes widen a little
+        target_w = min(max(rect.width(), rect.width() * 1.35), max_w)
+        probe_rect = QRectF(rect.x(), rect.y(), target_w, rect.height())
         while size > MIN_FONT_PX:
             font.setPixelSize(size)
-            needed = QFontMetricsF(font).boundingRect(rect, int(Qt.TextFlag.TextWordWrap), text)
-            if needed.height() <= rect.height() and needed.width() <= rect.width() + 1:
-                return font, rect
+            needed = QFontMetricsF(font).boundingRect(probe_rect, int(Qt.TextFlag.TextWordWrap), text)
+            if needed.height() <= rect.height() + 4 and needed.width() <= target_w + 2:
+                cx = rect.center().x()
+                box_w = min(max(rect.width(), needed.width() + 4), target_w)
+                left = max(0.0, min(cx - box_w / 2, max_w - box_w))
+                return font, QRectF(left, rect.y(), box_w, max(rect.height(), needed.height()))
             size -= 1
         font.setPixelSize(MIN_FONT_PX)
-        needed = QFontMetricsF(font).boundingRect(rect, int(Qt.TextFlag.TextWordWrap), text)
-        return font, QRectF(rect.x(), rect.y(), rect.width(), max(rect.height(), needed.height()))
+        needed = QFontMetricsF(font).boundingRect(probe_rect, int(Qt.TextFlag.TextWordWrap), text)
+        box_w = min(max(rect.width(), needed.width() + 4), target_w)
+        left = max(0.0, min(rect.center().x() - box_w / 2, max_w - box_w))
+        return font, QRectF(left, rect.y(), box_w, max(rect.height(), needed.height()))
 
     def paintEvent(self, event):
         if not self.blocks:
@@ -121,16 +129,20 @@ class InPlaceOverlay(QWidget):
         for b in self.blocks:
             if not b.translated or b.translated.startswith("⚠"):
                 continue
-            rect = QRectF(b.x * W - pad, b.y * H - pad, max(b.w * W, 40) + 2 * pad, b.h * H + 2 * pad)
-            inner = rect.adjusted(pad, pad, -pad, -pad)
-            font, inner = self._fit_font(b.translated, inner, base)
-            rect = inner.adjusted(-pad, -pad, pad, pad)
+            orig_rect = QRectF(b.x * W - pad, b.y * H - pad, max(b.w * W, 40) + 2 * pad, b.h * H + 2 * pad)
+            inner = orig_rect.adjusted(pad, pad, -pad, -pad)
+            font, fitted = self._fit_font(b.translated, inner, base, max(W - 2 * pad, 40))
+            rect = orig_rect.united(fitted.adjusted(-pad, -pad, pad, pad))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(bg)
             painter.drawRoundedRect(rect, 4, 4)
             painter.setFont(font)
             painter.setPen(fg if not b.translated.startswith("⚠") else QColor("#FF8080"))
-            painter.drawText(inner, b.translated, option)
+            align = Qt.AlignmentFlag.AlignCenter if ("\n" not in b.translated and len(b.translated) <= 28) \
+                else (Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+            text_opt = QTextOption(option)
+            text_opt.setAlignment(align)
+            painter.drawText(rect.adjusted(pad, pad, -pad, -pad), b.translated, text_opt)
         painter.end()
 
 
@@ -253,7 +265,16 @@ class TranslateController(QObject):
         self.mode_label = ModeLabel()
         self.on_state_changed = None  # set by the tray to refresh its checkmarks
         self._hotkey_handles = []
+        self._last_hotkey_time = 0.0
         self.register_hotkeys()
+
+    def _hotkey_ready(self) -> bool:
+        import time
+        now = time.monotonic()
+        if now - self._last_hotkey_time < 0.4:
+            return False
+        self._last_hotkey_time = now
+        return True
 
     def hide_all(self):
         self.inplace.hide()
@@ -274,6 +295,8 @@ class TranslateController(QObject):
             self.inplace.show_blocks(area, blocks)
 
     def toggle(self):
+        if not self._hotkey_ready():
+            return
         if not config.translate_enabled and config.translate_area == "region" and not config.translate_region:
             if not self.select_region():
                 return
@@ -295,6 +318,8 @@ class TranslateController(QObject):
 
     def cycle_mode(self):
         """Lookup → Translate a dragged area → Translate the whole screen → Lookup."""
+        if not self._hotkey_ready():
+            return
         if not config.translate_enabled:
             if not config.translate_region and not self.select_region():
                 return
@@ -372,7 +397,7 @@ class TranslateController(QObject):
                               (config.mode_cycle_hotkey, self.cycle_requested)):
             if combo.strip():
                 try:
-                    self._hotkey_handles.append(keyboard.add_hotkey(combo, signal.emit))
+                    self._hotkey_handles.append(keyboard.add_hotkey(combo, signal.emit, trigger_on_release=True))
                     logger.info(f"Translate hotkey registered: {combo}")
                 except Exception as e:
                     logger.error(f"Could not register hotkey '{combo}': {e}")

@@ -14,7 +14,7 @@ from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
 from meikipop.ocr.ocr import OcrProcessor
 import mss
-from meikipop.translate.engines import ENGINES, DeepL, GoogleCloud, GoogleFree, Offline, LocalAI, SOURCE_LANGUAGES, TARGET_LANGUAGES
+from meikipop.translate.engines import ENGINES, DeepL, GoogleCloud, GoogleFree, MicrosoftFree, Offline, LocalAI, SOURCE_LANGUAGES, TARGET_LANGUAGES
 
 THEMES = {
     "Nazeka": {
@@ -155,9 +155,10 @@ HELP = {
                           "e.g. 食べました: polite past of 食べる.",
     "Translation Engine": "All options are free.\n\n"
                           "• Google Translate: excellent quality, but rate-limited under heavy use. Custom Region only.\n"
-                          "• Microsoft Translator: comparable quality, more tolerant of volume. Suitable for full screens.\n"
-                          "• Offline: runs locally with no limits or internet connection. Downloads a ~100 MB model "
-                          "on first use. Lower quality.\n"
+                          "• Microsoft Translator: comparable quality, no key. Text is sent to Microsoft. "
+                          "Suitable for full screens.\n"
+                          "• Offline: an AI translation model on this PC. No limits, and nothing is sent online. "
+                          "Downloads about 1.4 GB on first use.\n"
                           "• DeepL / Google Cloud: your own API key (both include a free monthly allowance).",
     "DeepL API Key": "Free keys are available at deepl.com/pro-api and end in ':fx'. Stored locally only.",
     "Google Cloud API Key": "A Google Cloud key with the Cloud Translation API enabled. Stored locally only.",
@@ -604,7 +605,10 @@ class SettingsDialog(QDialog):
         self.translate_engine_combo = QComboBox()
         for name in ENGINES.keys():
             self.translate_engine_combo.addItem(display_name(name), name)
-        self.translate_engine_combo.setCurrentIndex(max(self.translate_engine_combo.findData(config.translate_engine), 0))
+        idx = self.translate_engine_combo.findData(config.translate_engine)
+        if idx == -1:
+            idx = max(self.translate_engine_combo.findData(MicrosoftFree.NAME), 0)
+        self.translate_engine_combo.setCurrentIndex(idx)
         self.translate_engine_combo.currentIndexChanged.connect(
             lambda _: self._update_translate_key_state(self.translate_engine_combo.currentData()))
         self._set_expanding(self.translate_engine_combo)
@@ -788,15 +792,15 @@ class SettingsDialog(QDialog):
         self.translate_display_combo.setEnabled(is_region)
         if not is_region:
             self.translate_display_combo.setCurrentIndex(0)
-        # Free Google can't keep up with a whole screen: grey it out there and use Offline instead
+        # Free Google can't keep up with a whole screen: grey it out there and use Microsoft instead
         google_idx = self.translate_engine_combo.findData(GoogleFree.NAME)
         item = self.translate_engine_combo.model().item(google_idx)
         if item is not None:
             item.setEnabled(is_region)
             item.setToolTip("" if is_region else "Not available for Whole Screen (Google would block you). "
-                                                 "Use Offline, or your own DeepL / Google Cloud key.")
+                                                 "Use Microsoft, Offline, or your own DeepL / Google Cloud key.")
         if not is_region and self.translate_engine_combo.currentData() == GoogleFree.NAME:
-            self.translate_engine_combo.setCurrentIndex(self.translate_engine_combo.findData(Offline.NAME))
+            self.translate_engine_combo.setCurrentIndex(self.translate_engine_combo.findData(MicrosoftFree.NAME))
 
     def _update_translate_key_state(self, engine_name):
         self.deepl_key_label.setVisible(engine_name == DeepL.NAME)

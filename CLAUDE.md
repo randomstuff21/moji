@@ -1,0 +1,126 @@
+# CLAUDE.md
+
+Moji is a PyQt6 tray app that reads text on screen with OCR. It has two separate modes: **lookup** (a Japanese dictionary popup under the mouse) and **translate** (Japanese, Chinese and Korean into the user's language, drawn over the screen).
+
+It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, `upstream` remote). Keep the license and the credit.
+
+## How to work
+
+- I'm new to coding. Explain what you changed and why in plain English.
+- Do only what I asked. List other ideas at the end instead of building them.
+- Test what you changed, then run the full test suite once at the end. Check more thoroughly for risky changes and bugs that are hard to reproduce.
+- The tests barely cover the UI. After a visual change, tell me exactly what to open and what I should see.
+- Build and test for Windows. Don't remove or knowingly break Mac and Linux code.
+- Never commit API keys. Users' keys belong only in their own `config.ini`, which is outside the repo.
+
+## Product decisions
+
+- Goal: lookup and translate both work on anything on screen, including games, shows, manga and web pages.
+- Everything must work on first launch with no API key and no technical setup. Options that need a key or a local AI are extras.
+- The UI should look clean and modern, and a newcomer should understand every label.
+- The lookup popup is Yomitan-style: large word with furigana, part-of-speech tags, then definitions. No "forms" section, and frequency stays an optional setting that is off by default.
+- Free Google is never used for whole-screen translation, because it gets rate-limited.
+
+Decided but not built yet (update this list when one is finished):
+
+- Chrome Screen AI as the default OCR, downloading its own files on first use and falling back to Meiki OCR if that fails. Today the default is Meiki OCR, Screen AI files must be installed by hand, and an unknown or broken provider falls back to Google Lens, which sends screenshots online.
+- An optional Jiten on/off toggle that colors words by how well the user knows them. The app must work fully without it.
+
+## Commands
+
+Run from the repo root. The virtualenv is `venv/` (Python 3.12, editable install).
+
+```bash
+venv/Scripts/python -m pip install -e .               # install or refresh dependencies
+venv/Scripts/moji                                     # run the app
+
+venv/Scripts/python -m unittest discover -s tests     # all tests
+venv/Scripts/python -m unittest tests.test_translate  # one file
+```
+
+- Tests use plain `unittest`. There is no pytest or linter, and CI only builds binaries, so it won't catch failing tests.
+- `TestOffline` is skipped on Windows, so a local run does not test `translate/offline.py`. Say so when you change that file.
+
+These **overwrite the user's `dictionary.pkl`**, so ask before running them:
+
+```bash
+venv/Scripts/meikipop build-dict
+venv/Scripts/meikipop import-yomitan-dict-html dict.zip     # keeps formatting
+venv/Scripts/meikipop import-yomitan-dict-text a.zip b.zip  # text only
+```
+
+To build the Windows exe, install PyInstaller first because it isn't in the venv by default:
+
+```bash
+venv/Scripts/python -m pip install pyinstaller
+venv/Scripts/python -m PyInstaller meikipop.win.x64.spec
+```
+
+Pushing a `v*` tag publishes a release. Don't do that unless I ask.
+
+## Names
+
+Users see "Moji" (`APP_NAME` and `APP_VERSION` in `config/config.py`). The Python package, data folders, build specs and the `pyproject.toml` version still say `meikipop`. Don't rename them as a side effect of other work: the data folder holds users' settings and dictionary.
+
+## Architecture
+
+Paths below are relative to `src/meikipop/`.
+
+### Lookup pipeline
+
+`main.py:run_gui` builds every component around one `SharedState`. Each stage is a daemon thread, connected by `LatestValueQueue` (`utils/lastest_queue.py`, sic). It holds one value: new items replace unprocessed ones, and `trigger()` re-delivers the last one.
+
+```
+ScreenManager -> ocr_queue -> OcrProcessor -> hit_scan_queue -> HitScanner -> lookup_queue -> Lookup -> Popup
+```
+
+- Moving the mouse re-runs only the hit scan on the last OCR result, not OCR.
+- In auto-scan mode, `OcrProcessor` sets `screenshot_trigger_event` after each scan to keep the loop going.
+- Never touch widgets from a worker thread. Workers call `Popup.set_latest_data`, and the popup polls it on the Qt main thread.
+- The popup holds `shared_state.screen_lock` while visible, so Moji can't screenshot its own popup.
+- On shutdown, `run_gui` sets `running = False` and wakes every queue. A new thread that blocks needs a wake-up there too.
+
+### Translate mode
+
+While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` skip their work. Turning it off must set `screenshot_trigger_event` to restart lookups (see `TranslateController._after_change`).
+
+- `translate/worker.py` runs its own screenshot, OCR and translate loop. It shares the OCR backend with lookup, so every `scan()` call must hold `ocr_processor.ocr_lock`.
+- It translates only new, settled text: a block must read the same on two scans in a row, small OCR differences are ignored, and changed numbers are swapped into the existing translation.
+- `TranslateWorker.effective_engine()` can override the user's chosen engine.
+- Results reach the GUI through Qt signals to `TranslateController` (`gui/translate_overlay.py`), which owns the overlays, mode switching and global hotkeys (Windows only).
+- Engines live in `translate/engines.py` and are registered in `ENGINES`. The exception type sets the retry: `RateLimited` backs off for longer each time, `ModelNotReady` retries in 2 s, any other `TranslationError` pauses 10 s.
+- Error blocks start with `⚠`. The worker and overlay rely on that prefix to recognize errors.
+- `translate/offline.py` downloads a pinned llama.cpp build and model on first use, then runs it as a local process that closes when idle. When changing either one, update its URL and SHA-256 together.
+
+### OCR providers
+
+`OcrProcessor` finds any package in `ocr/providers/` whose `__init__.py` exports an `OcrProvider` subclass. `dummy/` is the template and `docs/CUSTOM_OCR_PROVIDER.md` is the guide.
+
+- Boxes are 0 to 1 with **center** coordinates.
+- Providers that return lines should use `group_lines_into_paragraphs` from `providers/postprocessing.py`.
+- Add a new provider to `datas` and `hiddenimports` in every PyInstaller spec, or it will be missing from the exe.
+
+### Dictionary
+
+- `dictionary/customdict.py` reads `dictionary.pkl`. `scripts/build_dictionary.py` and both Yomitan importers write it. A format change must be made in all four.
+- If the file is missing, it is downloaded from the upstream repo's `dictionary-latest` release.
+- `normalize_long_vowels` in `dictionary/lookup.py` fixes OCR misreading ー. Translate mode uses it too.
+- `config.popup_layout` picks the popup renderer: `yomitan` (default, `gui/entry_render.py`) or `classic` (in `gui/popup.py`). Only `classic` shows formatting from `import-yomitan-dict-html`, because `yomitan` escapes HTML.
+
+### Settings
+
+`config` is a singleton that loads the real user `config.ini` on import (`%LOCALAPPDATA%\meikipop\` on Windows). Tests that change it must restore the values and must never call `config.save()`.
+
+To add a setting:
+
+1. Add it with a default to `Config._SCHEMA`. The default's Python type decides how it is parsed.
+2. Add the widget in `gui/settings_dialog.py` and read it back in `save_and_accept`.
+3. Set its wording in `LABELS` and its tooltip in `HELP`. `HELP` is keyed by the *displayed* label, so changing a label means updating its `HELP` key.
+
+OCR and engine `NAME` strings are saved in users' configs, so never rename them. Change `DISPLAY_NAMES` in `gui/ui_theme.py` instead.
+
+App window themes are `APP_THEMES` in `gui/ui_theme.py`. Popup and overlay color presets are the separate `THEMES` in `gui/settings_dialog.py`.
+
+### Screen coordinates
+
+Screenshots (`mss`), saved regions and `InputLoop.get_mouse_pos()` use physical pixels. Qt geometry and `QCursor.pos()` use logical pixels. Convert with `physical_to_logical` (`gui/translate_overlay.py`), or windows land in the wrong place on scaled displays. `mss` monitor 0 is all screens combined, and real screens start at 1.
