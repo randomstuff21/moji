@@ -6,9 +6,9 @@ Moji is a modified version of [meikipop](https://github.com/rtr46/meikipop) by r
 
 ---
 
-# meikipop - universal japanese ocr popup dictionary
+# moji - universal japanese ocr popup dictionary
 
-instantly look up japanese words anywhere on your screen. meikipop uses optical character recognition (ocr) to read text from websites, games, scanned manga, or even hard-coded video subtitles, giving you effortless dictionary lookups with the press of a key (or even without)!
+instantly look up japanese words anywhere on your screen. moji uses optical character recognition (ocr) to read text from websites, games, scanned manga, or even hard-coded video subtitles, giving you effortless dictionary lookups with the press of a key (or even without)!
 
 https://github.com/user-attachments/assets/a1834197-3059-438c-a2dc-716e8ec9078f
 
@@ -26,44 +26,34 @@ https://github.com/user-attachments/assets/a1834197-3059-438c-a2dc-716e8ec9078f
 
 ## philosophy & limitations
 
-meikipop is designed to do one thing and do it exceptionally well: provide fast, frictionless, on-screen dictionary lookups.
+moji is designed to do one thing and do it exceptionally well: provide fast, frictionless, on-screen dictionary lookups.
 
 it is heavily inspired by the philosophy of [Nazeka](https://github.com/wareya/nazeka), a fantastic browser-based popup dictionary, and aims to bring that seamless experience to the entire desktop. it also draws inspiration from the ocr architecture of [owocr](https://github.com/AuroraWright/owocr/tree/master/owocr).
 
-to maintain this focus, there are a few things meikipop is **not**:
+to maintain this focus, there are a few things moji is **not**:
 
-*   **it is not an srs-mining tool.** meikipop does not include functionality to automatically create flashcards for programs like anki.
-*   **it is not a multi-dictionary tool.** while meikipops lets you import yomitan dictionaries, it is designed to run best with a single, semi-custom jmdict+kanjidic dictionary. 
+*   **it is not an srs-mining tool.** moji does not include functionality to automatically create flashcards for programs like anki.
+*   **it is not a multi-dictionary tool.** while moji lets you import yomitan dictionaries, it is designed to run best with a single, semi-custom jmdict+kanjidic dictionary. 
 
 ## installation
 
-there are a few different ways to install and run meikipop. note that when meikipop is started for the first time, a dictionary and ocr models may be downloaded.
+the first time moji starts, it downloads a dictionary and the files it needs to read your screen.
 
-### easiest: prepackaged binaries
+### easiest: the windows app
 
-just download, unpack and start the executable binary. no python installation required:
-* https://github.com/rtr46/meikipop/releases/latest
+moji doesn't have a finished app to download yet. when the first version is released, you'll find it on the [releases page](https://github.com/randomstuff21/moji/releases). the dictionary listed there is downloaded by moji itself, so you don't need to get it yourself.
 
-### recommended: install via pypi
+### run from source
 
-if you already have python 3.10+ installed, this is the most flexible option that lets you run directly from source, enables you to edit the program and lets you add your own custom ocr providers. 
-
-```bash
-#... activate your environment if any
-pip install --upgrade meikipop
-meikipop  # run the application
-```
-
-### for development: editable install
-
-if you are planning to modify, fork or contribute to meikipop, it is best to checkout this repo and create an editable install
+this needs [git](https://git-scm.com/) and python 3.12. it also lets you change the program and add your own ocr providers.
 
 ```bash
-#... activate your environment if any
-git clone https://github.com/rtr46/meikipop.git
-cd meikipop
+git clone https://github.com/randomstuff21/moji.git
+cd moji
+python -m venv venv
+venv\Scripts\activate
 pip install -e .
-meikipop  # run the application
+moji  # run the application
 ```
 
 ### platform support
@@ -101,7 +91,7 @@ here are some tips and recommendations:
 
 ## how to use
 
-1.  run the application (`meikipop`).
+1.  run the application (`moji`).
 2.  it scans your main screen by default. to scan only part of it, right-click the tray icon and choose `Lookup Area` > `Custom Region...`. you will be asked to draw the area again each time the app starts.
 3.  move your mouse over any japanese text on your screen.
 4.  a popup with dictionary entries will appear.
@@ -109,7 +99,7 @@ here are some tips and recommendations:
 
 ## configuration
 
-you can fully customize meikipop's behavior and appearance. right-click the tray icon and choose "settings" to open the configuration gui.
+you can fully customize moji's behavior and appearance. right-click the tray icon and choose "settings" to open the configuration gui.
 
 changes are saved to a platform-specific user data directory which contains `config.ini` and `dictionary.pkl`:
 - windows: `%LOCALAPPDATA%\meikipop\`
@@ -140,7 +130,7 @@ the dictionary contains data from these projects:
 
 ## using alternative ocr backends...
 
-meikipop's architecture allows you to choose whatever ocr suits your use case best:
+moji's architecture allows you to choose whatever ocr suits your use case best:
 - chrome screen ai (default/local): most accurate local ocr. downloads its files from google on first use (about 77 mb on windows). if that fails, meikiocr is used until the next start.
 - meikiocr (local): ~~possibly the fastest local~~ ocr worth using on cpu and can run even faster on nvidia gpus. primarily designed for video games with horizontal text. poor accuracy for vertical text.
 - mida + VOCR6 (local): experimental ocr pipeline that is >3x faster than meikiocr at nearly the same accuracy. supports
@@ -151,7 +141,7 @@ meikipop's architecture allows you to choose whatever ocr suits your use case be
 
 ### ...via owocr provider
 
-owocr lets you run any relevant ocr engine and lets meikipop use it. just run a local [owocr](https://github.com/AuroraWright/owocr/tree/master/owocr) instance and select the owocr ocr provider from meikipop's system tray menu.
+owocr lets you run any relevant ocr engine and lets moji use it. just run a local [owocr](https://github.com/AuroraWright/owocr/tree/master/owocr) instance and select the owocr ocr provider from moji's system tray menu.
 
 make sure you:
 
@@ -175,22 +165,22 @@ for a complete guide, see: [how to create a custom ocr provider](docs/CUSTOM_OCR
 in case you want to update your dictionary you can simply run:
 
 ```bash
-meikipop build-dict
+moji build-dict
 ```
 
 if you want to import a yomitan dictionary that is possible as well. you can import multiple yomitan dictionaries at once, but be aware that this will overwrite your default dictionary:
 
 ```bash
 # try to keep as much of the dictionary's original formatting
-meikipop import-yomitan-dict-html my_yomitan_dict.zip
+moji import-yomitan-dict-html my_yomitan_dict.zip
 # or create a compact, text only dictionary
-meikipop import-yomitan-dict-text my_yomitan_dict.zip
+moji import-yomitan-dict-text my_yomitan_dict.zip
 # or import multiple dictionaries at once
-meikipop import-yomitan-dict-text dict1.zip dict2.zip
+moji import-yomitan-dict-text dict1.zip dict2.zip
 ```
 
 ## license
 
-meikipop is licensed under the GNU General Public License v3.0. see the `LICENSE` file for the full license text.
+moji is based on [meikipop](https://github.com/rtr46/meikipop) by rtr46 and is licensed under the GNU General Public License v3.0. see the `LICENSE` file for the full license text.
 
 

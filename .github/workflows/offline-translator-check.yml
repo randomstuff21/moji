@@ -22,7 +22,7 @@ jobs:
       - name: download the built app
         uses: actions/download-artifact@v4
         with:
-          name: meikipop-windows-x64
+          name: moji-windows-x64
 
       - name: show this PC
         run: |
@@ -36,7 +36,7 @@ jobs:
 
       - name: check the offline translator with Moji.exe
         run: |
-          Expand-Archive meikipop.windows.x64.zip app
+          Expand-Archive Moji.windows.x64.zip app
           $result = "$PWD\result.json"
           $moji = Start-Process app\Moji.exe -ArgumentList 'check-offline-translator', "`"$result`"" -PassThru
           $null = $moji.Handle  # keeps the exit code available

@@ -1,11 +1,11 @@
-## how to create a custom ocr provider for meikipop
+## how to create a custom ocr provider for moji
 
-this guide explains how to create your own ocr provider to use with meikipop. this allows you to integrate any ocr
+this guide explains how to create your own ocr provider to use with moji. this allows you to integrate any ocr
 engine you prefer, whether it's an offline model or a web service.
 
 ## the basics: automatic discovery
 
-meikipop will automatically discover and load any valid ocr provider. to be discovered, your provider must meet two
+moji will automatically discover and load any valid ocr provider. to be discovered, your provider must meet two
 conditions:
 
 1. **directory:** it must be in its own subdirectory inside `/src/ocr/providers/`. for example:
@@ -31,19 +31,19 @@ your class must have:
         * a `List[Paragraph]` if ocr is successful (return an empty list `[]` if no text is found).
         * `None` if a critical error occurred.
 
-* **runs_locally (optional):** set this to `True` only if screenshots never leave the computer. meikipop may then scan the
+* **runs_locally (optional):** set this to `True` only if screenshots never leave the computer. moji may then scan the
   area around the mouse a second time when the first scan found nothing there.
 
-## the data model: from your ocr to meikipop's format
+## the data model: from your ocr to moji's format
 
-the main task of your `scan` method is to convert the output from your ocr engine into meikipop's standard data model.
+the main task of your `scan` method is to convert the output from your ocr engine into moji's standard data model.
 
 * **BoundingBox(center_x, center_y, width, height):** represents the location and size of a piece of text.
     * **critical:** all coordinates and dimensions **must be normalized** to a `0.0` to `1.0` float range, relative to
       the input image's dimensions. `(0.0, 0.0)` is the top-left corner.
 
 * **Word(text, separator, box):** represents a recognized string. `text` can be a full word (`"日本語"`) or a single
-  character (`"日"`). meikipop's hit-scanning handles both cases. providing single-character boxes often leads to more
+  character (`"日"`). moji's hit-scanning handles both cases. providing single-character boxes often leads to more
   precise lookups.
     * `separator` is the character that follows the word (usually an empty string `""` for japanese).
     * `box` is a `BoundingBox` object for this specific word.
@@ -67,7 +67,7 @@ center_y = (raw_box['y'] + raw_box['h'] / 2) / img_height  # (100 + 20) / 800 = 
 width = raw_box['w'] / img_width  # 200 / 1000 = 0.2
 height = raw_box['h'] / img_height  # 40 / 800 = 0.05
 
-# create the meikipop object
+# create the moji object
 meiki_box = BoundingBox(center_x, center_y, width, height)
 ```
 
@@ -75,9 +75,9 @@ meiki_box = BoundingBox(center_x, center_y, width, height)
 
 once your provider is implemented:
 
-1. run meikipop.
+1. run moji.
 2. right-click the tray icon.
 3. go to ocr provider.
 4. select the NAME of your new provider from the list.
 
-meikipop will now use your class for all ocr operations.
+moji will now use your class for all ocr operations.
