@@ -41,7 +41,8 @@ class Config:
             'auto_scan_on_mouse_move': True,
             'magpie_compatibility': True,
             'validated_dict_ts': -1,
-            'app_theme': 'System'
+            'app_theme': 'System',
+            'remove_at_next_start': ''  # downloads that were in use when the user removed them
         },
         'Theme': {
             'theme_name': 'Nazeka',

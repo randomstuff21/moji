@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
 
 from meikipop.dictionary.lookup import Lookup
 from meikipop.config.config import config, APP_NAME, APP_VERSION, BASED_ON, IS_WINDOWS
+from meikipop.gui.downloads_page import DownloadsPage
 from meikipop.gui.ui_theme import settings_stylesheet, THEME_CHOICES, display_name
 from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
@@ -754,6 +755,10 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self.tab_appearance, "Popup Appearance")
         self.tabs.addTab(self.tab_translate, "Translate")
         self.tabs.addTab(self.tab_advanced, "Advanced")
+
+        self.tab_downloads = DownloadsPage(ocr_processor, translate_controller)
+        self.tab_downloads.removed.connect(lambda: self.translate_enabled_check.setChecked(config.translate_enabled))
+        self.tabs.addTab(self.tab_downloads, "Downloads")
 
         self.tab_about = QWidget()
         about_layout = QVBoxLayout(self.tab_about)

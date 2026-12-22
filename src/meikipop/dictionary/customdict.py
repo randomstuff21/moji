@@ -10,6 +10,7 @@ from collections import defaultdict
 
 from meikipop.utils.paths import paths
 from meikipop.config.config import config
+from meikipop.utils.downloads import note_downloaded_dictionary
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,7 @@ class Dictionary:
             with urllib.request.urlopen(DICT_URL) as response:
                 data = response.read()
             with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                zf.extract("dictionary.pkl", path=paths.data_dir)
+                note_downloaded_dictionary(zf.extract("dictionary.pkl", path=paths.data_dir))
             logger.info("Dictionary downloaded successfully.")
             return True
         except Exception as e:

@@ -429,6 +429,14 @@ class TranslateController(QObject):
         offline_translator.download()
         self._progress_timer.start()
 
+    def stop_offline_translation(self):
+        """The offline translator's files are about to be removed."""
+        self._progress_timer.stop()
+        self.mode_label.set_status("", False)
+        if config.translate_enabled and self.worker.effective_engine() == Offline.NAME:
+            config.translate_enabled = False
+            self._after_change()
+
     def _show_download_progress(self):
         state, message = offline_translator.state()
         if state == "busy":

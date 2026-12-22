@@ -60,7 +60,8 @@ def resolve_theme(name: str) -> dict:
 def _icon_dir(t: dict) -> str:
     """Small SVG icons (arrows, switches) drawn in the theme's colours, cached on disk."""
     d = os.path.join(paths.cache_dir, "ui", t["accent"].lstrip("#") + t["muted"].lstrip("#") + t["field"].lstrip("#"))
-    if os.path.exists(os.path.join(d, "done")):
+    done = os.path.join(d, "done2")  # raise the number when an icon is added or changed
+    if os.path.exists(done):
         return d.replace("\\", "/")
     os.makedirs(d, exist_ok=True)
     m, a, f, b = t["muted"], t["accent"], t["field"], t["border"]
@@ -80,11 +81,17 @@ def _icon_dir(t: dict) -> str:
         "switch_disabled.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="38" height="22" viewBox="0 0 38 22">'
                                f'<rect x="1" y="1" width="36" height="20" rx="10" fill="{f}" stroke="{b}" stroke-width="1.2"/>'
                                f'<circle cx="11" cy="11" r="6" fill="{b}"/></svg>',
+        "tick.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">'
+                    f'<rect x="1" y="1" width="16" height="16" rx="4" fill="{a}" stroke="{a}"/>'
+                    f'<path d="M5 9.2 8 12l5-6" fill="none" stroke="{t['on_accent']}" stroke-width="2" '
+                    f'stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        "tick_off.svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">'
+                        f'<rect x="1" y="1" width="16" height="16" rx="4" fill="{f}" stroke="{m}" stroke-width="1.2"/></svg>',
     }
     for name, svg in icons.items():
         with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
             fh.write(svg)
-    open(os.path.join(d, "done"), "w").close()
+    open(done, "w").close()
     return d.replace("\\", "/")
 
 
@@ -162,6 +169,12 @@ def settings_stylesheet(theme_name: str) -> str:
     QCheckBox::indicator:unchecked {{ image: url({icons}/switch_off.svg); }}
     QCheckBox::indicator:checked {{ image: url({icons}/switch_on.svg); }}
     QCheckBox::indicator:disabled {{ image: url({icons}/switch_disabled.svg); }}
+
+    /* Real tick boxes, for picking items from a list */
+    QCheckBox#tick::indicator {{ width: 18px; height: 18px; }}
+    QCheckBox#tick::indicator:unchecked {{ image: url({icons}/tick_off.svg); }}
+    QCheckBox#tick::indicator:checked {{ image: url({icons}/tick.svg); }}
+    QPushButton:disabled {{ color: {t['muted']}; background: {t['bg']}; }}
 
     /* Slider */
     QSlider::groove:horizontal {{ height: 4px; background: {t['border']}; border-radius: 2px; }}

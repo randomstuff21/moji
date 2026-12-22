@@ -124,6 +124,20 @@ class OcrProcessor(threading.Thread):
     def cancel_loading(self):
         self._cancel.set()
 
+    def release(self, provider_name) -> bool:
+        """Stop using an engine, because its files are about to be removed. Returns whether it was in use.
+        Text recognition is then off until start_loading() or until the user picks another engine."""
+        if not self._is_active(provider_name) and not (self._is_loading() and provider_name == config.ocr_provider):
+            return False
+        self.cancel_loading()
+        if self._loader is not None:
+            self._loader.join(5)
+        with self.ocr_lock:
+            if self._is_active(provider_name):
+                self.ocr_backend = None
+        self.shared_state.hit_scan_queue.put(None)
+        return True
+
     def _is_loading(self):
         return self._loader is not None and self._loader.is_alive() and not self._cancel.is_set()
 

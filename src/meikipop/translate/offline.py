@@ -108,6 +108,10 @@ def _kill_with_parent(proc):
         return None
 
 
+class _Cancelled(Exception):
+    pass
+
+
 class OfflineTranslator:
     """Installs, starts, uses and stops the local translation engine."""
 
@@ -122,6 +126,8 @@ class OfflineTranslator:
         self._url = ""
         self._busy = 0
         self._last_used = 0.0
+        self._cancel = threading.Event()  # stops a download or start that is under way
+        self._blocked = False    # True while the files are being removed
         self._http = requests.Session()
         self._http.trust_env = False  # never send local traffic through a system proxy
         atexit.register(self.stop)
@@ -167,8 +173,9 @@ class OfflineTranslator:
         config.offline_download = "yes"
         config.save()
         with self._lock:
-            if self._thread and self._thread.is_alive():
+            if self._blocked or (self._thread and self._thread.is_alive()):
                 return
+            self._cancel.clear()
             self._error = ""
             self._message = "Preparing the download..."
             self._thread = threading.Thread(target=self._prepare, args=(False,), daemon=True, name="OfflineTranslator")
@@ -178,6 +185,8 @@ class OfflineTranslator:
         """None when ready to translate, otherwise a short message. Starts whatever is missing,
         but never downloads anything the user hasn't agreed to."""
         with self._lock:
+            if self._blocked:
+                return NOT_DOWNLOADED
             if self._running():
                 return None
             if self._thread and self._thread.is_alive():
@@ -186,6 +195,7 @@ class OfflineTranslator:
                 return NOT_DOWNLOADED
             if self._error and time.time() - self._failed_at < RETRY_SECONDS:
                 return f"Offline translator: {self._error} Retrying in a minute."
+            self._cancel.clear()
             self._error = ""
             self._message = "Starting the offline translator..."
             self._thread = threading.Thread(target=self._prepare, daemon=True, name="OfflineTranslator")
@@ -199,6 +209,8 @@ class OfflineTranslator:
                 return
             self._start()
             threading.Thread(target=self._watch_idle, daemon=True, name="OfflineIdle").start()
+        except _Cancelled:
+            logger.info("Offline translator: stopped because its files are being removed.")
         except Exception as e:
             logger.exception("Offline translator could not start")
             self._error = str(e).rstrip(".") + "."
@@ -244,6 +256,8 @@ class OfflineTranslator:
                     total = have + int(r.headers.get("content-length", 0))
                     with open(part, "ab" if have else "wb") as f:
                         for chunk in r.iter_content(1 << 20):
+                            if self._cancel.is_set():
+                                raise _Cancelled()
                             f.write(chunk)
                             have += len(chunk)
                             if total:
@@ -279,6 +293,8 @@ class OfflineTranslator:
     # ---- run ----
     def _start(self):
         for extra, where in (([], "graphics card"), (["-ngl", "0", "--device", "none", "-t", "4"], "processor")):
+            if self._cancel.is_set():
+                raise _Cancelled()
             self._message = "Loading the offline translator..."
             if self._launch(extra):
                 logger.info(f"Offline translator ready ({where} mode).")
@@ -326,6 +342,24 @@ class OfflineTranslator:
                 proc.wait(5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+    def block(self):
+        """Stop everything and stay stopped, so the files can be removed. Call unblock() afterwards."""
+        with self._lock:
+            self._blocked = True
+            thread = self._thread
+        self._cancel.set()
+        self.stop()
+        if thread:
+            thread.join(10)
+        self.stop()  # it may just have started
+
+    def unblock(self, removed: bool):
+        with self._lock:
+            self._blocked = False
+            if removed:
+                self._error = ""
+                config.offline_download = "ask"
 
     def _watch_idle(self):
         while True:
