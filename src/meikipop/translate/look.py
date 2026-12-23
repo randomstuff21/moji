@@ -35,6 +35,7 @@ class Look:
     outline: Optional[tuple] = None  # RGB of a thin line around the letters
     patch: Optional[np.ndarray] = field(default=None, repr=False)  # RGBA cover, only for busy backgrounds
     patch_at: tuple = (0, 0)
+    own_color: tuple = ()       # the color it had at first, if it had to change to stay readable
     found: list = field(default_factory=list, repr=False)  # the lines exactly as the OCR gave them
     covers: list = field(default_factory=list, repr=False)  # what to paint over on a plain background
     letters: Optional[np.ndarray] = field(default=None, repr=False)  # which pixels are letters, for watch.py
@@ -391,20 +392,24 @@ def with_style(look, size, color):
     return readable(replace(look, size=size, color=color))
 
 
-def steady(old: Look, new: Look, recolored=False) -> Look:
-    """The look for text that is still there while something around it changed. Size, side and color stay, unless
-    the letters themselves were `recolored`. Returns `old` itself if the difference isn't worth redrawing for."""
-    recolored = recolored and _color_distance(old.color, new.color) > SAME_COLOR
+def with_background(old: Look, new: Look, recolored=True) -> Look:
+    """The look for text that is still there while the background changed. Only the cover follows. The color stays,
+    unless the original letters changed color too and it couldn't be read any more. Returns `old` itself if the difference isn't worth redrawing for."""
     if (old.patch is None) != (new.patch is None):
         same = False
     elif old.patch is None:
-        same = _color_distance(old.background, new.background) <= PLAIN_TOLERANCE
+        same = _color_distance(old.background, new.background) <= PLAIN_TOLERANCE and old.covers == new.covers
     else:
-        same = old.patch.shape == new.patch.shape and \
+        same = old.patch.shape == new.patch.shape and old.patch_at == new.patch_at and \
             float(np.abs(old.patch[..., :3].astype(np.int16) - new.patch[..., :3]).mean()) <= SAME_BACKGROUND
-    if same and not recolored and max(abs(a - b) for a, b in zip(old.room, new.room)) <= old.size * 0.5:
+    if same:
         return old
-    return replace(with_style(new, old.size, new.color if recolored else old.color), align=old.align)
+    look = replace(old, background=new.background, patch=new.patch, patch_at=new.patch_at, covers=new.covers,
+                   own_color=old.own_color or old.color)
+    if look.outline is None:
+        look.color = look.own_color if not recolored or contrast(look.own_color, look.background) >= 3 else \
+            old.color if contrast(old.color, look.background) >= 3 else black_or_white(look.background)
+    return look
 
 
 def set_alignment(looks, width):

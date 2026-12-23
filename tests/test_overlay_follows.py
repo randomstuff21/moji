@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PyQt6.QtCore import QRectF
+from PyQt6.QtGui import QColor, QImage, QPainter
 from PyQt6.QtWidgets import QApplication
 
 from meikipop.config.config import config
@@ -143,6 +144,24 @@ class TestMissedReads(FollowCase):
         self.assertEqual((self.reads, self.updates), (reads, 0))
 
 
+class TestLetters(unittest.TestCase):
+    def test_background_that_looked_like_letters_is_left_out(self):
+        def picture(behind):
+            pixels = np.full((60, 200, 3), 90, np.uint8)
+            pixels[20:40, 10:190:10] = 250   # the letters
+            pixels[20:40, 11:190:10] = 250
+            pixels[20:40, 15:190:20] = behind
+            return pixels
+        first, second = picture(250), picture(20)
+        letters = (first == 250).all(axis=2)
+        old = watch.Watched(first, [(10, 20, 190, 40)], 20, False, letters)
+        new = watch.Watched(second, [(10, 20, 190, 40)], 20, False, letters)
+        new.learn(old)
+        x, y = new.rect[:2]
+        self.assertFalse(new.letters[30 - y, 15 - x])
+        self.assertTrue(new.letters[30 - y, 10 - x])
+
+
 class TestMoving(FollowCase):
     def test_scrolling_hides_at_once_and_then_follows_without_translating(self):
         self.start()
@@ -232,12 +251,26 @@ class TestCovered(FollowCase):
     def test_a_menu_next_to_the_text_is_not_covered_by_the_translation(self):
         self.worker._translate = lambda texts: ["A much longer translation than the original text"] * len(texts)
         self.start()
-        area = next(b for b in self.shown if b.original == "設定を変更する").drawn
-        self.assertGreater(area[2], 300)
+        before = next(b for b in self.shown if b.original == "設定を変更する").spot
+        self.assertGreater(before.drawn[2], 300)
         self.screen.front = [((260, 60, 600, 160), (120, 60, 60))]
         self.look(2)
         after = next(b for b in self.shown if b.original == "設定を変更する")
-        self.assertLessEqual(after.drawn[2], 262)
+        self.assertEqual(after.spot, before)  # same size and place, as if the menu lies on top of it
+        picture = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
+        picture.fill(0)
+        painter = QPainter(picture)
+        self.overlay._clip(painter, after)
+        painter.fillRect(0, 0, W, H, QColor("red"))
+        painter.end()
+        self.assertEqual([picture.pixelColor(x, 110).alpha() for x in (200, 300, 500)], [255, 0, 0])
+        self.overlay.grab()
+        self.assertLess(max(x0 for x0, _, _, _ in after.clip), 600)
+        self.assertLess(abs(min(x0 for x0, _, _, _ in after.clip) - 260), 10)
+        self.screen.front = []
+        self.look()
+        after = next(b for b in self.shown if b.original == "設定を変更する")
+        self.assertEqual((after.spot, after.clip), (before, ()))
 
     def test_hidden_while_translating(self):
         """Nothing is shown for text that vanished before its translation was ready."""
@@ -314,6 +347,111 @@ class TestBackgrounds(FollowCase):
             seen.append([b.translated for b in self.shown])
         self.assertTrue(all(len(s) == 1 for s in seen), seen)
         self.assertEqual((seen[-1], self.asked), (["T 残り時間18秒です"], []))
+
+
+class TestNoFlicker(FollowCase):
+    """The rule: decide by the text, not by the background, and never show a gap between two translations."""
+
+    def record(self, looks):
+        """What the overlay shows at each look, with the size and place of everything."""
+        seen = []
+        for _ in range(looks):
+            self.look()
+            seen.append({b.translated: (b.spot.px, b.spot.rect) for b in self.shown})
+        return seen
+
+    def test_the_old_translation_stays_until_the_new_one_is_ready(self):
+        self.start()
+        answers = {}
+        self.worker._translate = lambda texts: [answers.get(t, "") for t in texts]
+        self.screen.texts[0] = ("北の森へ向かえよ", 100, 100)
+        before = self.record(1)[0]
+        with mock.patch.object(self.worker, "_translate_if_needed"):  # the translator is still busy
+            self.assertEqual(self.record(15), [before] * 15)
+        answers["北の森へ向かえよ"] = "Go north"
+        seen = [set(s) for s in self.record(8)]
+        self.assertTrue(all(len(s) == 2 for s in seen), seen)  # never a gap, never both
+        self.assertEqual(seen[-1], {"Go north", "T 装備を強化する"})
+
+    def test_the_color_only_changes_when_the_letters_changed_color(self):
+        old = looks.Look([(0, 0, 100, 20)], 20, WHITE, DARK)
+        bright = looks.Look([(0, 0, 100, 20)], 20, WHITE, (240, 240, 240))
+        self.assertEqual(looks.with_background(old, bright, recolored=False).color, WHITE)
+        self.assertEqual(looks.with_background(old, bright, recolored=True).color, (0, 0, 0))
+        back = looks.with_background(looks.with_background(old, bright), old, recolored=False)
+        self.assertEqual(back.color, WHITE)
+
+    def test_text_is_found_again_after_scrolling_for_a_long_time(self):
+        self.start()
+        for i in range(20):
+            self.screen.behind = noise(i)
+            self.screen.texts = [(t, 100, 100 + 100 * n + 7 * i) for n, t in enumerate(("設定を変更する", "装備を強化する"))]
+            self.look()
+        self.screen.behind = None
+        self.look(3)
+        self.assertEqual((self.texts(), self.asked), ({"設定を変更する", "装備を強化する"}, []))
+
+    def test_the_first_typed_character_keeps_the_old_translation(self):
+        self.start()
+        before = self.texts()
+        self.screen.texts[0], self.screen.ink = ("北", 100, 100), (190, 190, 190)
+        with mock.patch.object(self.worker, "_merge"):  # not read yet
+            self.look()
+        self.assertIn("設定を変更する", before & self.texts())
+
+    def test_one_text_that_turns_into_two_is_swapped_in_one_step(self):
+        self.start()
+        old = next(b for b in self.worker.blocks if b.original == "設定を変更する")
+        parts = [worker_module.replace(old, original=t, translated="", uid=uid, replaces=(old.uid,))
+                 for t, uid in (("設定を", 9001), ("変更する", 9002))]
+        self.worker.blocks += parts
+        sent = []
+        self.worker.signals.result.connect(lambda _, blocks: sent.append({b.translated for b in blocks}))
+        for answer in ({"設定を": "Settings"}, {"変更する": "change"}):
+            self.worker._translated(answer)
+            self.worker._show()
+        self.assertEqual(sent, [{"T 設定を変更する", "T 装備を強化する"}, {"Settings", "change", "T 装備を強化する"}])
+
+    def test_uncovered_text_looks_exactly_as_before(self):
+        self.start()
+        before = self.record(1)[0]
+        self.screen.front = [((180, 80, 500, 150), (90, 40, 40))]
+        self.look(40)  # longer than the visible rest is ignored
+        self.screen.front = []
+        self.assertEqual(self.record(6)[-1], before)
+        self.assertEqual(self.asked, [])
+
+    def test_removed_once_when_the_text_is_gone(self):
+        self.start()
+        del self.screen.texts[0]
+        seen = [set(s) for s in self.record(5)]
+        self.assertEqual(seen, [{"T 装備を強化する"}] * 5)
+
+    def test_missed_reads_over_a_video_change_nothing(self):
+        for i in range(12):
+            self.screen.behind = noise(i)
+            self.look()
+        before = self.record(1)[0]
+        self.assertEqual(len(before), 2)
+        for i in range(24):
+            self.screen.behind = noise(100 + i)
+            self.screen.missed = {"設定を変更する"} if i % 3 else set()
+            self.assertEqual(self.record(1), [before], i)
+
+    def test_a_window_passing_over_a_text_does_not_translate_the_rest_of_it(self):
+        self.start()
+        self.screen.front = [((180, 80, 500, 150), (90, 40, 40))]
+        visible = Screen(("設定を変", 100, 100), ("装備を強化する", 100, 200))  # what the OCR can still see
+        reads = self.reads
+        with mock.patch.object(self.screen, "scan", visible.scan):
+            for _ in range(15):
+                self.look()
+                self.assertEqual(self.texts(), {"装備を強化する"})
+        self.assertGreater(self.reads, reads)
+        self.screen.front = []
+        self.look(3)
+        self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+        self.assertEqual(self.asked, [])
 
 
 class TestTypewriter(FollowCase):

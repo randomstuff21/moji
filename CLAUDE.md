@@ -22,6 +22,7 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 - The lookup popup is Yomitan-style: large word with furigana, part-of-speech tags, then definitions. No "forms" section, and frequency stays an optional setting that is off by default.
 - Chrome Screen AI is the default OCR. If it can't load, Meiki OCR fills in for that session. Google Lens is never picked automatically, because it sends screenshots online.
 - Free Google is never used for whole-screen translation, because it gets rate-limited.
+- A translation never flickers. While the same text is on screen, its translation doesn't blink, move, resize or change its wording, font or color. When the text changes, the old translation stays until the new one is ready. Text that is really gone, covered or moved loses its translation at once.
 
 Decided but not built yet (update this list when one is finished):
 
@@ -89,17 +90,19 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 
 - `translate/worker.py` runs its own screenshot, OCR and translate loop. It shares the OCR backend with lookup, so every `scan()` call must hold `ocr_processor.ocr_lock`.
 - Three things run side by side. **Watching** (about 15 looks a second) compares the pixels behind each translation (`translate/watch.py`), and is the only thread that changes `blocks` and `hidden`. **Reading** is the OCR. **Translating** gets only new, settled text.
-- The pixels decide whether text is still there, never the OCR: a missed or misread scan must not remove or change a translation. Letters that are gone hide it at the next look. Text that moved or comes back gets it again without OCR or translation.
+- The pixels decide first (`TranslateWorker._follow`). Letters that are gone, covered or moved hide the translation at the next look. If other text seems to be there now, the block is only in doubt (`doubt_since`): it stays, and the OCR reads again at once. Other text makes it `outgoing`, so it stays until the new translation replaces it in one step (`replaces`, `_swap_in`). Finding no text two times in a row (three if the pixels still look like text, or over a video) hides it.
+- One missed or misread scan must never remove or change a translation. Text that moved or comes back gets its translation again without OCR or translation.
+- A block's `spot` is where its translation is drawn. It is set once and shared by copies of the block, so nothing moves while the text stays. A window over the space next to the text cuts the translation off there (`clip`) instead of resizing it.
 - Nothing slow may run in the watching thread, or old translations stay visible longer. Unit tests without threads call `_tick`, which then does everything itself.
 - Numbers that change (a countdown) are swapped into the existing translation.
 - `TranslateWorker.effective_engine()` can override the user's chosen engine.
 - Results reach the GUI through Qt signals to `TranslateController` (`gui/translate_overlay.py`), which owns the overlays, mode switching and global hotkeys (Windows only).
-- `config.translate_style` is `blend` (default) or `solid`. For `blend`, the worker finds each text's colors, size, alignment and free space in the screenshot (`translate/look.py`, screenshot pixels), and `gui/blend.py` places and draws the translation. Similar texts get one size and color (`look.match_styles`) and one font size per menu (`blend.arrange`). Once shown, a style stays. Blocks and looks are replaced, not changed: the overlay only places objects it hasn't seen before.
+- `config.translate_style` is `blend` (default) or `solid`. For `blend`, the worker finds each text's colors, size, alignment and free space in the screenshot (`translate/look.py`, screenshot pixels), and `gui/blend.py` places and draws the translation. Similar texts get one size and color (`look.match_styles`) and one font size per menu (`blend.arrange`). Once shown, a style stays: only the cover follows the background (`look.with_background`). Blocks and looks are replaced, not changed.
 - The offline translator also gets the last few lines and nearby text as context (`describe_context` in `translate/offline.py`). Online engines must never receive it.
 - Engines live in `translate/engines.py` and are registered in `ENGINES`. The exception type sets the retry: `RateLimited` backs off for longer each time, `ModelNotReady` retries in 2 s, any other `TranslationError` pauses 10 s.
 - Error blocks start with `⚠`. The worker and overlay rely on that prefix to recognize errors.
 - `translate/offline.py` downloads a pinned llama.cpp build and model after the user agrees, then runs it as a local process that closes when idle. When changing either one, update its URL, SHA-256 and size together.
-- The models are the levels in `MODELS`: `lightweight` and `balanced`, plus `original` only for people who already have it. `config.offline_quality` is empty until the user chooses. A yes to one level never downloads another. Each level has its own entry in `utils/downloads.py` and its texts in `gui/quality_picker.py`.
+- The models are the levels in `MODELS`, best first: `best`, `balanced` and `lightweight`, plus `original` only for people who already have it. `best` is never recommended automatically, because it slowed a game down in our test. `config.offline_quality` is empty until the user chooses. A yes to one level never downloads another. Each level has its own entry in `utils/downloads.py` and its texts in `gui/quality_picker.py`.
 
 ### OCR providers
 
@@ -139,7 +142,7 @@ To add a setting:
 
 1. Add it with a default to `Config._SCHEMA`. The default's Python type decides how it is parsed.
 2. Add the widget in `gui/settings_dialog.py` and read it back in `save_and_accept`.
-3. Set its wording in `LABELS` and its tooltip in `HELP`. `HELP` is keyed by the *displayed* label, so changing a label means updating its `HELP` key.
+3. Set its wording in `LABELS` and the text behind its (i) in `HELP` (`gui/info_icon.py` shows it). `HELP` is keyed by the *displayed* label, so changing a label means updating its `HELP` key.
 
 OCR and engine `NAME` strings are saved in users' configs, so never rename them. Change `DISPLAY_NAMES` in `gui/ui_theme.py` instead.
 

@@ -59,6 +59,25 @@ def area_changed(before, now) -> bool:
     return bool(tiles.max() > 0.25 * 255) or float(changed.mean()) > 0.04 * 255
 
 
+def changed_areas(before, now, at) -> tuple:
+    """Where in an area something appeared, as rects in screenshot pixels. `at` is the rect of the area."""
+    if before.shape != now.shape or not before.size:
+        return ()
+    changed = (difference(before, now) > NOTICEABLE).astype(np.uint8) * 255
+    h, w = changed.shape
+    rows, columns = max(1, round(h / 8)), max(1, round(w / 8))
+    tiles = cv2.resize(changed, (columns, rows), interpolation=cv2.INTER_AREA) > 0.25 * 255
+    if tiles.sum() < 6:  # a text cursor or the mouse pointer
+        return ()
+    found = []
+    for row in range(rows):
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], tiles[row], [0]))))
+        found += [(at[0] + int(a * w / columns), at[1] + int(row * h / rows),
+                   at[0] + int(np.ceil(b * w / columns)), at[1] + int(np.ceil((row + 1) * h / rows)))
+                  for a, b in zip(edges[::2], edges[1::2])]
+    return tuple(found)
+
+
 class Watched:
     """Remembers what one text looked like. `frame` is a BGRA screenshot, `lines` are its lines in pixels."""
 
@@ -66,6 +85,7 @@ class Watched:
         lines = [clip(r, frame) for r in lines]
         lines = [r for r in lines if r[2] - r[0] >= 2 and r[3] - r[1] >= 2]
         self.ok = bool(lines)
+        self.size = size
         if not lines:
             return
         margin = max(STEP + 1, round(size * 0.35))
@@ -120,6 +140,23 @@ class Watched:
             np.bincount(self.cells.ravel(), (self.gray ** 2).ravel(), self.count) / n - self.mean ** 2, 0))
         self.like_letters = self._like_letters(self.first)
 
+    def learn(self, earlier):
+        """`earlier` is the same text in an older screenshot. What looked like letters but has changed since then was
+        only the background, for example the dark parts of a video around letters with a black outline."""
+        x0, y0 = max(self.rect[0], earlier.rect[0]), max(self.rect[1], earlier.rect[1])
+        x1, y1 = min(self.rect[2], earlier.rect[2]), min(self.rect[3], earlier.rect[3])
+        if x1 <= x0 or y1 <= y0:
+            return
+        mine = np.s_[y0 - self.rect[1]:y1 - self.rect[1], x0 - self.rect[0]:x1 - self.rect[0]]
+        its = np.s_[y0 - earlier.rect[1]:y1 - earlier.rect[1], x0 - earlier.rect[0]:x1 - earlier.rect[0]]
+        kept = self.letters.copy()
+        kept[mine] &= difference(self.first[mine], earlier.first[its]) <= LETTER_CHANGE
+        count = np.bincount(self.cells[kept], minlength=self.count)
+        useful = self.letter_count[1:] >= 4
+        if useful.any() and (count[1:][useful] >= np.maximum(4, 0.3 * self.letter_count[1:][useful])).all():
+            self.letters, self.letter_count = kept, count
+            self.like_letters = self._like_letters(self.first)
+
     def _like_letters(self, now):
         """Per cell, how much of the space between the letters has the color of the letters."""
         near = np.abs(now.astype(np.int16) - self.color.astype(np.int16)).max(axis=2) <= LETTER_CHANGE
@@ -132,10 +169,44 @@ class Watched:
         mean = np.bincount(flat, gray, self.count) / self.sizes
         return np.sqrt(np.maximum(np.bincount(flat, gray ** 2, self.count) / self.sizes - mean ** 2, 0))
 
-    def unclear(self, frame) -> float:
-        """How much of the text (0 to 1) can't be recognized."""
-        useful = max(int((self.letter_count[1:] >= 4).sum()), 1)
-        return float(self._wrong(cut(frame, self.rect)).sum()) / useful
+    def can_tell(self, frame) -> bool:
+        """False while the background has the color of the letters, as in a bright scene behind white subtitles."""
+        if not _inside(self.rect, frame):
+            return True
+        now = cut(frame, self.rect)[self.cells == 0]
+        return not now.size or float((np.abs(now.astype(np.int16) - self.color.astype(np.int16)).max(axis=1)
+                                      <= 1.5 * LETTER_CHANGE).mean()) < 0.15
+
+    def strokes_here(self, frame) -> bool:
+        """Whether most of the area still varies as much as text does. A moving picture can do that too."""
+        if not _inside(self.rect, frame):
+            return False
+        useful = self.letter_count[1:] >= 4
+        varied = self._spread_of(cut(frame, self.rect))[1:] >= 0.4 * self.spread[1:]
+        return bool(useful.any() and varied[useful].mean() >= 0.5)
+
+    def text_here(self, frame) -> bool:
+        """Whether there is still some text in this color and place, whatever it says. Letters are thin, so a window
+        or a bright sky in the same color doesn't count."""
+        if not _inside(self.rect, frame) or not self.letters.any():
+            return False
+        now = cut(frame, self.rect)
+        near = (np.abs(now.astype(np.int16) - self.color.astype(np.int16)).max(axis=2) <= LETTER_CHANGE).astype(np.uint8)
+        k = max(3, round(self.size * 0.3))
+        thin = (near & ~cv2.morphologyEx(near, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))).astype(bool)
+        per_cell = np.bincount(self.cells[thin], minlength=self.count)[1:]
+        wrong = self._wrong(now)
+        empty = self._spread_of(now) < 0.2 * self.spread
+        if wrong.any() and empty[wrong].mean() >= 0.6 and ((self.letter_count >= 4) & ~wrong)[1:].sum() >= 2:
+            return False  # a part is covered, and the rest still says the same
+        usual = self.letter_count[1:].sum() / max((self.letter_count[1:] >= 4).sum(), 1)
+        if per_cell.sum() >= 0.25 * self.letter_count[1:].sum() and (per_cell >= 0.25 * usual).sum() >= 2:
+            return True
+        # New text that is only just being typed: the first character is there, in the same dialogue box
+        around = difference(now, self.last)[self.cells == 0]
+        started = per_cell[:2].max(initial=0) >= 0.3 * usual or \
+            (self._spread_of(now)[1:3] >= 0.5 * self.spread[1:3]).any()
+        return bool(started and (around > NOTICEABLE).mean() < 0.15)
 
     def _wrong(self, now):
         """Which cells no longer show the same characters."""

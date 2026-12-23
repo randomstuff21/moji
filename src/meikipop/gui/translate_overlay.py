@@ -14,7 +14,7 @@ import sys
 
 from PyQt6.QtCore import Qt, QObject, pyqtSignal, QRect, QRectF, QTimer, QPoint
 from PyQt6.QtGui import QCursor
-from PyQt6.QtGui import QColor, QFont, QPainter, QFontMetricsF, QTextOption
+from PyQt6.QtGui import QColor, QFont, QPainter, QFontMetricsF, QRegion, QTextOption
 from PyQt6.QtWidgets import QWidget, QLabel, QVBoxLayout, QApplication
 
 from meikipop.config.config import config
@@ -83,13 +83,14 @@ class InPlaceOverlay(QWidget):
         if self.geometry() != geo or self.scale != scale or self._style != style:
             self.setGeometry(geo)
             self.placed, self.boxes = [], []  # nothing is where it was
+            for b in blocks:
+                b.spot.rect = ()
         self.scale, self._style = scale, style
         real = [b for b in blocks if b.translated and not b.translated.startswith("⚠")]
         self.placed = blend.arrange([b for b in real if b.look], self.scale, blend.overlay_font(),
                                     QRectF(0, 0, geo.width(), geo.height()), self.placed)
         for item in self.placed:
-            item.block.font_px = item.font_px
-            item.block.drawn = blend.covered_area(item, self.scale)
+            self._remember(item.block, item.font_px, item.rect, item.fits, blend.covered_area(item, self.scale))
         self._arrange_boxes([b for b in real if not b.look])
         self.show()
         if not self._capture_hidden:
@@ -97,15 +98,33 @@ class InPlaceOverlay(QWidget):
             self._capture_hidden = True
         self.update()
 
+    def _remember(self, block, px, rect, fits, drawn):
+        """So that the translation stays right there for as long as its text does."""
+        spot, block.font_px = block.spot, px
+        if not spot.rect or spot.text != block.translated:
+            spot.text, spot.px, spot.fits, spot.drawn = block.translated, px, fits, tuple(drawn)
+            spot.rect = tuple(v / self.scale for v in rect.getRect())
+
+    def _clip(self, painter, block):
+        """Don't draw over a window or menu that is in front of the text's surroundings."""
+        painter.setClipping(False)
+        if block is not None and block.clip:
+            free = QRegion(self.rect())
+            for x0, y0, x1, y1 in block.clip:
+                free -= QRegion(QRectF(x0 * self.scale, y0 * self.scale, (x1 - x0) * self.scale,
+                                       (y1 - y0) * self.scale).toAlignedRect())
+            painter.setClipRegion(free)
+
     def _arrange_boxes(self, blocks):
         """Solid Box style: similar texts get the same font size, and what is already shown stays as it is."""
-        kept = {id(b): (b, size, rect) for b, size, rect in self.boxes}
+        kept = {id(b): (b, b.spot.px, QRectF(*(v * self.scale for v in b.spot.rect))) for b in blocks
+                if b.spot.rect and b.spot.text == b.translated}
         pad, W, H, base = 3, self.width(), self.height(), blend.overlay_font()
 
         def put(b, largest):
             rect = QRectF(b.x * W - pad, b.y * H - pad, max(b.w * W, 40) + 2 * pad, b.h * H + 2 * pad)
             font, fitted = self._fit_font(b.translated, rect.adjusted(pad, pad, -pad, -pad), base,
-                                          max(W - 2 * pad, 40), largest, 1.0 if b.tight else 1.35)
+                                          max(W - 2 * pad, 40), largest, 1.35)
             kept[id(b)] = b, font.pixelSize(), rect.united(fitted.adjusted(-pad, -pad, pad, pad))
 
         def alike(a, b):
@@ -114,7 +133,7 @@ class InPlaceOverlay(QWidget):
         for b in new:
             if id(b) in kept:
                 continue
-            shown = [o.font_px for o in blocks if o.font_px and alike(o, b)]
+            shown = [kept[id(o)][1] for o in blocks if id(o) in kept and alike(o, b)]
             group = [o for o in new if id(o) not in kept and alike(o, b)]
             size = b.font_px or min(shown, default=0) or config.translate_font_size
             for o in group:
@@ -125,8 +144,7 @@ class InPlaceOverlay(QWidget):
                     put(o, size)
         self.boxes = [kept[id(b)] for b in blocks]
         for b, size, rect in self.boxes:
-            b.font_px = size
-            b.drawn = b.drawn or tuple(int(v / self.scale) for v in rect.getCoords())
+            self._remember(b, size, rect, True, (int(v / self.scale) for v in rect.getCoords()))
 
     def _fit_font(self, text, rect: QRectF, base: QFont, max_w: float, largest: int, widen: float):
         """Pick a legible font size; widen short boxes slightly before shrinking text."""
@@ -177,10 +195,13 @@ class InPlaceOverlay(QWidget):
             painter.setPen(QColor("#FFB4A8"))
             painter.drawText(rect.adjusted(12, 10, -12, -10), errors[0], option)
         for item in self.placed:
+            self._clip(painter, item.block)
             blend.paint_cover(painter, item, self.scale)
         for item in self.placed:  # after all covers, so no cover can hide a translation
+            self._clip(painter, item.block)
             blend.paint_text(painter, item, base)
         for b, size, rect in self.boxes:
+            self._clip(painter, b)
             font = QFont(base)
             font.setPixelSize(size)
             painter.setPen(Qt.PenStyle.NoPen)

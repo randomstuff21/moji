@@ -4,7 +4,6 @@
 translate/look.py has already found the colors, size, alignment and empty space. This file picks the
 font size and line breaks, covers the original text and writes the translation on top.
 """
-import time
 from dataclasses import dataclass
 
 from PyQt6.QtCore import Qt, QPointF, QRectF
@@ -14,7 +13,6 @@ from meikipop.config.config import config
 
 SMALLEST = 11        # never smaller than this, in pixels
 SHRINK_TO = 0.6      # and never below this part of the original's size
-SETTLE_SIZE = 2.5    # seconds in which the size of a menu may still change, while its translations are coming in
 GROUP_SHRINK_TO = 0.75  # one long text can't make a whole menu smaller than this
 ALIGN = {"left": Qt.AlignmentFlag.AlignLeft, "center": Qt.AlignmentFlag.AlignHCenter,
          "right": Qt.AlignmentFlag.AlignRight}
@@ -134,9 +132,14 @@ def _groups(blocks):
 
 def arrange(blocks, scale: float, base: QFont, bounds: QRectF, before=()):
     """Place every translation, so that none covers another one or text that isn't translated yet.
-    `before` is the last result: what was placed then stays exactly as it is, unless its look changed."""
+    `before` is the last result: what was placed then stays exactly as it is, and so does a text
+    whose `spot` is known."""
     kept = {id(p.block): p for p in before}
     placed = {id(b): kept[id(b)] for b in blocks if id(b) in kept}
+    for b in blocks:
+        spot = getattr(b, "spot", None)
+        if spot and spot.rect and spot.text == b.translated:
+            placed[id(b)] = Placed(b.translated, b.look, spot.px, QRectF(*(v * scale for v in spot.rect)), spot.fits, b)
     if len(placed) == len(blocks):
         return [placed[id(b)] for b in blocks]
     originals = [(b, _rect(b.look.box, scale)) for b in blocks]
@@ -151,30 +154,21 @@ def arrange(blocks, scale: float, base: QFont, bounds: QRectF, before=()):
         placed[id(block)] = item
 
     new = []
-    now = time.perf_counter()
     for group in _groups(blocks):
+        # On the screen already, or just now: these don't change any more
+        fixed = [placed[id(b)].font_px for b in group if id(b) in placed] or [b.font_px for b in group if b.font_px]
         waiting = [b for b in group if id(b) not in placed]
-        if not waiting:
-            continue
-        # On the screen already: these don't change any more, unless they have only just appeared
-        fixed = [b.font_px for b in group if b.font_px and now - b.shown_at > SETTLE_SIZE]
-        if not fixed:
-            waiting = group
         new += waiting
-        # Until then a size may only go down, so that it settles without jumping back and forth
-        size = min(fixed or [b.font_px for b in group if b.font_px], default=0)
+        size = min(fixed) if fixed else 0
         for block in waiting:
-            put(block, (block.font_px or size) if fixed else size)
+            put(block, block.font_px or size)
         if not fixed and len(waiting) > 1:
             # One size for all of them. A text with very little space may be smaller, but doesn't shrink the rest.
             full = max(SMALLEST, round(waiting[0].look.size * scale))
-            full = min(full, size or full)
-            size = min(full, max(min(placed[id(b)].font_px for b in waiting), round(full * GROUP_SHRINK_TO)))
+            size = max(min(placed[id(b)].font_px for b in waiting), min(full, round(full * GROUP_SHRINK_TO)))
             for block in waiting:
                 if placed[id(block)].font_px != size:
                     put(block, size)
-    for block in new:
-        block.shown_at = block.shown_at or now
     _line_up([placed[id(b)] for b in new], [p for p in placed.values() if all(p.block is not b for b in new)])
     return [placed[id(b)] for b in blocks]
 
