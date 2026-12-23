@@ -79,5 +79,28 @@ class TestWorker(unittest.TestCase):
         self.assertNotIn("秘密", str(post.call_args))
 
 
+class TestRepeatedInstructions(unittest.TestCase):
+    """With very short text, the model sometimes answers with its own instructions."""
+
+    def ask(self, *answers, context="Other text on the same screen:\n뉴스"):
+        translator = offline.OfflineTranslator()
+        replies = [mock.Mock(json=lambda a=a: {"choices": [{"message": {"content": a}}]}) for a in answers]
+        translator._http = mock.Mock()
+        translator._http.post.side_effect = replies
+        result = translator._translate_one("http://pc", "알림", "English", context)
+        return result, [c.kwargs["json"]["messages"][-1]["content"] for c in translator._http.post.call_args_list]
+
+    def test_asks_again_without_context(self):
+        result, sent = self.ask("[Background Information]\nOther text on the same screen:\nNews", "Notice")
+        self.assertEqual((result, len(sent)), ("Notice", 2))
+        self.assertIn("뉴스", sent[0])
+        self.assertNotIn("뉴스", sent[1])
+
+    def test_a_good_answer_is_kept(self):
+        self.assertEqual(self.ask("[Source Text]\nNotice")[0], "Notice")
+        result, sent = self.ask("[Breaking] News")
+        self.assertEqual((result, len(sent)), ("[Breaking] News", 1))
+
+
 if __name__ == "__main__":
     unittest.main()

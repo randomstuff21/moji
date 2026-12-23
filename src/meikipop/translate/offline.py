@@ -89,6 +89,9 @@ PROMPT_WITH_CONTEXT = ("[Background Information]\n{context}\n\nPlease translate 
 GEMMA_SYSTEM = ("You translate text from a screen (a video game, visual novel, show or website) into natural {target}. "
                 "The context only helps you understand the text: never translate or repeat it. Reply with the "
                 "{target} translation of what is inside <text>, and nothing else.")
+# If one of these is in an answer, the model repeated its instructions instead of translating
+INSTRUCTIONS = ("[Background Information]", "[Source Text]", "Other text on the same screen:",
+                "Previous lines and their translations:", "Please translate the following text")
 MAX_CONTEXT = 600       # characters, so a screen full of text can't slow translations down
 
 
@@ -499,6 +502,12 @@ class OfflineTranslator:
 
     # ---- translate ----
     def _translate_one(self, url, text, target_name, context=""):
+        answer = self._ask(url, text, target_name, context)
+        if context and any(i in answer for i in INSTRUCTIONS):  # happens with very short text, like a menu label
+            answer = self._ask(url, text, target_name)
+        return answer
+
+    def _ask(self, url, text, target_name, context=""):
         r = self._http.post(url + "/v1/chat/completions", timeout=90, json={
             "temperature": 0, "max_tokens": min(1024, 64 + 4 * len(text)),
             **build_request(MODELS[self._loaded or "original"].prompts, text, target_name, context)})
