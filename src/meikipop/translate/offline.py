@@ -503,7 +503,8 @@ class OfflineTranslator:
             "temperature": 0, "max_tokens": min(1024, 64 + 4 * len(text)),
             **build_request(MODELS[self._loaded or "original"].prompts, text, target_name, context)})
         r.raise_for_status()
-        return re.sub(r"</?text>", "", r.json()["choices"][0]["message"]["content"] or "").strip()
+        # Models sometimes repeat the markers around the text, mostly when it's a single letter
+        return re.sub(r"</?text>|^\s*\[Source Text\]", "", r.json()["choices"][0]["message"]["content"] or "").strip()
 
     def translate_many(self, texts, target_name, contexts=None):
         """One request per text block, so blocks can never get mixed up. `contexts` has one text per block

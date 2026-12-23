@@ -34,6 +34,10 @@ your class must have:
 * **runs_locally (optional):** set this to `True` only if screenshots never leave the computer. moji may then scan the
   area around the mouse a second time when the first scan found nothing there.
 
+* **reads_korean (optional):** set this to `False` if your engine can't read korean. translate mode then tells the user,
+  instead of translating nonsense. use `is_wanted` and `is_korean` from `ocr/providers/postprocessing.py` to decide which
+  lines to keep and whether to keep the spaces between words.
+
 ## the data model: from your ocr to moji's format
 
 the main task of your `scan` method is to convert the output from your ocr engine into moji's standard data model.

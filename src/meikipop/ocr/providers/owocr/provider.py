@@ -8,7 +8,7 @@ from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.sync.client import connect, ClientConnection
 
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
-from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs
+from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean
 
 logger = logging.getLogger(__name__)
 
@@ -104,12 +104,16 @@ class OwocrWebsocketProvider(OcrProvider):
 
         for owocr_para in owocr_result.get("paragraphs", []):
             for owocr_line in owocr_para.get("lines", []):
-                line_full_text = "".join(word.get("text", "") for word in owocr_line.get("words", [])).strip()
+                texts = [word.get("text", "") for word in owocr_line.get("words", [])]
+                if is_korean("".join(texts)):
+                    texts = [text + (" " if (word.get("separator") or "").isspace() else "")
+                             for text, word in zip(texts[:-1], owocr_line["words"])] + texts[-1:]
+                line_full_text = "".join(texts).strip()
                 if not line_full_text:
                     continue
 
                 meiki_words: List[Word] = []
-                for word_data in owocr_line.get("words", []):
+                for text, word_data in zip(texts, owocr_line.get("words", [])):
                     word_box_data = word_data.get("bounding_box", {})
                     meiki_word_box = BoundingBox(
                         center_x=word_box_data.get("center_x", 0.0),
@@ -118,7 +122,7 @@ class OwocrWebsocketProvider(OcrProvider):
                         height=word_box_data.get("height", 0.0),
                     )
                     meiki_words.append(Word(
-                        text=word_data.get("text", ""), separator="", box=meiki_word_box
+                        text=text, separator="", box=meiki_word_box
                     ))
 
                 line_box_data = owocr_line.get("bounding_box", {})

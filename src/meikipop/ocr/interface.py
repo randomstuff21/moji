@@ -44,6 +44,9 @@ class OcrProvider(abc.ABC):
     # the mouse a second time when the first scan found nothing there.
     runs_locally = False
 
+    # False if the engine can't read Korean: translate mode then suggests another one. None if unknown.
+    reads_korean: Optional[bool] = None
+
     @property
     @abc.abstractmethod
     def NAME(self) -> str:

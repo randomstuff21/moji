@@ -130,9 +130,9 @@ GROUP_TITLES = {
 # Help behind the (i) icon, only where a setting isn't self-explanatory. Keyed by the displayed label.
 HELP = {
     "OCR Engine": "The engine that recognizes text in screenshots.\n\n"
-                  "• Chrome Screen AI (recommended): most accurate on stylized game fonts. Runs locally. "
+                  "• Chrome Screen AI (recommended): most accurate on stylized game fonts, and reads Korean too. Runs locally. "
                   "Downloads about 77 MB on first use.\n"
-                  "• Meiki OCR: fast, Japanese only. Runs locally.\n"
+                  "• Meiki OCR: fast, Japanese only. It can't read Korean. Runs locally.\n"
                   "• Google Lens: highly accurate, but screenshots are sent to Google.",
     "Popup Position": "Where the dictionary popup appears.\n\n"
                       "• Above/Below Text: keeps the popup off the line you're reading. Recommended for games "

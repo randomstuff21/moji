@@ -105,7 +105,8 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - The saved engine loads on a background thread (`OcrProcessor._load`), so `ocr_backend` is `None` until it is ready. A fallback is never written to `config.ocr_provider`.
 - A provider that needs files downloads them in `prepare()`. Screen AI is pinned: update its version, package ids and SHA-256s together. A copy in `~/.config/screen_ai` wins over the downloaded one.
 - Boxes are 0 to 1 with **center** coordinates.
-- Providers that return lines should use `group_lines_into_paragraphs` from `ocr/providers/postprocessing.py`. Skip lines without `CJK_REGEX` (it includes Korean), and use `needs_space` between words, because Korean needs its spaces.
+- Providers that return lines should use `group_lines_into_paragraphs` from `ocr/providers/postprocessing.py`. Keep only lines that pass its `is_wanted`, and keep the spaces between words when `is_korean`. Both count Korean only in translate mode: lookup is Japanese only.
+- `reads_korean = False` (Meiki, Mida) makes translate mode say so. Those engines turn Korean into nonsense Japanese.
 - Add a new provider to `datas` and `hiddenimports` in every PyInstaller spec, or it will be missing from the exe.
 
 ### Dictionary

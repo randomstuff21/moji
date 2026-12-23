@@ -14,7 +14,7 @@ from PIL import Image
 from .chrome_screen_ai_pb2 import VisualAnnotation
 
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
-from meikipop.ocr.providers.postprocessing import CJK_REGEX, group_lines_into_paragraphs, needs_space
+from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted
 from meikipop.utils.download import download_file
 from meikipop.utils.paths import paths
 
@@ -81,6 +81,7 @@ def suppress_output():
 class ScreenAiOcr(OcrProvider):
     NAME = "Chrome Screen AI (local)"
     runs_locally = True
+    reads_korean = True
 
     # Class-level variables to ensure the native DLL is only initialized ONCE per app lifetime
     _is_initialized = False
@@ -230,8 +231,10 @@ class ScreenAiOcr(OcrProvider):
     def _transform(self, response: VisualAnnotation, img_w: int, img_h: int) -> List[Paragraph]:
         raw_lines = []
         for line_box in response.lines:
-            if not any(CJK_REGEX.search(w.utf8_string) for w in line_box.words):
+            line_text = ''.join(w.utf8_string for w in line_box.words)
+            if not is_wanted(line_text):
                 continue
+            with_spaces = is_korean(line_text)
             r = line_box.bounding_box
             line_bbox = BoundingBox(
                 center_x=(r.x + r.width / 2) / img_w,
@@ -244,12 +247,11 @@ class ScreenAiOcr(OcrProvider):
 
             words_in_line = []
             full_line_text = ""
-            for i, word_box in enumerate(line_box.words):
-                following = line_box.words[i + 1].utf8_string if i + 1 < len(line_box.words) else ''
+            for i, word_box in enumerate(line_box.words, start=1):
+                space = with_spaces and word_box.has_space_after and i < len(line_box.words)
                 for n, symbol in enumerate(word_box.symbols, start=1):
-                    text = symbol.utf8_string
-                    if n == len(word_box.symbols) and following and needs_space(word_box.utf8_string, following):
-                        text += ' '
+                    # The space belongs to the word's last letter, so the words still add up to the full text
+                    text = symbol.utf8_string + (' ' if space and n == len(word_box.symbols) else '')
                     wr = symbol.bounding_box
                     w_bbox = BoundingBox(
                         center_x=(wr.x + wr.width / 2) / img_w,

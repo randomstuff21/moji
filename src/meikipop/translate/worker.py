@@ -23,8 +23,10 @@ from meikipop.config.config import config, IS_WAYLAND
 from meikipop.translate.engines import ENGINES, get_engine, TranslationError, RateLimited, ModelNotReady, \
     GoogleFree, MicrosoftFree, Offline, LocalAI
 from meikipop.dictionary.lookup import normalize_long_vowels
+from meikipop.gui.ui_theme import display_name
+from meikipop.ocr.ocr import DEFAULT_PROVIDER
 from meikipop.translate.look import refresh, set_alignment, text_lines
-from meikipop.translate.offline import describe_context
+from meikipop.translate.offline import describe_context, detect_language
 from meikipop.utils.logger import CONSOLE_ONLY
 
 if IS_WAYLAND:
@@ -42,7 +44,7 @@ NEARBY_TEXTS = 6
 MIN_REQUEST_GAP = 1.5      # seconds between two translation requests, at most
 BACKOFF_START = 30         # first pause after a "too many requests" answer, doubling up to BACKOFF_MAX
 BACKOFF_MAX = 300
-CJK = r'\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef'
+JOINED = r'\u3040-\u30ff\u3400-\u9fff\uff00-\uffef'  # Japanese and Chinese, written without spaces
 
 
 @dataclass
@@ -62,6 +64,7 @@ class TranslateSignals(QObject):
     # An empty list means "hide".
     result = pyqtSignal(dict, list)
     error = pyqtSignal(str)
+    notice = pyqtSignal(str)  # something the user should know, shown for a moment
 
 
 def parse_region(value: str):
@@ -91,9 +94,9 @@ def _compact(text: str) -> str:
 
 
 def _clean(text: str) -> str:
-    """Fix OCR'd long-vowel dashes and join line breaks (no space between CJK characters)."""
+    """Fix OCR'd long-vowel dashes and join line breaks (Korean lines get a space, Japanese and Chinese don't)."""
     text = normalize_long_vowels(text)
-    text = re.sub(rf'(?<=[{CJK}])\s*\n\s*(?=[{CJK}])', '', text.strip())
+    text = re.sub(rf'(?<=[{JOINED}])\s*\n\s*(?=[{JOINED}])', '', text.strip())
     return re.sub(r'\s*\n\s*', ' ', text)
 
 
@@ -153,6 +156,7 @@ class TranslateWorker(threading.Thread):
         self.cache = OrderedDict()
         self.recent = deque(maxlen=RECENT_LINES)  # (original, translation) of the latest lines
         self.nearby = {}  # text -> other texts on the screen, the closest first
+        self.told_about = set()  # OCR engines the user was told can't read Korean
         self.reset()
 
     def reset(self):
@@ -167,6 +171,7 @@ class TranslateWorker(threading.Thread):
         self.recent.clear()
         self.nearby = {}
         self.empty_since = None
+        self.warning = ""  # shown instead of translations, because the OCR engine can't read the language
         self.last_request_time = 0.0
         self.blocked_until = 0.0
         self.backoff = 0
@@ -236,6 +241,8 @@ class TranslateWorker(threading.Thread):
         now = time.perf_counter()
         if now < self.blocked_until:
             return  # paused after "too many requests"; the overlay already says so
+        if self._cannot_read_korean(area):
+            return
         found = self._read_area(area)
         if found is None:
             return
@@ -290,6 +297,29 @@ class TranslateWorker(threading.Thread):
         if not unchanged:
             self.signals.result.emit(area, list(new_blocks))
 
+    def _cannot_read_korean(self, area) -> bool:
+        """Japanese-only OCR engines turn Korean into nonsense Japanese. If the user chose Korean, say so instead
+        of translating that. With Auto-detect the text may be Japanese, so it's only mentioned once."""
+        backend, warning = self.ocr_processor.ocr_backend, ""
+        source = config.translate_source_lang
+        if source in ("ko", "auto") and getattr(backend, "reads_korean", None) is False:
+            advice = f"{display_name(backend.NAME)} can't read Korean. "
+            if config.ocr_provider == DEFAULT_PROVIDER:  # this engine is only filling in
+                advice += "Chrome Screen AI can, but it couldn't be loaded. Restart Moji to try again."
+            else:
+                advice += "Choose Chrome Screen AI under OCR Engine in Settings > General."
+            if source == "ko":
+                warning = f"⚠ {advice}"
+            elif backend.NAME not in self.told_about:
+                self.told_about.add(backend.NAME)
+                self.signals.notice.emit(advice)
+        if warning != self.warning:
+            self.warning = warning
+            self.blocks = []
+            self.last_raw = None  # read the screen again, also if it hasn't changed
+            self.signals.result.emit(area, [TranslatedBlock("", warning, 0, 0, 1, 0.1)] if warning else [])
+        return bool(warning)
+
     @staticmethod
     def effective_engine():
         """Free Google can't keep up with a whole screen, so that uses Microsoft (also free, also online).
@@ -329,6 +359,8 @@ class TranslateWorker(threading.Thread):
         if missing:
             api_key = {"DeepL (your API key)": config.deepl_api_key,
                        "Google Cloud (your API key)": config.google_cloud_api_key}.get(engine_name, "")
+            if src == "auto" and all(detect_language(t) == "ko" for t in missing):
+                src = "ko"  # services left "DLC Season Pass 구매하기" as it was when they had to guess
             self.last_request_time = time.perf_counter()
             try:
                 engine = get_engine(engine_name)
@@ -357,7 +389,7 @@ class TranslateWorker(threading.Thread):
                 self.pending_signature = None
                 return [f"⚠ {e}"] + [""] * (len(texts) - 1)
             for t, r in zip(missing, results):
-                self.cache[(engine_name, src, tgt, t)] = r
+                self.cache[(engine_name, config.translate_source_lang, tgt, t)] = r
             while len(self.cache) > CACHE_SIZE:
                 self.cache.popitem(last=False)
         return [self.cache.get(k, "") for k in keys]

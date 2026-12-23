@@ -13,7 +13,7 @@ from meikipop.config.config import config
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
 from meikipop.ocr.providers.glensv2.lens_betterproto import LensOverlayServerRequest, WritingDirection, \
     LensOverlayServerResponse
-from meikipop.ocr.providers.postprocessing import CJK_REGEX, group_lines_into_paragraphs, needs_space
+from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted
 
 
 logger = logging.getLogger(__name__)
@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 class GoogleLensOcrV2(OcrProvider):
     NAME = "Google Lens (remote)"
+    reads_korean = True
 
     def __init__(self):
         self._session = requests.Session()
@@ -74,14 +75,16 @@ class GoogleLensOcrV2(OcrProvider):
                     is_vertical = para.writing_direction == WritingDirection.TOP_TO_BOTTOM
 
                     for line in para.lines:
-                        if not any(CJK_REGEX.search(w.plain_text) for w in line.words):
+                        line_text = ''.join(w.plain_text for w in line.words)
+                        if not is_wanted(line_text):
                             continue
+                        with_spaces = is_korean(line_text)
 
                         words_in_line = []
                         full_line_text = ""
-                        for i, word in enumerate(line.words):
+                        for i, word in enumerate(line.words, start=1):
                             clean_word_text = word.plain_text.replace(' ', '')
-                            if i + 1 < len(line.words) and needs_space(clean_word_text, line.words[i + 1].plain_text):
+                            if with_spaces and (word.text_separator or '').isspace() and i < len(line.words):
                                 clean_word_text += ' '
 
                             w_box = BoundingBox(

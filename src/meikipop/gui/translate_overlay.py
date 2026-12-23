@@ -293,6 +293,7 @@ class TranslateController(QObject):
         self.inplace = InPlaceOverlay()
         self.box = BoxOverlay()
         worker.signals.result.connect(self._on_result)
+        worker.signals.notice.connect(lambda text: self.mode_label.flash(text, 10000))
         self.toggle_requested.connect(self.toggle)
         self.region_requested.connect(self.select_region)
         self.cycle_requested.connect(self.cycle_mode)

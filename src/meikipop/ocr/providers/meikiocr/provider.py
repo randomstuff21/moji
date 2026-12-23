@@ -1,5 +1,4 @@
 import logging
-import re
 from typing import List, Optional
 
 import numpy as np
@@ -10,7 +9,7 @@ from meikiocr import MeikiOCR
 
 # Import the "contract" classes from your application's interface
 from meikipop.ocr.interface import BoundingBox, OcrProvider, Paragraph, Word
-from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs
+from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_wanted
 
 logger = logging.getLogger(__name__)
 
@@ -18,8 +17,6 @@ logger = logging.getLogger(__name__)
 # These thresholds are passed to the library's run_ocr method.
 DET_CONFIDENCE_THRESHOLD = 0.5
 REC_CONFIDENCE_THRESHOLD = 0.1
-
-JAPANESE_REGEX = re.compile(r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]')
 
 
 class MeikiOcrProvider(OcrProvider):
@@ -29,6 +26,7 @@ class MeikiOcrProvider(OcrProvider):
     """
     NAME = "meikiocr (local)"
     runs_locally = True
+    reads_korean = False
 
     def __init__(self):
         """
@@ -94,7 +92,7 @@ class MeikiOcrProvider(OcrProvider):
         for line_result in ocr_results:
             full_text = line_result.get("text", "").strip()
             chars = line_result.get("chars", [])
-            if not full_text or not chars or not JAPANESE_REGEX.search(full_text):
+            if not full_text or not chars or not is_wanted(full_text):
                 continue
 
             # create word objects for each character (best for precise lookups).

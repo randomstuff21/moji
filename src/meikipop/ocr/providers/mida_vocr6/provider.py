@@ -4,7 +4,6 @@ VOCR6.2-L; vertical columns are rotated anticlockwise and read by VOCR6-V.
 """
 import logging
 import os
-import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional
 
@@ -13,7 +12,7 @@ import onnxruntime as ort
 from PIL import Image
 
 from meikipop.ocr.interface import BoundingBox, OcrProvider, Paragraph, Word
-from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs
+from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_wanted
 from . import models
 from . import vocr_onnx as V
 from .line_crops import DEFAULT_H, DEFAULT_V, LineCrop, cell_boxes, crop_image, make_crops
@@ -21,14 +20,13 @@ from .mida_detector import MidaDetector
 
 logger = logging.getLogger(__name__)
 
-JAPANESE_REGEX = re.compile(r'[぀-ゟ゠-ヿ一-龯]')
-
 THREADS = min(4, os.cpu_count() or 1)
 
 
 class MidaVocr6Provider(OcrProvider):
     NAME = "mida + VOCR6 (local)"
     runs_locally = True
+    reads_korean = False
 
     def __init__(self):
         logger.info(f"initializing {self.NAME} provider...")
@@ -75,7 +73,7 @@ class MidaVocr6Provider(OcrProvider):
         words = [Word(text=c.text, separator="", box=_norm(*box, W=rgb.shape[1], H=rgb.shape[0]))
                  for c, box in zip(chars, cell_boxes(crop, [(c.x0, c.x1) for c in chars]))]
         full_text = "".join(c.text for c in chars)
-        if not JAPANESE_REGEX.search(full_text):
+        if not is_wanted(full_text):
             return None
         x0, y0, x1, y1 = crop.box
         return Paragraph(full_text=full_text, words=words, box=_norm(x0, y0, x1, y1, rgb.shape[1], rgb.shape[0]),

@@ -4,21 +4,27 @@ import re
 import statistics
 from typing import List, Tuple
 
+from meikipop.config.config import config
 from meikipop.ocr.interface import Paragraph, Word, BoundingBox
 
 logger = logging.getLogger(__name__)
 
-# Providers skip lines that have no Japanese, Chinese or Korean in them
-HANGUL_REGEX = re.compile(r'[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]')
-CJK_REGEX = re.compile(r'[\u3040-\u30FF\u4E00-\u9FAF]|' + HANGUL_REGEX.pattern)
+JAPANESE_REGEX = re.compile(r'[\u3040-\u30FF\u4E00-\u9FAF]')  # also matches nearly all Chinese
+HANGUL_REGEX = re.compile(r'[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]')  # the Korean alphabet
 
 FURIGANA_VERTICAL_WIDTH_THRESHOLD = 0.65
 FURIGANA_HORIZONTAL_HEIGHT_THRESHOLD = 0.65
 
 
-def needs_space(before: str, after: str) -> bool:
-    """Korean is written with spaces between words. Japanese and Chinese are not."""
-    return bool(HANGUL_REGEX.search(before) or HANGUL_REGEX.search(after))
+def is_wanted(text: str) -> bool:
+    """Whether Moji can use this line. Lookup is a Japanese dictionary. Translate mode also reads Korean."""
+    return bool(JAPANESE_REGEX.search(text)) or is_korean(text)
+
+
+def is_korean(text: str) -> bool:
+    """Korean needs the spaces between its words. Japanese and Chinese are joined without any.
+    Always False in lookup mode, which only knows Japanese."""
+    return config.translate_enabled and bool(HANGUL_REGEX.search(text))
 
 
 def _merge_bounding_boxes(boxes: List[BoundingBox]) -> BoundingBox:
@@ -89,7 +95,7 @@ def _merge_lines_into_paragraph(lines: List[Paragraph]) -> Paragraph:
     all_boxes: List[BoundingBox] = []
 
     for line in lines:
-        if full_text_parts and all_words and needs_space(full_text_parts[-1], line.full_text):
+        if all_words and (is_korean(full_text_parts[-1]) or is_korean(line.full_text)):
             # The space belongs to the word too: HitScanner counts the letters of the words
             last = all_words[-1]
             all_words[-1] = Word(last.text + ' ', last.separator, last.box)

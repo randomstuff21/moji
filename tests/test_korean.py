@@ -1,48 +1,231 @@
-"""Korean text on screen reaches translate mode, with its spaces. Japanese and Chinese stay without them."""
+"""Korean from the text on the screen to the translation request, with its spaces. Lookup stays Japanese only,
+and Japanese and Chinese are still joined without spaces. No screenshot is taken and nothing is sent."""
+import threading
 import unittest
 from types import SimpleNamespace as N
+from unittest import mock
 
+from meikipop.config.config import config
 from meikipop.ocr.interface import BoundingBox, Paragraph, Word
-from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs
+from meikipop.ocr.ocr import DEFAULT_PROVIDER, FALLBACK_PROVIDER
+from meikipop.ocr.providers.glensv2 import provider as glens
+from meikipop.ocr.providers.meikiocr.provider import MeikiOcrProvider
+from meikipop.ocr.providers.mida_vocr6.provider import MidaVocr6Provider
+from meikipop.ocr.providers.owocr.provider import OwocrWebsocketProvider
+from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted
 from meikipop.ocr.providers.screenai.provider import ScreenAiOcr
+from meikipop.translate import engines, offline, worker as worker_module
+from meikipop.translate.worker import TranslateWorker, _clean, _has_source_text
+
+KOREAN, MIXED = ("재료가", "부족합니다."), ("Press", "Start", "버튼을", "눌러")
 
 
-def ocr_line(*words, y=10):
+class KoreanCase(unittest.TestCase):
+    def setUp(self):
+        for name, value in (("translate_enabled", True), ("translate_source_lang", "ko"),
+                            ("translate_target_lang", "en"), ("translate_area", "1"), ("translate_style", "solid"),
+                            ("ocr_provider", DEFAULT_PROVIDER)):
+            patch = mock.patch.object(config, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def texts(self, paragraphs):
+        for p in paragraphs:  # HitScanner counts letters in the words to find the place in the text
+            self.assertEqual("".join(w.text for w in p.words), p.full_text)
+        return [p.full_text for p in paragraphs]
+
+
+def screen_ai_line(*words, y=10, space=True):
     def box(x, w):
         return N(x=x, y=y, width=w, height=20)
     n, out = 0, []
-    for word in words:
-        out.append(N(utf8_string=word, symbols=[N(utf8_string=c, bounding_box=box(20 * (n + i), 20))
-                                                for i, c in enumerate(word)]))
+    for i, word in enumerate(words):
+        out.append(N(utf8_string=word, has_space_after=space and i < len(words) - 1,
+                     symbols=[N(utf8_string=c, bounding_box=box(20 * (n + k), 20)) for k, c in enumerate(word)]))
         n += len(word)
     return N(words=out, bounding_box=box(0, 20 * n), direction=1)
 
 
-class TestKorean(unittest.TestCase):
+class TestScreenAi(KoreanCase):
     def read(self, *lines):
-        found = ScreenAiOcr._transform(None, N(lines=lines), 1000, 1000)
-        for p in found:  # HitScanner counts letters in the words to find the place in the text
-            self.assertEqual("".join(w.text for w in p.words), p.full_text)
-        return [p.full_text for p in found]
+        return self.texts(ScreenAiOcr._transform(None, N(lines=lines), 1000, 1000))
 
-    def test_korean_is_kept_with_spaces(self):
-        self.assertEqual(self.read(ocr_line("재료가", "부족합니다.")), ["재료가 부족합니다."])
+    def test_korean_keeps_its_spaces(self):
+        self.assertEqual(self.read(screen_ai_line(*KOREAN)), ["재료가 부족합니다."])
 
-    def test_wrapped_korean_lines_get_a_space(self):
-        self.assertEqual(self.read(ocr_line("다행이다.", y=10), ocr_line("걱정했잖아.", y=40)), ["다행이다. 걱정했잖아."])
+    def test_english_words_in_a_korean_line_keep_theirs(self):
+        self.assertEqual(self.read(screen_ai_line(*MIXED)), ["Press Start 버튼을 눌러"])
 
-    def test_japanese_and_chinese_get_no_spaces(self):
-        self.assertEqual(self.read(ocr_line("昨日", "は"), ocr_line("ごめん", y=40)), ["昨日はごめん"])
-        self.assertEqual(self.read(ocr_line("体力", "不足")), ["体力不足"])
+    def test_no_space_where_the_engine_saw_none(self):
+        self.assertEqual(self.read(screen_ai_line("20%", "증가", space=False)), ["20%증가"])
 
-    def test_other_text_is_still_skipped(self):
-        self.assertEqual(self.read(ocr_line("Settings", "10:02")), [])
+    def test_two_korean_lines_are_joined_with_a_space(self):
+        self.assertEqual(self.read(screen_ai_line("어제", "왜"), screen_ai_line("전화", "안", "받았어?", y=40)),
+                         ["어제 왜 전화 안 받았어?"])
 
+    def test_japanese_and_chinese_are_joined_without_spaces(self):
+        self.assertEqual(self.read(screen_ai_line("昨日", "は"), screen_ai_line("ごめん", y=40)), ["昨日はごめん"])
+        self.assertEqual(self.read(screen_ai_line("体力", "不足"), screen_ai_line("无法出战", y=40)), ["体力不足无法出战"])
+
+    def test_text_without_a_known_language_is_skipped(self):
+        self.assertEqual(self.read(screen_ai_line("Settings", "10:02")), [])
+
+    def test_lookup_mode_works_as_before(self):
+        config.translate_enabled = False
+        self.assertEqual(self.read(screen_ai_line(*KOREAN)), [])
+        self.assertEqual(self.read(screen_ai_line(*KOREAN), screen_ai_line("昨日", "は", y=40)), ["昨日は"])
+        self.assertEqual(self.read(screen_ai_line("昨日の", "한국", "드라마")), ["昨日の한국드라마"])
+
+
+class TestOtherEngines(KoreanCase):
+    def lens(self, *words):
+        box = N(center_x=0.5, center_y=0.5, width=0.2, height=0.05)
+        line = N(geometry=N(bounding_box=box), words=[
+            N(plain_text=w, text_separator=" " if i < len(words) - 1 else None, geometry=N(bounding_box=box))
+            for i, w in enumerate(words)])
+        answer = N(objects_response=N(text=N(text_layout=N(paragraphs=[N(writing_direction=None, lines=[line])]))))
+        provider = glens.GoogleLensOcrV2()
+        provider._session = mock.Mock()
+        from PIL import Image
+        with mock.patch.object(glens, "LensOverlayServerResponse", return_value=N(FromString=lambda _: answer)):
+            return self.texts(provider.scan(Image.new("RGB", (50, 50))))
+
+    def owocr(self, *words):
+        box = dict(center_x=0.5, center_y=0.5, width=0.4, height=0.05)
+        return self.texts(OwocrWebsocketProvider._transform_to_meikipop_format(None, {"paragraphs": [{"lines": [
+            {"bounding_box": box, "words": [{"text": w, "separator": " " if i < len(words) - 1 else "\n",
+                                             "bounding_box": box} for i, w in enumerate(words)]}]}]}))
+
+    def test_spaces(self):
+        for read in (self.lens, self.owocr):
+            with self.subTest(read.__name__):
+                self.assertEqual(read(*KOREAN), ["재료가 부족합니다."])
+                self.assertEqual(read(*MIXED), ["Press Start 버튼을 눌러"])
+                self.assertEqual(read("昨日", "は"), ["昨日は"])
+
+    def test_lens_skips_korean_in_lookup_mode(self):
+        config.translate_enabled = False
+        self.assertEqual(self.lens(*KOREAN), [])
+        self.assertEqual(self.lens("昨日の", "한국"), ["昨日の한국"])
+
+    def test_all_engines_share_one_check(self):
+        for text, translating, lookup in (("강화", True, False), ("ㅋㅋ", True, False), ("やめる", True, True),
+                                          ("背包", True, True), ("OK 10:02", False, False)):
+            config.translate_enabled = True
+            self.assertEqual(is_wanted(text), translating, text)
+            config.translate_enabled = False
+            self.assertEqual((is_wanted(text), is_korean(text)), (lookup, False), text)
+
+    def test_who_can_read_korean(self):
+        self.assertEqual([p.reads_korean for p in (ScreenAiOcr, glens.GoogleLensOcrV2, MeikiOcrProvider,
+                                                   MidaVocr6Provider, OwocrWebsocketProvider)],
+                         [True, True, False, False, None])
+
+
+class TestJoining(KoreanCase):
     def test_grouping_leaves_the_given_words_alone(self):
         word = Word("가", "", BoundingBox(0.1, 0.1, 0.1, 0.02))
         lines = [Paragraph("가", [word], BoundingBox(0.1, y, 0.1, 0.02), False) for y in (0.1, 0.12)]
-        self.assertEqual(group_lines_into_paragraphs(lines)[0].full_text, "가 가")
+        self.assertEqual(self.texts(group_lines_into_paragraphs(list(lines))), ["가 가"])
         self.assertEqual(word.text, "가")
+        config.translate_enabled = False
+        self.assertEqual(self.texts(group_lines_into_paragraphs(list(lines))), ["가가"])
+
+    def test_line_breaks_become_spaces_only_in_korean(self):
+        self.assertEqual(_clean("어제 왜\n전화 안 받았어?"), "어제 왜 전화 안 받았어?")
+        self.assertEqual(_clean("昨日は\nごめん"), "昨日はごめん")
+        self.assertEqual(_clean("体力不足\n无法出战"), "体力不足无法出战")
+        self.assertTrue(_has_source_text("강화"))
+
+
+class TestWorker(KoreanCase):
+    def setUp(self):
+        super().setUp()
+        self.backend = N(NAME=DEFAULT_PROVIDER, reads_korean=True, scan=lambda image: ScreenAiOcr._transform(
+            None, N(lines=[screen_ai_line("어제", "왜"), screen_ai_line("전화", "안", "받았어?", y=40)]), 1000, 1000))
+        self.worker = TranslateWorker(N(running=False), N(ocr_lock=threading.Lock(), ocr_backend=self.backend))
+        self.shown, self.notices = [], []
+        self.worker.signals.result.connect(lambda area, blocks: self.shown.append([b.translated for b in blocks]))
+        self.worker.signals.notice.connect(self.notices.append)
+
+    def scan(self, times=1):
+        shot = N(raw=b"\0" * 400, bgra=b"\0" * 400, size=(10, 10), width=10, height=10)
+        with mock.patch.object(worker_module.mss, "mss") as mss, \
+                mock.patch.object(worker_module, "MIN_REQUEST_GAP", 0):
+            mss.return_value.__enter__.return_value.grab.return_value = shot
+            for _ in range(times):
+                self.worker._tick({"left": 0, "top": 0, "width": 10, "height": 10})
+
+    def test_korean_reaches_the_translator_with_spaces(self):
+        config.translate_engine, before = engines.MicrosoftFree.NAME, config.translate_engine
+        self.addCleanup(setattr, config, "translate_engine", before)
+        reply = mock.Mock(status_code=200, json=lambda: [{"translations": [{"text": "Why didn't you answer?"}]}])
+        for source in ("ko", "auto"):
+            config.translate_source_lang = source
+            self.worker.reset()
+            self.worker.cache.clear()
+            with mock.patch.object(engines.requests, "post", return_value=reply) as post:
+                self.scan(2)
+            self.assertEqual(post.call_args.kwargs["json"], ["어제 왜 전화 안 받았어?"])
+            self.assertEqual(post.call_args.kwargs["params"]["from"], "ko")
+            self.assertEqual(self.shown[-1], ["Why didn't you answer?"])
+
+    def test_auto_detect_stays_automatic_for_everything_else(self):
+        config.translate_source_lang = "auto"
+        used = []
+        engine = N(translate_batch=lambda texts, source, target, key: used.append(source) or ["x"] * len(texts))
+        with mock.patch.object(worker_module, "get_engine", return_value=engine):
+            for texts in (["やめる"], ["도감", "武器"], ["背包"], ["DLC Season Pass 구매하기"], ["도감"]):
+                self.assertEqual(self.worker._translate(texts), ["x"] * len(texts))
+        self.assertEqual(used, ["auto", "auto", "auto", "ko"])  # the last one was remembered
+
+    def test_every_translator_gets_the_korean_code(self):
+        texts = ["재료가 부족합니다."]
+        google = mock.Mock(status_code=200, json=lambda: [[["Not enough materials.", texts[0]]], None, "ko"])
+        with mock.patch.object(engines.requests, "get", return_value=google) as get:
+            self.assertEqual(engines.GoogleFree().translate_batch(texts, "ko", "en"), ["Not enough materials."])
+        self.assertEqual((get.call_args.kwargs["params"]["sl"], get.call_args.kwargs["params"]["q"]), ("ko", texts[0]))
+        with mock.patch.object(offline.offline_translator, "status", return_value=None), \
+                mock.patch.object(offline.offline_translator, "translate_many", return_value=["x"]) as many:
+            engines.Offline().translate_batch(texts, "ko", "en")
+        self.assertEqual(many.call_args.args[:2], (texts, "English"))
+
+    def use_meiki(self, chosen=FALLBACK_PROVIDER):
+        config.ocr_provider = chosen
+        self.worker.ocr_processor.ocr_backend = N(NAME=FALLBACK_PROVIDER, reads_korean=False,
+                                                  scan=mock.Mock(return_value=[]))
+
+    def test_says_when_the_engine_cannot_read_korean(self):
+        self.use_meiki()
+        self.scan(3)
+        self.assertEqual(len(self.shown), 1)  # once, so it doesn't flicker
+        self.assertIn("Meiki OCR (Local) can't read Korean. Choose Chrome Screen AI", self.shown[0][0])
+        self.assertTrue(self.shown[0][0].startswith("⚠"))
+        self.worker.ocr_processor.ocr_backend.scan.assert_not_called()
+        self.worker._translate = lambda texts: ["Hello"] * len(texts)
+        self.worker.ocr_processor.ocr_backend = self.backend  # the user picked another engine
+        self.scan(2)
+        self.assertEqual(self.shown[1:], [[], ["Hello"]])
+
+    def test_does_not_suggest_an_engine_that_could_not_load(self):
+        self.use_meiki(chosen=DEFAULT_PROVIDER)
+        self.scan()
+        self.assertIn("couldn't be loaded. Restart Moji", self.shown[0][0])
+
+    def test_auto_detect_mentions_it_once_and_keeps_reading(self):
+        config.translate_source_lang = "auto"
+        self.use_meiki()
+        self.scan()
+        self.worker.reset()
+        self.scan()
+        self.assertEqual((len(self.notices), self.shown), (1, []))
+        self.worker.ocr_processor.ocr_backend.scan.assert_called()
+
+    def test_no_message_for_japanese(self):
+        config.translate_source_lang = "ja"
+        self.use_meiki()
+        self.scan()
+        self.assertEqual((self.notices, self.shown), ([], []))
 
 
 if __name__ == "__main__":
