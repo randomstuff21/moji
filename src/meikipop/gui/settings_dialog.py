@@ -189,7 +189,7 @@ HELP = {
                           "Only works when Translation Position is Panel Below Region, which needs Capture Area set "
                           "to Custom Region. With Overlay on Text, the translation covers the original instead.",
     "Refresh Interval": "How often the capture area is checked for new text. Lower is more responsive; higher "
-                        "uses less CPU.",
+                        "uses less CPU. A small region drawn around subtitles is always checked as fast as possible.",
     "Mode Cycle Hotkey": "Cycles between Lookup, Translating a Custom Region, and Translating the screen under "
                          "the cursor. A brief indicator in the top-right corner shows the active mode.",
     "Always Show Mode Indicator": "Keeps the mode indicator visible at all times instead of briefly after each "

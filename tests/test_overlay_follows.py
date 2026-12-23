@@ -523,6 +523,14 @@ class TestNoFlicker(FollowCase):
         self.assertEqual(self.record(6)[-1], before)
         self.assertEqual(self.asked, [])
 
+    def test_text_that_changes_while_it_is_read_is_not_shown_twice(self):
+        self.start()
+        found = self.worker._read(self.worker.frame, self.worker.moves)
+        for b in self.worker.blocks:
+            b.doubt_since = self.now
+        self.worker._merge(*found)
+        self.assertEqual(len(self.worker.blocks), 2)
+
     def test_removed_once_when_the_text_is_gone(self):
         self.start()
         del self.screen.texts[0]

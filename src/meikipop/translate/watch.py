@@ -267,24 +267,25 @@ class Watched:
                               borderMode=cv2.BORDER_REPLICATE)
         return not self._wrong(back).any()
 
-    def scrolled(self, frame, before) -> bool:
-        """Whether what is in the text's place now was somewhere above, below or beside it a moment ago. New text in
-        a dialogue box or subtitle was nowhere before."""
+    def scrolled(self, frame, before):
+        """Whether what is in the text's place now was somewhere above, below or beside it a moment ago, and if so
+        how far it moved. New text in a dialogue box or subtitle was nowhere before."""
         x0, y0, x1, y1 = self.rect
         if not _inside(self.rect, frame) or before is None or before.shape != frame.shape:
-            return False
+            return None
         x1, y1 = min(x1, x0 + LONGEST_SAMPLE), min(y1, y0 + LONGEST_SAMPLE)
         now = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGRA2GRAY)
         if now.std() < 6 or float((difference(cut(before, (x0, y0, x1, y1)), cut(frame, (x0, y0, x1, y1)))
                                    > NOTICEABLE).mean()) < 0.01:
-            return False  # nothing to recognize, or it is where it was
+            return None  # nothing to recognize, or it is where it was
         height, width = frame.shape[:2]
         for left, top, right, bottom in ((x0, 0, x1, height), (0, y0, width, y1)):
             strip = cv2.cvtColor(before[top:bottom, left:right], cv2.COLOR_BGRA2GRAY)
             _, best, _, at = cv2.minMaxLoc(cv2.matchTemplate(strip, now, cv2.TM_CCOEFF_NORMED))
-            if best >= 0.95 and abs(at[0] + left - x0) + abs(at[1] + top - y0) > STEP:
-                return True
-        return False
+            shift = x0 - at[0] - left, y0 - at[1] - top
+            if best >= 0.95 and max(map(abs, shift)) > STEP:
+                return shift
+        return None
 
     def is_at(self, frame, dx, dy) -> bool:
         """Whether the whole text is visible this far from where it was."""
