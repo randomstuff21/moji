@@ -1,6 +1,7 @@
 # meikipop/gui/tray.py
 import os
 
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QIcon, QAction, QActionGroup
 from PyQt6.QtWidgets import QSystemTrayIcon, QMenu, QApplication
 
@@ -12,6 +13,8 @@ from meikipop.utils.paths import paths
 
 
 class TrayIcon(QSystemTrayIcon):
+    paused_changed = pyqtSignal()
+
     def __init__(self, screen_manager, ocr_processor: OcrProcessor, popup_window, input_loop, lookup,
                  translate_controller=None, parent=None):
         # Resolve icon paths using
@@ -158,6 +161,7 @@ class TrayIcon(QSystemTrayIcon):
         else:
             # App is inactive/paused
             self.setIcon(self.icon_inactive)
+        self.paused_changed.emit()
 
     def update_scan_area_check(self):
         current_region = self.screen_manager.scan_area  # may differ from the saved one after a fallback

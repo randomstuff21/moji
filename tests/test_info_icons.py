@@ -1,9 +1,8 @@
 """Every "i" in Settings, clicked, hovered and used with the keyboard. Nothing is saved or downloaded."""
-import os
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import unittest
 from unittest import mock
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QEnterEvent
@@ -203,6 +202,21 @@ class TestModelCards(SettingsCase):
             for part in ("Model:", "Maker:", "License:"):
                 self.assertIn(part, card.info.text_shown)
                 self.assertNotIn(part, shown)
+
+
+class TestControlBarSwitch(SettingsCase):
+    def save(self, before, checked):
+        config.control_bar_enabled = before
+        config.control_bar_hidden = True
+        self.dialog.control_bar_check.setChecked(checked)
+        self.dialog.save_and_accept()
+        return config.control_bar_enabled, config.control_bar_hidden
+
+    def test_turning_it_on_shows_the_bar_and_not_just_the_tab(self):
+        self.addCleanup(config.__dict__.update, dict(config.__dict__))
+        self.assertEqual(self.save(False, True), (True, False))
+        self.assertEqual(self.save(True, True), (True, True))  # it was on already: stays as it was
+        self.assertEqual(self.save(True, False), (False, True))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,6 @@
 """Which OCR engine gets used, and how Screen AI downloads itself. No internet or real engine needed."""
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import hashlib
 import io
 import logging

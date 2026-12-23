@@ -1,3 +1,5 @@
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import faulthandler
 import os
 import subprocess
@@ -60,17 +62,16 @@ class TestLogFile(unittest.TestCase):
     def run_and_read_log(self, setup):
         subprocess.run([sys.executable, "-c", SCRIPT.replace("{setup}", setup)], timeout=60,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       env={**os.environ, "WIN_PD_OVERRIDE_LOCAL_APPDATA": self.folder})
-        text = self.read(os.path.join("meikipop", "moji.log"))
+                       env={**os.environ, "MOJI_DATA_DIR": self.folder})
+        text = self.read("moji.log")
         for expected in ("engine loaded", "thread broke", "app broke", "Traceback"):
             self.assertIn(expected, text)
         self.assertNotIn("secret", text)
 
-    @unittest.skipUnless(sys.platform == "win32", "the data folder override is for Windows")
     def test_without_a_console_errors_are_saved(self):
         self.run_and_read_log("sys.stdout = sys.stderr = None")
 
-    @unittest.skipUnless(sys.platform == "win32", "the data folder override is for Windows")
+    @unittest.skipUnless(sys.platform == "win32", "only the Windows exe does this")
     def test_the_exe_logs_even_when_started_by_another_program(self):
         self.run_and_read_log("sys.frozen = True")
 

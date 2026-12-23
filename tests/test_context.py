@@ -1,4 +1,6 @@
 """The offline translator gets earlier lines and nearby text as context. Nothing is started or sent."""
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import unittest
 from types import SimpleNamespace
 from unittest import mock

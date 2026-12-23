@@ -1,4 +1,6 @@
 """Removing downloads. Everything happens in temporary folders; the user's real data is never used."""
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import json
 import os
 import subprocess
@@ -8,8 +10,6 @@ import threading
 import unittest
 from pathlib import Path
 from unittest import mock
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 

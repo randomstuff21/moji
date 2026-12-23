@@ -1,4 +1,6 @@
 """Runs the offline translator end to end against a local file server and a stand-in engine."""
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import hashlib
 import os
 import stat

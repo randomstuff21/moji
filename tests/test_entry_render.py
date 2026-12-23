@@ -1,8 +1,7 @@
-import os
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import unittest
 from types import SimpleNamespace
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 

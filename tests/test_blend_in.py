@@ -1,11 +1,10 @@
 """The "Blend In" translation style. The screens are drawn here, so nothing real is read or saved."""
-import os
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PyQt6.QtCore import QRectF

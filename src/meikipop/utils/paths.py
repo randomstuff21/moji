@@ -3,6 +3,18 @@ import sys
 from platformdirs import PlatformDirs
 
 
+DATA_DIR_ENV = "MOJI_DATA_DIR"  # tests set this, so they never touch the user's real files
+
+
+class _OneFolder:
+    """Everything in the folder that MOJI_DATA_DIR names, instead of the usual ones."""
+
+    def __init__(self, folder):
+        self.user_data_dir = self.user_config_dir = os.path.abspath(folder)
+        self.user_cache_dir = os.path.join(self.user_data_dir, "Cache")
+        os.makedirs(self.user_cache_dir, exist_ok=True)
+
+
 class MeikiPaths:
     """Centralized path resolution for meikipop."""
     
@@ -12,7 +24,10 @@ class MeikiPaths:
         if cls._instance is None:
             # Create the platformdirs instance as a composited object
             cls._instance = object.__new__(cls)
-            cls._instance._platform_dirs = PlatformDirs("meikipop", appauthor=False, ensure_exists=True)
+            folder = os.environ.get(DATA_DIR_ENV)
+            cls._instance.is_test_folder = bool(folder)
+            cls._instance._platform_dirs = _OneFolder(folder) if folder else \
+                PlatformDirs("meikipop", appauthor=False, ensure_exists=True)
         return cls._instance
 
     @property

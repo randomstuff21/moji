@@ -1,3 +1,5 @@
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch

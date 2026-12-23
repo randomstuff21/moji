@@ -9,6 +9,9 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 - I'm new to coding. Explain what you changed and why in plain English.
 - Do only what I asked. List other ideas at the end instead of building them.
 - Test what you changed, then run the full test suite once at the end. Check more thoroughly for risky changes and bugs that are hard to reproduce.
+- Never move or click my real mouse, and never use my real Moji settings, when testing. This also counts for one-off scripts:
+  - Every test file starts with `import tests`, which sets a temporary settings folder (`MOJI_DATA_DIR`) and makes code that moves the mouse fail. Click with `QTest` on the widget or with `button.click()`.
+  - Start the app or an exe only with `venv/Scripts/python tests/start_safely.py [path to Moji.exe]`. It uses a temporary folder, checks that it was really used, and closes that Moji again. Changing `LOCALAPPDATA` does not work.
 - The tests barely cover the UI. After a visual change, tell me exactly what to open and what I should see.
 - Moji only supports Windows for now. Build and test for Windows. Don't remove or knowingly break Mac and Linux code.
 - Never commit API keys. Users' keys belong only in their own `config.ini`, which is outside the repo.
@@ -100,7 +103,7 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - Numbers that change (a countdown) are swapped into the existing translation.
 - `TranslateWorker.effective_engine()` can override the user's chosen engine.
 - Results reach the GUI through Qt signals to `TranslateController` (`gui/translate_overlay.py`), which owns the overlays, mode switching and global hotkeys (Windows only).
-- The control bar (`gui/control_bar.py`) only changes settings through `TranslateController`, `ScreenManager.choose_area` and the tray, then redraws itself in `refresh()`. It follows changes made elsewhere through `TranslateController.state_changed`. It never takes the keyboard focus. It is left out of screenshots, so its window must be in `open_windows.see_through`, or the text behind it counts as covered. It hides while a box is drawn (`hideWhileDrawing`).
+- The control bar (`gui/control_bar.py`) only changes settings through `TranslateController`, `ScreenManager.choose_area` and the tray, then redraws itself in `refresh()`. It follows changes made elsewhere through `TranslateController.state_changed`. It never takes the keyboard focus. It is left out of screenshots, so its window must be in `open_windows.see_through`, or the text behind it counts as covered. It hides while a box is drawn (`hideWhileDrawing`). `config.control_bar_enabled` turns off the bar and its tab, so everything on it must also be possible from the tray or Settings. Pausing (`config.is_enabled`, never saved) goes through `TrayIcon.toggle_enabled_state`.
 - `config.translate_style` is `blend` (default) or `solid`. For `blend`, the worker finds each text's colors, size, alignment and free space in the screenshot (`translate/look.py`, screenshot pixels), and `gui/blend.py` places and draws the translation. Similar texts get one size and color (`look.match_styles`) and one font size per menu (`blend.arrange`). Once shown, a style stays: only the cover follows the background (`look.with_background`). Blocks and looks are replaced, not changed.
 - The offline translator also gets the last few lines and nearby text as context (`describe_context` in `translate/offline.py`). Online engines must never receive it.
 - Engines live in `translate/engines.py` and are registered in `ENGINES`. The exception type sets the retry: `RateLimited` backs off for longer each time, `ModelNotReady` retries in 2 s, any other `TranslationError` pauses 10 s.
@@ -140,7 +143,7 @@ Do this about once a month: the JMdict licence requires regular updates. Publish
 
 ### Settings
 
-`config` is a singleton that loads the real user `config.ini` on import (`%LOCALAPPDATA%\meikipop\` on Windows). Tests that change it must restore the values and must never call `config.save()`.
+`config` is a singleton that loads `config.ini` on import, from `%LOCALAPPDATA%\meikipop\` on Windows or from the folder in `MOJI_DATA_DIR`. Tests that change it must restore the values and must never call `config.save()`.
 
 To add a setting:
 

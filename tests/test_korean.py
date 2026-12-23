@@ -1,5 +1,7 @@
 """Korean from the text on the screen to the translation request, with its spaces. Lookup stays Japanese only,
 and Japanese and Chinese are still joined without spaces. No screenshot is taken and nothing is sent."""
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import threading
 import unittest
 from types import SimpleNamespace as N

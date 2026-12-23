@@ -136,6 +136,9 @@ HELP = {
                   "Downloads about 77 MB on first use.\n"
                   "• Meiki OCR: fast, Japanese only. It can't read Korean. Runs locally.\n"
                   "• Google Lens: highly accurate, but screenshots are sent to Google.",
+    "Show Control Bar": "The bar at the top of the screen that switches modes, areas and languages, and pauses Moji.\n\n"
+                        "When off, its small tab is gone too. You can still do all of this from the Moji icon in "
+                        "the taskbar corner and in Settings.",
     "Popup Position": "Where the dictionary popup appears.\n\n"
                       "• Above/Below Text: keeps the popup off the line you're reading. Recommended for games "
                       "and visual novels.\n"
@@ -194,7 +197,8 @@ HELP = {
     "Mode Cycle Hotkey": "Cycles between Lookup, Translating a Custom Region, and Translating the screen under "
                          "the cursor. A brief indicator in the top-right corner shows the active mode.",
     "Control Bar Hotkey": "Hides the bar at the top of the screen, or brings it back. While it is hidden, a small "
-                          "tab stays there, and clicking that brings it back too.",
+                          "tab stays there, and clicking that brings it back too.\n\n"
+                          "Does nothing while Show Control Bar is off.",
     "Always Show Mode Indicator": "Keeps the mode indicator visible at all times instead of briefly after each "
                                   "change. It is excluded from screenshots and recordings.",
 }
@@ -308,6 +312,9 @@ class SettingsDialog(QDialog):
         self.app_theme_combo.currentTextChanged.connect(lambda name: self.setStyleSheet(settings_stylesheet(name)))
         self._set_expanding(self.app_theme_combo)
         app_layout.addRow("App Theme:", self.app_theme_combo)
+        self.control_bar_check = QCheckBox()
+        self.control_bar_check.setChecked(config.control_bar_enabled)
+        app_layout.addRow("Show Control Bar:", self.control_bar_check)
         app_group.setLayout(app_layout)
         self.tab_general_layout.addWidget(app_group)
 
@@ -1013,6 +1020,9 @@ class SettingsDialog(QDialog):
         config.font_size_definitions = self.font_size_def_spin.value()
 
         config.app_theme = self.app_theme_combo.currentText()
+        if self.control_bar_check.isChecked() and not config.control_bar_enabled:
+            config.control_bar_hidden = False  # someone who turns it on wants to see it
+        config.control_bar_enabled = self.control_bar_check.isChecked()
         config.translate_enabled = self.translate_enabled_check.isChecked()
         config.translate_engine = self.translate_engine_combo.currentData()
         if self.quality_picker.level() != offline_translator.level():

@@ -1,9 +1,8 @@
-import os
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import unittest
 from types import SimpleNamespace
 from unittest import mock
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QPoint, QRect, Qt, QTimer
 from PyQt6.QtGui import QAction

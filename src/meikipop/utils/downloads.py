@@ -230,7 +230,8 @@ def moji_files() -> MojiFiles:
     from meikipop.utils.paths import paths
     try:
         from huggingface_hub import constants
-        hf_dir = constants.HF_HUB_CACHE
+        # shared by all programs on this PC, so a test must not be able to delete from it
+        hf_dir = None if paths.is_test_folder else constants.HF_HUB_CACHE
     except ImportError:
         hf_dir = None
     return MojiFiles(paths.data_dir, os.path.dirname(paths.config_path), paths.cache_dir, hf_dir)

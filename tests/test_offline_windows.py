@@ -1,4 +1,6 @@
 """Unpacks, starts and stops a pretend translator the way Moji does on Windows. Nothing comes from the internet."""
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import hashlib
 import io
 import os
@@ -130,7 +132,7 @@ class TestOfflineOnWindows(unittest.TestCase):
         self.translator._install()
         crashed = subprocess.run([sys.executable, "-c", CRASHING_MOJI, self.base, offline.OLD_MODELS_DIR],
                                  capture_output=True, text=True, timeout=60,
-                                 env=dict(os.environ, WIN_PD_OVERRIDE_LOCAL_APPDATA=os.path.dirname(self.base)))
+                                 env=dict(os.environ, MOJI_DATA_DIR=os.path.dirname(self.base)))
         url = crashed.stdout.strip()
         self.assertTrue(url.startswith("http://127.0.0.1:"), crashed.stderr)
         self.assert_stops(url)

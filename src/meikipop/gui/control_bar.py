@@ -2,7 +2,7 @@
 """The bar at the top of the screen: mode, area, languages and Settings, without the tray menu.
 
 It never takes the keyboard away from a game or video, and it is left out of screenshots, so Moji can still
-read what is behind it. Hidden, only a small tab stays."""
+read what is behind it. Hidden, only a small tab stays. Turned off in Settings, nothing does."""
 import logging
 import math
 import sys
@@ -26,6 +26,7 @@ SHADOW = 10      # space around the bar for its shadow
 TOP_GAP = 10     # between the top of the screen and the bar
 BAR_HEIGHT = 40
 TAB_SIZE = QSize(57, 17)
+PAUSED, ON_PAUSED = "#F5B83D", "#2A1E00"  # stands out in every theme
 FONT = '"Segoe UI Variable Text", "Segoe UI", "Noto Sans", sans-serif'
 
 
@@ -64,6 +65,16 @@ def _draw_symbol(painter, kind, center, color):
             path.lineTo(point)
         path.closeSubpath()
         path.addEllipse(center, 2.5, 2.5)
+    elif kind == "pause":
+        for x in (-2.5, 2.5):
+            path.moveTo(center + QPointF(x, -4))
+            path.lineTo(center + QPointF(x, 4))
+    elif kind == "play":
+        path.moveTo(center + QPointF(-3, -4))
+        path.lineTo(center + QPointF(4, 0))
+        path.lineTo(center + QPointF(-3, 4))
+        path.closeSubpath()
+        painter.setBrush(QColor(color))
     else:
         for line in lines[kind]:
             path.moveTo(center + QPointF(*line[0]))
@@ -114,6 +125,25 @@ class _Language(QPushButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         _draw_symbol(painter, "small down", QPointF(self.width() - 12, self.height() / 2 + 0.5), self.arrow_color)
+        painter.end()
+
+
+class _Pause(QPushButton):
+    """Says "Pause" while Moji works, and is a bright "Paused" while it doesn't."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("pause")
+        self.setCheckable(True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.symbol_color = "#888888"
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _draw_symbol(painter, "play" if self.isChecked() else "pause", QPointF(15, self.height() / 2),
+                     self.symbol_color)
         painter.end()
 
 
@@ -169,10 +199,12 @@ class _Bar(_TopWindow):
         row.addLayout(languages)
         row.addWidget(self._divider())
 
+        self.pause = _Pause()
         self.settings = _Symbol("gear", "Settings", QSize(28, 28))
         self.hide_button = _Symbol("up", "Hide this bar", QSize(28, 28))
         icons = QHBoxLayout()
         icons.setSpacing(2)
+        icons.addWidget(self.pause)
         icons.addWidget(self.settings)
         icons.addWidget(self.hide_button)
         row.addLayout(icons)
@@ -208,6 +240,9 @@ class _Bar(_TopWindow):
     def apply_theme(self):
         t = self.theme = resolve_theme(config.app_theme)
         dim = _mix(t["muted"], t["surface"], 0.6).name()
+        chosen, on_chosen = t["accent"], t["on_accent"]
+        if not config.is_enabled:  # nothing is active, so nothing lights up except "Paused"
+            chosen, on_chosen = _mix(t["muted"], t["surface"], 0.7).name(), t["text"]
         self.setStyleSheet(f"""
             QWidget {{ font-family: {FONT}; font-size: 13px; }}
             QFrame#track {{ background: {t['bg'] if t['bg'] != '#000000' else t['field']}; border-radius: 9px; }}
@@ -215,26 +250,37 @@ class _Bar(_TopWindow):
             QPushButton#choice {{ color: {t['muted']}; background: transparent; border: none; border-radius: 7px;
                                   padding: 0; min-height: 22px; max-height: 22px; }}
             QPushButton#choice:hover {{ color: {t['text']}; }}
-            QPushButton#choice:checked {{ background: {t['accent']}; color: {t['on_accent']};
+            QPushButton#choice:checked {{ background: {chosen}; color: {on_chosen};
                                           font-weight: 600; }}
             QPushButton#language {{ color: {t['text']}; background: transparent; border: none; border-radius: 7px;
                                     padding: 0 22px 0 8px; min-height: 28px; max-height: 28px; }}
             QPushButton#language:hover {{ background: {t['hover']}; }}
             QPushButton#language:disabled {{ color: {dim}; background: transparent; }}
+            QPushButton#pause {{ color: {t['muted']}; background: transparent; border: none; border-radius: 7px;
+                                 padding: 0 0 0 26px; min-height: 28px; max-height: 28px; text-align: left; }}
+            QPushButton#pause:hover {{ background: {t['hover']}; }}
+            QPushButton#pause:checked {{ background: {PAUSED}; color: {ON_PAUSED}; font-weight: 600; }}
             QToolTip {{ background: {t['surface']}; color: {t['text']}; border: 1px solid {t['border']};
                         padding: 5px 8px; }}""")
         for symbol in (self.settings, self.hide_button):
             symbol.color, symbol.hover = t["muted"], t["hover"]
         for button in (self.lookup, self.translate, self.full_screen, self.region):
-            button.ensurePolished()
-            font = QFont(button.font())
-            font.setWeight(QFont.Weight.DemiBold)  # room for the bold text, so nothing moves when it is chosen
-            button.setFixedWidth(QFontMetrics(font).horizontalAdvance(button.text()) + 26)
+            button.setFixedWidth(self._bold_width(button, button.text()) + 26)
+        self.pause.setFixedWidth(self._bold_width(self.pause, "Paused") + 38)
+        self.pause.symbol_color = t["muted"] if config.is_enabled else ON_PAUSED
         translating = config.translate_enabled
         for symbol in (self.source, self.target):
             symbol.arrow_color = t["muted"] if translating else dim
         self.arrow.color = t["muted"] if translating else dim
         self.update()
+
+    @staticmethod
+    def _bold_width(button, text) -> int:
+        """Room for the bold text, so nothing moves when it is chosen."""
+        button.ensurePolished()
+        font = QFont(button.font())
+        font.setWeight(QFont.Weight.DemiBold)
+        return QFontMetrics(font).horizontalAdvance(text)
 
     def body(self) -> QRectF:
         return QRectF(self.rect()).adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
@@ -264,7 +310,8 @@ class _Tab(_TopWindow):
 
     def apply_theme(self):
         t = self.theme = resolve_theme(config.app_theme)
-        self.button.color = t["muted"]
+        self.button.color = t["muted"] if config.is_enabled else ON_PAUSED
+        self.button.setToolTip("Show the Moji bar" if config.is_enabled else "Moji is paused. Click to show the bar.")
         self.setStyleSheet(f"QToolTip {{ background: {t['surface']}; color: {t['text']}; "
                            f"border: 1px solid {t['border']}; padding: 5px 8px; font-family: {FONT}; }}")
         self.update()
@@ -276,7 +323,7 @@ class _Tab(_TopWindow):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(QColor(self.theme["border"]), 1))
-        painter.setBrush(QColor(self.theme["surface"]))
+        painter.setBrush(QColor(self.theme["surface"] if config.is_enabled else PAUSED))
         # its top corners are above the screen, so only the bottom ones are round
         painter.drawRoundedRect(QRectF(0.5, -10, self.width() - 1, self.height() + 9.5), 7, 7)
         painter.end()
@@ -304,6 +351,7 @@ class ControlBar(QObject):
         bar.region.clicked.connect(lambda: self._do(self._choose_area, True))
         bar.source.clicked.connect(lambda: self._open_languages(bar.source, SOURCE_LANGUAGES, "translate_source_lang"))
         bar.target.clicked.connect(lambda: self._open_languages(bar.target, TARGET_LANGUAGES, "translate_target_lang"))
+        bar.pause.clicked.connect(lambda: self._do(tray_icon.toggle_enabled_state))
         bar.settings.clicked.connect(lambda: self._do(tray_icon.show_settings))
         bar.hide_button.clicked.connect(self.toggle_hidden)
         self.tab.button.clicked.connect(self.toggle_hidden)
@@ -312,6 +360,7 @@ class ControlBar(QObject):
         controller.bar_requested.connect(self.toggle_hidden)
         controller.overlay_shown.connect(self._stay_in_front)
         tray_icon.scan_area_action_group.triggered.connect(self.refresh)  # after the tray's own reaction
+        tray_icon.paused_changed.connect(self.refresh)
         app = QGuiApplication.instance()
         app.primaryScreenChanged.connect(self._watch_screen)
         QGuiApplication.styleHints().colorSchemeChanged.connect(self.refresh)  # Theme: System
@@ -385,6 +434,8 @@ class ControlBar(QObject):
         self.refresh()
 
     def toggle_hidden(self):
+        if not config.control_bar_enabled:
+            return
         QToolTip.hideText()
         if self.menu:
             self.menu.close()
@@ -405,8 +456,19 @@ class ControlBar(QObject):
             button.setText(next((n for n, c in languages.items() if c == code), code))
             button.setEnabled(translating)
             button.setToolTip(name if translating else "Only for Translate. Lookup is always Japanese.")
+        bar.pause.setChecked(not config.is_enabled)
+        bar.pause.setText("Pause" if config.is_enabled else "Paused")
+        bar.pause.setToolTip("Stop reading the screen for now" if config.is_enabled
+                             else "Moji is paused. Click to continue.")
         bar.apply_theme()
         self.tab.apply_theme()
+        if not config.control_bar_enabled:
+            if self.menu:
+                self.menu.close()
+            bar.hide()
+            self.tab.hide()
+            self.controller.inplace.keep_clear = QRect()
+            return
         shown, other = (self.tab, bar) if config.control_bar_hidden else (bar, self.tab)
         other.hide()
         self._place()

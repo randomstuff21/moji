@@ -1,13 +1,12 @@
 """Translations stay while their text is on the screen, and disappear at once when it isn't.
 The screens are drawn here and the OCR and translator are pretended, so nothing real is read or sent."""
-import os
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import threading
 import time
 import unittest
 from types import SimpleNamespace as N
 from unittest import mock
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PyQt6.QtCore import QRectF

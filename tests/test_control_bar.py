@@ -1,14 +1,12 @@
 """The bar at the top of the screen, clicked like a user would. Nothing is saved, and no box is really drawn."""
-import os
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import sys
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
 from PyQt6.QtCore import QRect, Qt
-from PyQt6.QtGui import QActionGroup
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -17,6 +15,7 @@ from meikipop.gui import control_bar
 from meikipop.gui.control_bar import ControlBar
 from meikipop.gui.region_selector import RegionSelector
 from meikipop.gui.translate_overlay import TranslateController
+from meikipop.gui.tray import TrayIcon
 from meikipop.gui.ui_theme import APP_THEMES
 from meikipop.screenshot import screenmanager
 from meikipop.screenshot.screenmanager import ScreenManager
@@ -34,6 +33,7 @@ class TestControlBar(unittest.TestCase):
         for name, value in dict(translate_enabled=False, translate_area="1", translate_region="", scan_region="1",
                                 translate_source_lang="ja", translate_target_lang="en", app_theme="Dark",
                                 translate_engine=MicrosoftFree.NAME, control_bar_hidden=False,
+                                control_bar_enabled=True, is_enabled=True,
                                 translate_display="inplace").items():
             self.patch(mock.patch.object(config, name, value))
         self.save = self.patch(mock.patch.object(config, "save"))
@@ -45,7 +45,10 @@ class TestControlBar(unittest.TestCase):
         self.worker.effective_engine.return_value = MicrosoftFree.NAME
         self.controller = TranslateController(self.worker, mock.Mock())
         self.screens = ScreenManager(SimpleNamespace(), SimpleNamespace())
-        self.tray = mock.Mock(scan_area_action_group=QActionGroup(None))
+        ocr = mock.Mock(available_providers={})
+        with mock.patch.object(TrayIcon, "prevent_ghost_icon_on_win"):
+            self.tray = TrayIcon(self.screens, ocr, mock.Mock(), mock.Mock(), mock.Mock(), self.controller)
+        self.patch(mock.patch.object(self.tray, "show_settings"))
         self.control = ControlBar(self.controller, self.screens, self.tray)
         self.bar = self.control.bar
         self.addCleanup(self.close)
@@ -60,6 +63,7 @@ class TestControlBar(unittest.TestCase):
         self.bar.hide()
         self.control.tab.hide()
         self.controller.hide_all()
+        self.tray.hide()
 
     def click(self, button):
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
@@ -92,7 +96,7 @@ class TestControlBar(unittest.TestCase):
     def test_each_mode_has_its_own_area(self):
         self.click(self.bar.region)
         self.assertEqual((self.screens.scan_area, config.scan_region, config.translate_area), ("region", "region", "1"))
-        self.tray.update_scan_area_check.assert_called()
+        self.assertTrue(self.tray.scan_area_actions[0].isChecked())
         self.click(self.bar.translate)
         self.assertEqual(self.chosen(), ["Translate", "Full Screen"])
         self.click(self.bar.region)
@@ -151,14 +155,81 @@ class TestControlBar(unittest.TestCase):
         self.click(self.bar.settings)
         self.tray.show_settings.assert_called_once_with()
 
+    def visible(self):
+        return self.bar.isVisible(), self.control.tab.isVisible()
+
+    def color(self, widget, x, y):
+        image = widget.grab().toImage()
+        ratio = image.devicePixelRatio()
+        return image.pixelColor(int(x * ratio), int(y * ratio)).name().upper()
+
+    def turn(self, on):
+        config.control_bar_enabled = on
+        self.controller.reapply_settings()  # what Save in Settings does
+
+    def test_turned_off_nothing_is_left(self):
+        for hidden, shown in ((False, (True, False)), (True, (False, True))):
+            config.control_bar_hidden = hidden
+            self.turn(True)
+            self.assertEqual(self.visible(), shown)
+            self.turn(False)
+            self.assertEqual(self.visible(), (False, False))
+            self.assertTrue(self.controller.inplace.keep_clear.isNull())
+            self.assertFalse(self.control.is_under_mouse())
+            self.controller.bar_requested.emit()  # the hotkey must not bring it back
+            self.assertEqual((self.visible(), config.control_bar_hidden), ((False, False), hidden))
+
+    def test_the_tray_does_everything_while_the_bar_is_off(self):
+        self.turn(False)
+        self.assertTrue(self.tray.isVisible())
+        self.tray.translate_action.trigger()
+        self.assertTrue(config.translate_enabled)
+        self.controller._last_hotkey_time = 0
+        self.tray.translate_action.trigger()
+        self.assertFalse(config.translate_enabled)
+        self.tray.enable_action.trigger()
+        self.assertFalse(config.is_enabled)
+        self.tray.enable_action.trigger()
+        self.assertTrue(config.is_enabled)
+        self.tray.scan_area_actions[0].trigger()
+        self.assertEqual(self.screens.scan_area, "region")
+        self.assertEqual(self.visible(), (False, False))
+
+    def test_off_at_startup(self):
+        config.control_bar_enabled = False
+        control = ControlBar(self.controller, self.screens, self.tray)
+        self.assertEqual((control.bar.isVisible(), control.tab.isVisible()), (False, False))
+
+    def test_pause_button(self):
+        self.assertEqual((self.bar.pause.text(), self.bar.pause.isChecked()), ("Pause", False))
+        place = self.control.area()
+        self.click(self.bar.pause)
+        self.assertFalse(config.is_enabled)
+        self.assertTrue(self.tray.enable_action.isChecked())
+        self.assertEqual((self.bar.pause.text(), self.bar.pause.isChecked()), ("Paused", True))
+        self.assertEqual(self.control.area(), place)  # nothing jumps away from under the mouse
+        corner = self.bar.pause.geometry().topLeft()
+        self.assertEqual(self.color(self.bar, corner.x() + 8, corner.y() + 5), control_bar.PAUSED)
+        chosen = self.bar.lookup.mapTo(self.bar, self.bar.lookup.rect().topLeft())
+        self.assertNotEqual(self.color(self.bar, chosen.x() + 8, chosen.y() + 3), APP_THEMES["Dark"]["accent"])
+        self.click(self.bar.pause)
+        self.assertTrue(config.is_enabled)
+        self.assertEqual(self.bar.pause.text(), "Pause")
+        self.assertEqual(self.color(self.bar, chosen.x() + 8, chosen.y() + 3), APP_THEMES["Dark"]["accent"])
+
+    def test_pausing_from_the_tray_shows_on_the_bar_and_the_tab(self):
+        self.tray.toggle_enabled_state()  # a click on the tray icon
+        self.assertEqual(self.bar.pause.text(), "Paused")
+        self.click(self.bar.hide_button)
+        self.assertEqual(self.color(self.control.tab, 8, 6), control_bar.PAUSED)
+        self.tray.toggle_enabled_state()
+        self.assertEqual(self.color(self.control.tab, 8, 6), APP_THEMES["Dark"]["surface"])
+
     def test_every_theme(self):
         for theme in APP_THEMES:
             config.app_theme = theme
             self.control.refresh()
-            image = self.bar.grab().toImage()
-            ratio = image.devicePixelRatio()
-            color = image.pixelColor(int(self.bar.width() / 2 * ratio), int(14 * ratio)).name()
-            self.assertEqual(color.upper(), APP_THEMES[theme]["surface"].upper())
+            self.assertEqual(self.color(self.bar, self.bar.width() / 2, 14), APP_THEMES[theme]["surface"].upper())
 
     def test_is_centered_at_the_top(self):
         area, screen = self.control.area(), QApplication.primaryScreen().availableGeometry()

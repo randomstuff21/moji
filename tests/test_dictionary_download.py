@@ -1,8 +1,9 @@
 """The dictionary download. Uses temporary folders and a small web server on this PC, never the internet."""
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import functools
 import hashlib
 import http.server
-import os
 import pickle
 import tempfile
 import threading
@@ -10,8 +11,6 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from meikipop.config.config import config
 from meikipop.dictionary import customdict

@@ -1,3 +1,5 @@
+import tests  # first: a temporary settings folder, and hands off the mouse
+
 import threading
 import time
 import unittest
