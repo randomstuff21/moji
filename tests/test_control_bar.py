@@ -217,6 +217,22 @@ class TestControlBar(unittest.TestCase):
         self.assertEqual(self.bar.pause.text(), "Pause")
         self.assertEqual(self.color(self.bar, chosen.x() + 8, chosen.y() + 3), APP_THEMES["Dark"]["accent"])
 
+    def test_pausing_removes_the_translations(self):
+        self.click(self.bar.translate)
+        area = {"left": 0, "top": 0, "width": 800, "height": 600}
+        blocks = [TranslatedBlock("字", "Hi", 0.1, 0.5, 0.1, 0.1)]
+        self.controller._on_result(area, blocks)
+        self.assertTrue(self.controller.inplace.isVisible())
+        self.worker.reset.reset_mock()
+        self.click(self.bar.pause)
+        self.assertFalse(self.controller.inplace.isVisible())
+        self.controller._on_result(area, blocks)  # was already on its way
+        self.assertFalse(self.controller.inplace.isVisible())
+        self.click(self.bar.pause)
+        self.assertEqual(self.worker.reset.call_count, 2)  # reads and translates again
+        self.controller._on_result(area, blocks)
+        self.assertTrue(self.controller.inplace.isVisible())
+
     def test_pausing_from_the_tray_shows_on_the_bar_and_the_tab(self):
         self.tray.toggle_enabled_state()  # a click on the tray icon
         self.assertEqual(self.bar.pause.text(), "Paused")

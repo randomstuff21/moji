@@ -161,6 +161,8 @@ class TrayIcon(QSystemTrayIcon):
         else:
             # App is inactive/paused
             self.setIcon(self.icon_inactive)
+        if self.translate_controller:
+            self.translate_controller.pause_changed()
         self.paused_changed.emit()
 
     def update_scan_area_check(self):

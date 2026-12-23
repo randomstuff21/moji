@@ -396,7 +396,7 @@ class TranslateController(QObject):
         return config.translate_area == "region" and config.translate_display == "box"
 
     def _on_result(self, area, blocks):
-        if not config.translate_enabled or not blocks:
+        if not config.translate_enabled or not config.is_enabled or not blocks:
             self.hide_all()
             return
         shown, other = (self.box, self.inplace) if self._use_box() else (self.inplace, self.box)
@@ -546,6 +546,12 @@ class TranslateController(QObject):
             self.shared_state.screenshot_trigger_event.set()
         self.state_changed.emit()
         return allowed
+
+    def pause_changed(self):
+        """Nobody follows the text while Moji is paused, so no translation may stay. Afterwards it starts afresh."""
+        self.worker.reset()
+        if not config.is_enabled:
+            self.hide_all()
 
     def language_changed(self):
         """Translate what is on the screen again, in the new language."""
