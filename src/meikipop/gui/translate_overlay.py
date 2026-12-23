@@ -70,33 +70,69 @@ class InPlaceOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.blocks = []
         self.placed = []  # Blend In style: where and how large each translation is drawn
+        self.boxes = []   # Solid Box style: (block, font size, rect)
         self.scale = 1.0
+        self._style = None  # the font the translations were placed with
         self._capture_hidden = False
 
     def show_blocks(self, area: dict, blocks: list):
         self.blocks = blocks
         geo = physical_to_logical(area)
-        if self.geometry() != geo:
+        scale = geo.width() / max(area["width"], 1)
+        style = (blend.overlay_font().toString(), config.translate_font_size)
+        if self.geometry() != geo or self.scale != scale or self._style != style:
             self.setGeometry(geo)
-        self.scale = geo.width() / max(area["width"], 1)
-        blended = [b for b in blocks if b.look and b.translated and not b.translated.startswith("⚠")]
-        self.placed = blend.arrange(blended, self.scale, self._base_font(), QRectF(0, 0, geo.width(), geo.height()))
+            self.placed, self.boxes = [], []  # nothing is where it was
+        self.scale, self._style = scale, style
+        real = [b for b in blocks if b.translated and not b.translated.startswith("⚠")]
+        self.placed = blend.arrange([b for b in real if b.look], self.scale, blend.overlay_font(),
+                                    QRectF(0, 0, geo.width(), geo.height()), self.placed)
+        for item in self.placed:
+            item.block.font_px = item.font_px
+            item.block.drawn = blend.covered_area(item, self.scale)
+        self._arrange_boxes([b for b in real if not b.look])
         self.show()
         if not self._capture_hidden:
             hide_from_screen_capture(self)
             self._capture_hidden = True
         self.update()
 
-    @staticmethod
-    def _base_font():
-        return QFont(config.font_family) if config.font_family else QFont()
+    def _arrange_boxes(self, blocks):
+        """Solid Box style: similar texts get the same font size, and what is already shown stays as it is."""
+        kept = {id(b): (b, size, rect) for b, size, rect in self.boxes}
+        pad, W, H, base = 3, self.width(), self.height(), blend.overlay_font()
 
-    def _fit_font(self, text, rect: QRectF, base: QFont, max_w: float):
-        """Pick a legible, consistent font size; widen short boxes slightly before shrinking text."""
-        size = config.translate_font_size
+        def put(b, largest):
+            rect = QRectF(b.x * W - pad, b.y * H - pad, max(b.w * W, 40) + 2 * pad, b.h * H + 2 * pad)
+            font, fitted = self._fit_font(b.translated, rect.adjusted(pad, pad, -pad, -pad), base,
+                                          max(W - 2 * pad, 40), largest, 1.0 if b.tight else 1.35)
+            kept[id(b)] = b, font.pixelSize(), rect.united(fitted.adjusted(-pad, -pad, pad, pad))
+
+        def alike(a, b):
+            return max(a.size, b.size) <= 1.2 * max(min(a.size, b.size), 1)
+        new = [b for b in blocks if id(b) not in kept]
+        for b in new:
+            if id(b) in kept:
+                continue
+            shown = [o.font_px for o in blocks if o.font_px and alike(o, b)]
+            group = [o for o in new if id(o) not in kept and alike(o, b)]
+            size = b.font_px or min(shown, default=0) or config.translate_font_size
+            for o in group:
+                put(o, size)
+            if not shown and len(group) > 1:
+                size = max(min(kept[id(o)][1] for o in group), round(size * blend.GROUP_SHRINK_TO))
+                for o in group:
+                    put(o, size)
+        self.boxes = [kept[id(b)] for b in blocks]
+        for b, size, rect in self.boxes:
+            b.font_px = size
+            b.drawn = b.drawn or tuple(int(v / self.scale) for v in rect.getCoords())
+
+    def _fit_font(self, text, rect: QRectF, base: QFont, max_w: float, largest: int, widen: float):
+        """Pick a legible font size; widen short boxes slightly before shrinking text."""
+        size = largest
         font = QFont(base)
-        # Keep the overlay size consistent across nearby labels by letting short boxes widen a little
-        target_w = min(max(rect.width(), rect.width() * 1.35), max_w)
+        target_w = min(rect.width() * widen, max_w)
         probe_rect = QRectF(rect.x(), rect.y(), target_w, rect.height())
         while size > MIN_FONT_PX:
             font.setPixelSize(size)
@@ -120,8 +156,8 @@ class InPlaceOverlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         bg, fg, accent = _theme_colors(opaque=True)
-        base = self._base_font()
-        W, H = self.width(), self.height()
+        base = blend.overlay_font()
+        W = self.width()
         pad = 3
         option = QTextOption()
         option.setWrapMode(QTextOption.WrapMode.WordWrap)
@@ -144,18 +180,14 @@ class InPlaceOverlay(QWidget):
             blend.paint_cover(painter, item, self.scale)
         for item in self.placed:  # after all covers, so no cover can hide a translation
             blend.paint_text(painter, item, base)
-        for b in self.blocks:
-            if b.look or not b.translated or b.translated.startswith("⚠"):
-                continue
-            orig_rect = QRectF(b.x * W - pad, b.y * H - pad, max(b.w * W, 40) + 2 * pad, b.h * H + 2 * pad)
-            inner = orig_rect.adjusted(pad, pad, -pad, -pad)
-            font, fitted = self._fit_font(b.translated, inner, base, max(W - 2 * pad, 40))
-            rect = orig_rect.united(fitted.adjusted(-pad, -pad, pad, pad))
+        for b, size, rect in self.boxes:
+            font = QFont(base)
+            font.setPixelSize(size)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(bg)
             painter.drawRoundedRect(rect, 4, 4)
             painter.setFont(font)
-            painter.setPen(fg if not b.translated.startswith("⚠") else QColor("#FF8080"))
+            painter.setPen(fg)
             align = Qt.AlignmentFlag.AlignCenter if ("\n" not in b.translated and len(b.translated) <= 28) \
                 else (Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
             text_opt = QTextOption(option)
@@ -190,7 +222,7 @@ class BoxOverlay(QWidget):
             f"background-color: rgba({bg.red()},{bg.green()},{bg.blue()},{bg.alpha()});"
             f"border-radius: 6px; border: 1px solid {accent.name()};")
         self.label.setStyleSheet("border: none; background: transparent;")
-        font = QFont(config.font_family) if config.font_family else QFont()
+        font = blend.overlay_font()
         font.setPixelSize(config.translate_font_size)
         self.label.setFont(font)
 

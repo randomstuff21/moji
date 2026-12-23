@@ -4,13 +4,18 @@
 translate/look.py has already found the colors, size, alignment and empty space. This file picks the
 font size and line breaks, covers the original text and writes the translation on top.
 """
+import time
 from dataclasses import dataclass
 
 from PyQt6.QtCore import Qt, QPointF, QRectF
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QTextOption
 
+from meikipop.config.config import config
+
 SMALLEST = 11        # never smaller than this, in pixels
 SHRINK_TO = 0.6      # and never below this part of the original's size
+SETTLE_SIZE = 2.5    # seconds in which the size of a menu may still change, while its translations are coming in
+GROUP_SHRINK_TO = 0.75  # one long text can't make a whole menu smaller than this
 ALIGN = {"left": Qt.AlignmentFlag.AlignLeft, "center": Qt.AlignmentFlag.AlignHCenter,
          "right": Qt.AlignmentFlag.AlignRight}
 
@@ -22,6 +27,15 @@ class Placed:
     font_px: int
     rect: QRectF        # where the translation goes
     fits: bool          # False: it is longer than the empty space, so it needs its own background
+    block: object = None
+
+
+def overlay_font() -> QFont:
+    """The one font for everything that translate mode shows."""
+    font = QFont(config.font_family) if config.font_family else QFont()
+    font.setStyleHint(QFont.StyleHint.SansSerif)
+    font.setWeight(QFont.Weight.Normal)
+    return font
 
 
 def _rect(edges, scale):
@@ -53,8 +67,9 @@ def _place(box: QRectF, room: QRectF, align: str, w: float, h: float, many_lines
     return QRectF(x, y, w, h)
 
 
-def fit(text: str, look, scale: float, base: QFont, others=()) -> Placed:
-    """Largest font, up to the original's size, that fits. A single line stays a single line if it can."""
+def fit(text: str, look, scale: float, base: QFont, others=(), largest=0) -> Placed:
+    """Largest font, up to the original's size, that fits. A single line stays a single line if it can.
+    `largest` is the size that similar texts already have."""
     box = _rect(look.box, scale)
     room = _keep_clear(_rect(look.room, scale).united(box), box, others)
     # Keep the side that the original lines up on, so lists and columns stay straight
@@ -65,6 +80,8 @@ def fit(text: str, look, scale: float, base: QFont, others=()) -> Placed:
     full = max(SMALLEST, round(look.size * scale))
     smallest = min(full, max(SMALLEST, round(full * SHRINK_TO)))
     sizes = sorted({max(smallest, round(full * (1 - i * 0.05))) for i in range(9)}, reverse=True)
+    if largest:
+        sizes = [largest] + [px for px in sizes if px < largest]
     font = QFont(base)
     single = len(look.lines) == 1 and not look.vertical
     flags = int(Qt.TextFlag.TextWordWrap)
@@ -90,46 +107,112 @@ def fit(text: str, look, scale: float, base: QFont, others=()) -> Placed:
                 if need.height() <= height and need.width() <= width + 1:
                     return Placed(text, look, px, _place(box, room, look.align, min(need.width() + 2, room.width()),
                                                          need.height(), True), True)
+    font.setPixelSize(sizes[-1])
     need = QFontMetricsF(font).boundingRect(QRectF(0, 0, room.width(), 10000), flags, text)
     return Placed(text, look, sizes[-1], _place(box, room, look.align, max(need.width() + 2, 1), need.height(), True),
                   False)
 
 
-def arrange(blocks, scale: float, base: QFont, bounds: QRectF):
-    """Place every translation, so that none covers another one or text that isn't translated yet."""
+def _alike(a, b):
+    """Whether two texts should have the same size: the same style, and in one list, menu or row."""
+    if abs(a.size - b.size) > 0.02 * a.size or a.color != b.color or a.vertical != b.vertical:
+        return False
+    x, y, slack = a.box, b.box, a.size * 0.6
+    beside = abs(x[1] + x[3] - y[1] - y[3]) / 2 <= slack
+    gap = max(x[1] - y[3], y[1] - x[3], 0)
+    in_line = min(abs(x[0] - y[0]), abs(x[2] - y[2]), abs(x[0] + x[2] - y[0] - y[2]) / 2) <= slack
+    return beside or in_line and gap < 6 * a.size
+
+
+def _groups(blocks):
+    groups = []
+    for b in blocks:
+        joined = [g for g in groups if any(_alike(b.look, o.look) for o in g)]
+        groups = [g for g in groups if all(g is not j for j in joined)] + [[b] + [o for g in joined for o in g]]
+    return groups
+
+
+def arrange(blocks, scale: float, base: QFont, bounds: QRectF, before=()):
+    """Place every translation, so that none covers another one or text that isn't translated yet.
+    `before` is the last result: what was placed then stays exactly as it is, unless its look changed."""
+    kept = {id(p.block): p for p in before}
+    placed = {id(b): kept[id(b)] for b in blocks if id(b) in kept}
+    if len(placed) == len(blocks):
+        return [placed[id(b)] for b in blocks]
     originals = [(b, _rect(b.look.box, scale)) for b in blocks]
-    placed = []
-    for block, box in originals:
-        others = [o for b, o in originals if b is not block] + [p.rect for p in placed]
-        item = fit(block.translated, block.look, scale, base, others)
+
+    def put(block, largest=0):
+        others = [o for b, o in originals if b is not block] + \
+                 [p.rect for key, p in placed.items() if key != id(block)]
+        item = fit(block.translated, block.look, scale, base, others, largest)
+        item.block = block
         if not item.fits:  # keep it on the screen at least
             item.rect.moveTop(max(bounds.top(), min(item.rect.top(), bounds.bottom() - item.rect.height())))
-        placed.append(item)
-    _line_up(placed)
-    return placed
+        placed[id(block)] = item
+
+    new = []
+    now = time.perf_counter()
+    for group in _groups(blocks):
+        waiting = [b for b in group if id(b) not in placed]
+        if not waiting:
+            continue
+        # On the screen already: these don't change any more, unless they have only just appeared
+        fixed = [b.font_px for b in group if b.font_px and now - b.shown_at > SETTLE_SIZE]
+        if not fixed:
+            waiting = group
+        new += waiting
+        # Until then a size may only go down, so that it settles without jumping back and forth
+        size = min(fixed or [b.font_px for b in group if b.font_px], default=0)
+        for block in waiting:
+            put(block, (block.font_px or size) if fixed else size)
+        if not fixed and len(waiting) > 1:
+            # One size for all of them. A text with very little space may be smaller, but doesn't shrink the rest.
+            full = max(SMALLEST, round(waiting[0].look.size * scale))
+            full = min(full, size or full)
+            size = min(full, max(min(placed[id(b)].font_px for b in waiting), round(full * GROUP_SHRINK_TO)))
+            for block in waiting:
+                if placed[id(block)].font_px != size:
+                    put(block, size)
+    for block in new:
+        block.shown_at = block.shown_at or now
+    _line_up([placed[id(b)] for b in new], [p for p in placed.values() if all(p.block is not b for b in new)])
+    return [placed[id(b)] for b in blocks]
 
 
-def _line_up(placed):
-    """OCR boxes are a pixel or two off. Put texts that clearly share a row or a left edge exactly in line."""
+def _line_up(placed, fixed=()):
+    """OCR boxes are a pixel or two off. Put texts that clearly share a row or a left edge exactly in line.
+    `fixed` ones stay where they are, and the others follow them."""
     for row in (True, False):
-        left_over = [p for p in placed if p.fits and (len(p.look.lines) == 1 if row else p.look.align == "left")]
+        def usable(p):
+            return p.fits and (len(p.look.lines) == 1 if row else p.look.align == "left")
+
+        def middle(p):
+            return p.rect.center().y() if row else p.rect.left()
+        left_over = [p for p in placed if usable(p)]
         while left_over:
             first = left_over.pop(0)
-            def middle(p):
-                return p.rect.center().y() if row else p.rect.left()
             limit = max(2.0, first.font_px * 0.2)
-            group = [first] + [p for p in left_over if abs(middle(p) - middle(first)) <= limit
-                               and abs(p.font_px - first.font_px) <= max(1, first.font_px * 0.1)]
+
+            def near(p):
+                return abs(middle(p) - middle(first)) <= limit and \
+                    abs(p.font_px - first.font_px) <= max(1, first.font_px * 0.1)
+            group = [first] + [p for p in left_over if near(p)]
             left_over = [p for p in left_over if all(p is not g for g in group)]
-            if len(group) > 1:
-                target = sorted(middle(p) for p in group)[len(group) // 2]
-                size = min(p.font_px for p in group)
+            leaders = [middle(p) for p in fixed if usable(p) and near(p)] or \
+                ([middle(p) for p in group] if len(group) > 1 else [])
+            if leaders:
+                target = sorted(leaders)[len(leaders) // 2]
                 for p in group:
-                    if row:
-                        p.rect.translate(0, target - middle(p))
-                        p.font_px = size
-                    else:
-                        p.rect.translate(target - middle(p), 0)
+                    p.rect.translate(*((0, target - middle(p)) if row else (target - middle(p), 0)))
+
+
+def covered_area(item: Placed, scale: float):
+    """Everything the translation and its cover touch, in screenshot pixels."""
+    pad = item.look.pad
+    x0, y0, x1, y1 = item.look.box
+    r = item.rect.adjusted(-3, -1, 3, 1)
+    return (int(min(x0 - pad, r.left() / scale)), int(min(y0 - pad, r.top() / scale)),
+            int(max(x1 + pad, r.right() / scale)) + 1, int(max(y1 + pad, r.bottom() / scale)) + 1)
 
 
 def paint_cover(painter, item: Placed, scale: float):
@@ -142,8 +225,8 @@ def paint_cover(painter, item: Placed, scale: float):
         painter.drawImage(_rect((*look.patch_at, look.patch_at[0] + w, look.patch_at[1] + h), scale), image)
     else:
         painter.setBrush(QColor(*look.background))
-        for x0, y0, x1, y1 in look.lines:
-            painter.drawRect(_rect((x0 - look.pad, y0 - look.pad, x1 + look.pad, y1 + look.pad), scale))
+        for rect in look.covers:
+            painter.drawRect(_rect(rect, scale))
     if not item.fits:
         color = QColor(*look.background)
         color.setAlpha(255 if look.patch is None else 215)

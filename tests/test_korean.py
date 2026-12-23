@@ -17,6 +17,7 @@ from meikipop.ocr.providers.screenai.provider import ScreenAiOcr
 from meikipop.translate import engines, offline, worker as worker_module
 from meikipop.translate.worker import TranslateWorker, _clean, _has_source_text
 
+BLACK = b"\0" * 4_000_000  # an empty screenshot
 KOREAN, MIXED = ("재료가", "부족합니다."), ("Press", "Start", "버튼을", "눌러")
 
 
@@ -149,12 +150,12 @@ class TestWorker(KoreanCase):
         self.worker.signals.notice.connect(self.notices.append)
 
     def scan(self, times=1):
-        shot = N(raw=b"\0" * 400, bgra=b"\0" * 400, size=(10, 10), width=10, height=10)
+        shot = N(raw=BLACK, bgra=BLACK, size=(1000, 1000), width=1000, height=1000)
         with mock.patch.object(worker_module.mss, "mss") as mss, \
-                mock.patch.object(worker_module, "MIN_REQUEST_GAP", 0):
+                mock.patch.object(worker_module, "SETTLE", 0):
             mss.return_value.__enter__.return_value.grab.return_value = shot
             for _ in range(times):
-                self.worker._tick({"left": 0, "top": 0, "width": 10, "height": 10})
+                self.worker._tick({"left": 0, "top": 0, "width": 1000, "height": 1000})
 
     def test_korean_reaches_the_translator_with_spaces(self):
         config.translate_engine, before = engines.MicrosoftFree.NAME, config.translate_engine

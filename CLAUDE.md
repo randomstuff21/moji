@@ -88,10 +88,13 @@ ScreenManager -> ocr_queue -> OcrProcessor -> hit_scan_queue -> HitScanner -> lo
 While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` skip their work. Turning it off must set `screenshot_trigger_event` to restart lookups (see `TranslateController._after_change`).
 
 - `translate/worker.py` runs its own screenshot, OCR and translate loop. It shares the OCR backend with lookup, so every `scan()` call must hold `ocr_processor.ocr_lock`.
-- It translates only new, settled text: a block must read the same on two scans in a row, small OCR differences are ignored, and changed numbers are swapped into the existing translation.
+- Three things run side by side. **Watching** (about 15 looks a second) compares the pixels behind each translation (`translate/watch.py`), and is the only thread that changes `blocks` and `hidden`. **Reading** is the OCR. **Translating** gets only new, settled text.
+- The pixels decide whether text is still there, never the OCR: a missed or misread scan must not remove or change a translation. Letters that are gone hide it at the next look. Text that moved or comes back gets it again without OCR or translation.
+- Nothing slow may run in the watching thread, or old translations stay visible longer. Unit tests without threads call `_tick`, which then does everything itself.
+- Numbers that change (a countdown) are swapped into the existing translation.
 - `TranslateWorker.effective_engine()` can override the user's chosen engine.
 - Results reach the GUI through Qt signals to `TranslateController` (`gui/translate_overlay.py`), which owns the overlays, mode switching and global hotkeys (Windows only).
-- `config.translate_style` is `blend` (default) or `solid`. For `blend`, the worker finds each text's colors, size, alignment and free space in the screenshot (`translate/look.py`, screenshot pixels), and `gui/blend.py` places and draws the translation. `look.refresh` returns the same object when nothing visibly changed: that is what prevents flicker.
+- `config.translate_style` is `blend` (default) or `solid`. For `blend`, the worker finds each text's colors, size, alignment and free space in the screenshot (`translate/look.py`, screenshot pixels), and `gui/blend.py` places and draws the translation. Similar texts get one size and color (`look.match_styles`) and one font size per menu (`blend.arrange`). Once shown, a style stays. Blocks and looks are replaced, not changed: the overlay only places objects it hasn't seen before.
 - The offline translator also gets the last few lines and nearby text as context (`describe_context` in `translate/offline.py`). Online engines must never receive it.
 - Engines live in `translate/engines.py` and are registered in `ENGINES`. The exception type sets the retry: `RateLimited` backs off for longer each time, `ModelNotReady` retries in 2 s, any other `TranslationError` pauses 10 s.
 - Error blocks start with `⚠`. The worker and overlay rely on that prefix to recognize errors.

@@ -13,6 +13,7 @@ from typing import List, Optional
 from PIL import Image
 from .chrome_screen_ai_pb2 import VisualAnnotation
 
+from meikipop.config.config import config
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
 from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted
 from meikipop.utils.download import download_file
@@ -76,6 +77,19 @@ def suppress_output():
         os.close(original_stdout)
         os.close(original_stderr)
         os.close(devnull)
+
+
+
+def _to_box(r, img_w, img_h) -> BoundingBox:
+    x, y, width, height = r.x, r.y, r.width, r.height
+    # Very short text sometimes comes with a box that is turned around its corner by 90 degrees. Translations are
+    # drawn exactly on the text, so they need the real place. Lookup mode works with the boxes as they always were.
+    angle = getattr(r, "angle", 0) or 0
+    if config.translate_enabled and 45 < abs(angle) < 135:
+        x, y = (r.x, r.y - r.width) if angle < 0 else (r.x - r.height, r.y)
+        width, height = r.height, r.width
+    return BoundingBox(center_x=(x + width / 2) / img_w, center_y=(y + height / 2) / img_h,
+                       width=width / img_w, height=height / img_h)
 
 
 class ScreenAiOcr(OcrProvider):
@@ -235,13 +249,7 @@ class ScreenAiOcr(OcrProvider):
             if not is_wanted(line_text):
                 continue
             with_spaces = is_korean(line_text)
-            r = line_box.bounding_box
-            line_bbox = BoundingBox(
-                center_x=(r.x + r.width / 2) / img_w,
-                center_y=(r.y + r.height / 2) / img_h,
-                width=r.width / img_w,
-                height=r.height / img_h
-            )
+            line_bbox = _to_box(line_box.bounding_box, img_w, img_h)
 
             is_vertical = (line_box.direction == 3)  # DIRECTION_TOP_TO_BOTTOM
 
@@ -252,13 +260,7 @@ class ScreenAiOcr(OcrProvider):
                 for n, symbol in enumerate(word_box.symbols, start=1):
                     # The space belongs to the word's last letter, so the words still add up to the full text
                     text = symbol.utf8_string + (' ' if space and n == len(word_box.symbols) else '')
-                    wr = symbol.bounding_box
-                    w_bbox = BoundingBox(
-                        center_x=(wr.x + wr.width / 2) / img_w,
-                        center_y=(wr.y + wr.height / 2) / img_h,
-                        width=wr.width / img_w,
-                        height=wr.height / img_h
-                    )
+                    w_bbox = _to_box(symbol.bounding_box, img_w, img_h)
                     words_in_line.append(Word(
                         text=text,
                         separator='',

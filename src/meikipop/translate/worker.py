@@ -1,18 +1,24 @@
 # meikipop/translate/worker.py
-"""Background loop for translate mode.
+"""Background loop for translate mode. Three things run side by side, so that none waits for another:
 
-Every few hundred milliseconds it screenshots the translate area (a dragged region or a
-whole screen). When the picture changes it runs OCR, works out which bits of text are new
-(ignoring small OCR jitter), translates only those, and sends the result to the overlay.
+  - Watching (this thread, about 15 times a second): takes a screenshot and compares what is behind each
+    translation. Text that is covered, moved or replaced loses its translation at once. Text that comes back or
+    only moved gets it back, without reading or translating again. Only this thread changes `blocks` and `hidden`.
+  - Reading: when the picture changed, the OCR reads it and _merge() works out which text is new.
+  - Translating: only new text is translated, and each translation is shown as soon as it is ready.
 """
 import difflib
+import itertools
 import logging
+import queue
 import re
 import threading
 import time
 import unicodedata
+import weakref
 from collections import OrderedDict, deque
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -25,7 +31,7 @@ from meikipop.translate.engines import ENGINES, get_engine, TranslationError, Ra
 from meikipop.dictionary.lookup import normalize_long_vowels
 from meikipop.gui.ui_theme import display_name
 from meikipop.ocr.ocr import DEFAULT_PROVIDER
-from meikipop.translate.look import refresh, set_alignment, text_lines
+from meikipop.translate import look as looks, watch
 from meikipop.translate.offline import describe_context, detect_language
 from meikipop.utils.logger import CONSOLE_ONLY
 
@@ -41,7 +47,16 @@ MAX_JITTER = 0.15  # up to 15% of characters (at least 1) may differ and still c
 CACHE_SIZE = 500
 RECENT_LINES = 4           # earlier lines that the offline translator gets as context
 NEARBY_TEXTS = 6
-MIN_REQUEST_GAP = 1.5      # seconds between two translation requests, at most
+MIN_REQUEST_GAP = 1.5      # seconds between two requests to an online translator, at most
+WATCH_EVERY = 0.045        # seconds between two looks at the screen while translations are shown (plus the work)
+IDLE_EVERY = 0.2           # the same while there are none
+SETTLE = 0.35              # text must stay the same for this long before it is translated (typewriter text)
+CALM_SHARE = 0.015         # less of the picture than this changes between two looks: nothing is moving
+FOLLOW_AFTER = 0.3         # look for moved text after this long, even if something else keeps moving (a video)
+REMEMBER = 12              # seconds to remember hidden text, which may only be covered by a menu
+PARTLY_FOR = 2.0           # seconds a translation may stay while a few of its characters change (a countdown)
+SEARCH_TIME = 0.04         # seconds to spend on finding moved text before looking at the screen again
+OFFLINE_AT_ONCE = 8        # texts given to the offline translator together, so vanished text isn't waited for
 BACKOFF_START = 30         # first pause after a "too many requests" answer, doubling up to BACKOFF_MAX
 BACKOFF_MAX = 300
 JOINED = r'\u3040-\u30ff\u3400-\u9fff\uff00-\uffef'  # Japanese and Chinese, written without spaces
@@ -57,6 +72,81 @@ class TranslatedBlock:
     w: float
     h: float
     look: object = None  # a look.Look, only for the "Blend In" style
+    # What the worker needs to follow the text on the screen. Positions are in screenshot pixels.
+    lines: list = field(default_factory=list, repr=False)
+    size: float = 0.0           # height of a character
+    vertical: bool = False
+    watched: object = field(default=None, repr=False)   # a watch.Watched
+    read_at: float = 0.0        # when the screenshot it was read from was taken
+    settled: bool = False       # not being typed or changed any more, so it may be translated
+    nearby: object = field(default=None, repr=False)    # (rect, pixels) where more of it would appear
+    uid: int = field(default_factory=itertools.count(1).__next__)  # stays the same in copies of the block
+    replaces: tuple = ()        # uids of blocks that are shown until this one is translated
+    busy_since: list = field(default_factory=list, repr=False)  # times when the background moved
+    partly_since: float = 0.0
+    unsure_since: float = 0.0
+    hidden_since: float = 0.0
+    last_hidden: float = 0.0
+    searches: int = 0           # how often it was looked for elsewhere since it was hidden
+    hides: int = 0              # how often it was hidden lately: a restless text has to calm down first
+    failed: bool = False        # the translator had no answer
+    tight: bool = False         # keep the translation within the original's box, because something is next to it
+    looked_at: float = 0.0
+    outdated: bool = False      # its background changed, so the look must be read again
+    around: object = field(default=None, repr=False)    # pixels of the empty space that the translation uses
+    drawn: object = None        # set by the overlay: the area it really covers, as (left, top, right, bottom)
+    font_px: int = 0            # set by the overlay: stays the same as long as the text is there
+    shown_at: float = 0.0       # set by the overlay: when it was drawn for the first time
+
+    @property
+    def shown(self):
+        return bool(self.translated) and not self.hidden_since
+
+
+class Style:
+    """How a text was shown, without its pictures. The overlay fills in the font size a moment later."""
+
+    def __init__(self, size, color, block):
+        self.size, self.color, self.font_px, self.shown_at = size, color, block.font_px, block.shown_at
+        self._block = weakref.ref(block)
+
+    def update(self):
+        block = self._block()
+        if block:
+            self.font_px, self.shown_at = block.font_px or self.font_px, block.shown_at or self.shown_at
+
+
+class Frame:
+    """One screenshot."""
+
+    def __init__(self, shot, taken_at):
+        self.shot, self.taken_at = shot, taken_at
+        self.pixels = np.frombuffer(shot.raw, np.uint8).reshape(shot.height, shot.width, 4)
+        self.dots = np.ascontiguousarray(self.pixels[2::5, 2::5, :3])  # enough to notice any new text, and quick
+        self._made = {}
+
+    def _once(self, name, make):
+        if name not in self._made:
+            self._made[name] = make()
+        return self._made[name]
+
+    @property
+    def rgb(self):
+        return self._once("rgb", lambda: cv2.cvtColor(self.pixels, cv2.COLOR_BGRA2RGB))
+
+    @property
+    def gray(self):
+        return self._once("gray", lambda: cv2.cvtColor(self.pixels, cv2.COLOR_BGRA2GRAY))
+
+    @property
+    def half(self):
+        return self._once("half", lambda: cv2.resize(self.gray, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
+
+    def changes(self, other):
+        """Which of the dots look different in the other screenshot."""
+        if other is None or other.dots.shape != self.dots.shape:
+            return np.ones(self.dots.shape[:2], bool)
+        return watch.difference(self.dots, other.dots) > watch.NOTICEABLE
 
 
 class TranslateSignals(QObject):
@@ -143,8 +233,14 @@ def blends_in() -> bool:
         not (config.translate_area == "region" and config.translate_display == "box")
 
 
-def _overlaps(a: TranslatedBlock, x, y, w, h) -> bool:
-    return not (a.x + a.w < x or x + w < a.x or a.y + a.h < y or y + h < a.y)
+def _covered_by(lines, others) -> float:
+    """How much of the lines (0 to 1) lies in the other lines."""
+    total = shared = 0
+    for a in lines:
+        total += max(0, a[2] - a[0]) * max(0, a[3] - a[1])
+        shared += sum(max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+                      for b in others)
+    return min(1.0, shared / total) if total else 0.0
 
 
 class TranslateWorker(threading.Thread):
@@ -157,17 +253,42 @@ class TranslateWorker(threading.Thread):
         self.recent = deque(maxlen=RECENT_LINES)  # (original, translation) of the latest lines
         self.nearby = {}  # text -> other texts on the screen, the closest first
         self.told_about = set()  # OCR engines the user was told can't read Korean
-        self.reset()
+        self.pools = None  # the threads for reading and translating. Without them, _tick does everything itself
+        self.answers = queue.Queue()  # what those threads found out, for the watching thread
+        self.generation = 0
+        self.wants_reset = False
+        self.on_ready = None  # is told about each translation as soon as it is ready
+        self._sct = None
+        self._clear()
 
     def reset(self):
         """Forget what's on screen, so the next scan translates again."""
-        self.last_raw = None
-        self.last_found = None
-        self.last_image = None   # what was read last, and where the lines in it are (for the Blend In style)
-        self.last_lines = {}
-        self.pending_signature = None
-        self.seen_blocks = []
-        self.blocks = []
+        if self.is_alive() and threading.current_thread() is not self:
+            self.wants_reset = True  # the watching thread does it, so nothing changes under its feet
+        else:
+            self._clear()
+
+    def _clear(self):
+        self.wants_reset = False
+        self.generation += 1     # answers that are still on their way no longer count
+        self.area = None
+        self.frame = None        # the latest screenshot
+        self.shown_frame = None  # the one that the translations on the screen belong to
+        self.read_frame = None   # the one that was read last
+        self.changed_since = 0.0
+        self.last_read_end = 0.0
+        self.restless = None     # how often each part of the screen changes, from 0 to 1
+        self.fruitless = 0       # readings in a row that found nothing new
+        self.reading = self.translating = False
+        self.blocks = []         # text that is on the screen now, translated or not
+        self.hidden = []         # text that was, and may come back or have moved
+        self.last_seen = []      # (text, lines) of the previous reading
+        self.was_calm = True
+        self.shifts = []         # (how far, when) texts moved
+        self.moves = 0
+        self.dirty = False       # what is shown must be updated
+        self.banner = ""         # a problem to tell the user about
+        self.styles = OrderedDict()  # text -> the Style it was last shown with
         self.recent.clear()
         self.nearby = {}
         self.empty_since = None
@@ -178,124 +299,486 @@ class TranslateWorker(threading.Thread):
 
     def run(self):
         logger.debug("Translate thread started.")
+        self.pools = ThreadPoolExecutor(1, "TranslateRead"), ThreadPoolExecutor(1, "TranslateText")
         while self.shared_state.running:
+            started = time.perf_counter()
             try:
                 area = get_translate_area() if (config.translate_enabled and config.is_enabled) else None
                 if not area:
+                    self._close_capture()
                     time.sleep(0.3)
                     continue
                 self._tick(area)
             except Exception:
+                if not self.shared_state.running:
+                    break  # Moji is closing, and the overlay is gone already
                 logger.exception("Error in translate loop. Continuing...")
+                self._close_capture()
                 time.sleep(1)
-            time.sleep(max(config.translate_interval_seconds, 0.2))
+            pause = WATCH_EVERY if self.blocks or self.hidden or self.reading else IDLE_EVERY
+            time.sleep(max(pause, (time.perf_counter() - started) * 0.5))  # leave time for a slow PC's other work
+        self._close_capture()
+        for pool in self.pools:
+            pool.shutdown(wait=False, cancel_futures=True)
 
-    def _read_area(self, area):
-        """OCR the area; reuse the last result when the picture hasn't changed."""
-        with mss.mss() as sct:
-            shot = sct.grab(area)
-        if shot.raw == self.last_raw and self.last_found is not None:
-            return self.last_found
-        self.last_raw = shot.raw
-        img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+    # ---- one round ----
+
+    def _tick(self, area):
+        if self.wants_reset or (self.area is not None and area != self.area):
+            shown = bool(self.blocks)
+            self._clear()
+            self.dirty = shown
+        self.area = area
+        if self._cannot_read_korean(area):
+            return
+        frame = self._grab(area)
+        before, self.frame = self.frame, frame
+        if before is None or frame.shot.raw != before.shot.raw:
+            changed = frame.changes(before) if before else np.zeros(frame.dots.shape[:2], bool)
+            calm = np.count_nonzero(changed) < CALM_SHARE * changed.size
+            if self.restless is None or self.restless.shape != changed.shape:
+                self.restless = np.zeros(changed.shape, np.float32)
+            cv2.accumulateWeighted(changed.astype(np.float32), self.restless, 0.06)
+            self._follow(frame, calm, before)
+        else:
+            calm = True
+            # What had to wait until things stand still is due now
+            if self.hidden or not self.was_calm or any(b.unsure_since or b.partly_since or b.busy_since or b.outdated or
+                                  b.drawn and b.around is None
+                                  for b in self.blocks):
+                self._follow(frame, calm, before)
+        self.was_calm = calm
+        self._show()
+        self._read_if_needed(frame, calm)
+        self._take_answers()
+        self._translate_if_needed()
+        self._take_answers()
+        self._show()
+
+    def _grab(self, area):
+        now = time.perf_counter()
+        if self.pools is None:
+            with mss.mss() as sct:
+                return Frame(sct.grab(area), now)
+        if self._sct is None:
+            self._sct = mss.mss()  # starting it each time would cost more than the screenshot
+        return Frame(self._sct.grab(area), now)
+
+    def _close_capture(self):
+        if self._sct is not None:
+            try:
+                self._sct.close()
+            except Exception:
+                logger.debug("Could not close the screen capture", exc_info=True)
+            self._sct = None
+
+    def _start(self, pool, work, *args):
+        """Run something that takes long beside this thread."""
+        generation = self.generation
+
+        def job():
+            try:
+                answer = work(*args)
+            except Exception:
+                logger.exception("Error in translate mode. Continuing...")
+                answer = None
+            self.answers.put((generation, work.__name__, answer))
+        if self.pools is None:
+            job()
+        else:
+            self.pools[pool].submit(job)
+
+    def _take_answers(self):
+        while True:
+            try:
+                generation, kind, answer = self.answers.get_nowait()
+            except queue.Empty:
+                return
+            if generation != self.generation:
+                continue
+            if kind == "_read":
+                self.reading = False
+                self.last_read_end = time.perf_counter()
+                if answer is None:
+                    self.read_frame = None  # the OCR engine isn't ready: try again
+                else:
+                    self._merge(*answer)
+            elif kind == "_translate_all":
+                self.translating = False
+            else:
+                self._translated(*answer)
+
+    # ---- watching ----
+
+    def _follow(self, frame, calm, before):
+        """Hide the translation of any text that is gone, and bring back what returned or moved."""
+        now = frame.taken_at
+        staying = []
+        for b in self.blocks:
+            state = b.watched.compare(frame.pixels)
+            if state == watch.GONE and self._is_busy(b, now) and self._may_be_unclear(b, frame, now):
+                state = watch.SAME
+            elif state != watch.GONE:
+                b.unsure_since = 0.0
+            if state == watch.PARTLY:
+                b.partly_since = b.partly_since or now
+                if now - b.partly_since > PARTLY_FOR:
+                    state = watch.GONE
+            elif state != watch.GONE:
+                b.partly_since = 0.0
+            if state == watch.GONE:
+                if b.original in self.styles:
+                    self.styles[b.original].update()
+                b.hides = b.hides + 1 if now - b.last_hidden < 5 else 1
+                b.hidden_since = b.last_hidden = now
+                b.tight, b.around, b.drawn = False, None, None
+                b.searches = 0
+                self.fruitless = 0  # something else may be there now
+                self.hidden.append(b)
+                self.dirty |= bool(b.translated)
+                continue
+            if state == watch.KEPT:
+                b.busy_since = [t for t in b.busy_since if now - t < 1.5] + [now]
+            staying.append(self._update_look(b, frame, state, now, calm))
+        self.blocks = staying
+        self._show()  # hide what is gone first: everything after this takes longer
+        if self.hidden:
+            self._bring_back(frame, calm, now, before or frame)
+
+    @staticmethod
+    def _is_busy(b, now):
+        """Whether the background keeps moving, as in a video."""
+        b.busy_since = [t for t in b.busy_since if now - t < 3]
+        return len(b.busy_since) >= 3
+
+    @staticmethod
+    def _may_be_unclear(b, frame, now):
+        """Over a video, letters can blend into a bright scene for a moment. That's not the same as being gone."""
+        if b.watched.unclear(frame.pixels) > 0.35:
+            return False
+        b.unsure_since = b.unsure_since or now
+        return now - b.unsure_since < 0.4
+
+    def _update_look(self, b, frame, state, now, calm):
+        """Blend In style: keep the cover right when the background changes, and stay clear of new things nearby."""
+        busy = self._is_busy(b, now)
+        b.outdated |= state == watch.KEPT
+        if not calm and not busy:
+            return b  # wait until things stand still: the text itself may be gone at the next look
+        if b.drawn and not busy:
+            area = watch.clip(b.drawn, frame.pixels)
+            pixels = watch.cut(frame.pixels, area)
+            if b.around is None:
+                b.around = area, watch.cut((self.shown_frame or frame).pixels, area).copy()
+            if state in (watch.SAME, watch.KEPT) and watch.area_changed(b.around[1], pixels):
+                # The text is still there, but something now covers the space that the translation also uses
+                b = replace(b, around=None, drawn=None, outdated=True,
+                            tight=b.look is None or b.look.patch is not None)
+                self.dirty = True
+        if b.look is None or not b.outdated or (busy and now - b.looked_at < 0.5):
+            return b
+        b.outdated = False
+        new = looks.read_look(frame.rgb, b.lines, b.size, b.vertical, b.look)
+        if new is None:
+            return b
+        if b.tight:
+            new.room = new.box
+        new.letters = None
+        new = looks.steady(b.look, new, b.watched.recolored and not busy)
+        if new is b.look:
+            b.looked_at = now
+            b.around = None  # compare with the new surroundings from now on
+            return b
+        self.dirty |= b.shown
+        return replace(b, look=new, looked_at=now, drawn=None, around=None)
+
+    def _bring_back(self, frame, calm, now, before):
+        """Text only counts as found once it stands still: it must be in the same place in two screenshots."""
+        def is_at(b, shift):
+            return b.watched.is_at(frame.pixels, *shift) and b.watched.is_at(before.pixels, *shift)
+        waiting, found, searches = [], [], 0
+        self.shifts = [(s, t) for s, t in self.shifts if now - t < 1]  # how far other texts moved just now
+        started = time.perf_counter()
+        try_moved = calm or any(now - b.hidden_since > FOLLOW_AFTER for b in self.hidden)
+        # Long texts first: they are the easiest to find, and what moved with them is then found at once
+        for b in sorted(self.hidden, key=lambda b: (b.searches, -b.watched.sample.size)):
+            if now - b.hidden_since > REMEMBER:
+                continue
+            if time.perf_counter() - started > SEARCH_TIME:
+                waiting.append(b)  # its turn comes at the next look: hiding must never have to wait
+                continue
+            restless = min(0.25 * (b.hides - 1), 2.0) if b.hides > 1 else 0
+            if now - b.hidden_since < restless:
+                waiting.append(b)
+                continue
+            shift = (0, 0) if is_at(b, (0, 0)) else None
+            if shift is None and try_moved and now - b.hidden_since < 4:
+                shift = next((s for s, _ in self.shifts if is_at(b, s)), None)
+                if shift is None and b.searches < 4:
+                    searches += 1
+                    b.searches += 1
+                    shift = b.watched.find(frame.gray) or (searches <= 3 and b.watched.find(frame.gray, frame.half))
+                    if not shift or not is_at(b, shift):
+                        shift = None
+                    else:
+                        self.shifts.append((shift, now))
+            if shift is not None and _covered_by([watch.shifted(r, *shift) for r in b.lines],
+                                                 [r for o in self.blocks + found for r in o.lines]) < 0.3:
+                found.append(self._placed_at(b, frame, *shift))
+            else:
+                waiting.append(b)
+        self.hidden = waiting
+        if found:
+            self.blocks = self.blocks + found
+            self.dirty |= any(b.translated for b in found)
+
+    def _placed_at(self, b, frame, dx, dy):
+        height, width = frame.pixels.shape[:2]
+        b.watched.move(frame.pixels, dx, dy)
+        b = replace(b, x=b.x + dx / width, y=b.y + dy / height, lines=[watch.shifted(r, dx, dy) for r in b.lines],
+                    hidden_since=0.0, unsure_since=0.0, partly_since=0.0, drawn=None, around=None,
+                    nearby=self._surroundings(frame, b.watched.rect, b.size))
+        if dx or dy:
+            b.hides = 0
+            self.moves += 1
+        if b.look:
+            old = looks.moved(b.look, dx, dy)
+            new = looks.read_look(frame.rgb, b.lines, b.size, b.vertical, old)
+            b.look = replace(looks.with_style(new, old.size, old.color), align=old.align) if new else old
+        return b
+
+    # ---- reading ----
+
+    def _read_if_needed(self, frame, calm):
+        now = frame.taken_at
+        if self.reading:
+            return
+        changed = frame.changes(self.read_frame)
+        if self.read_frame is not None and np.count_nonzero(changed) < 4 and not self._unsettled(now):
+            self.changed_since = 0.0
+            return
+        self.changed_since = self.changed_since or now
+        interval = max(config.translate_interval_seconds, 0.2) if self.pools else 0
+        if self.fruitless >= 5:
+            # Things move, but there is no new text: don't keep the PC busy for nothing. Wait even longer if only
+            # a part that always moves changed, unless it fills the screen: a video may get a subtitle any moment.
+            always = self.restless is not None and np.count_nonzero(changed & (self.restless < 0.15)) < 4
+            interval *= 4 if always and (self.restless > 0.15).mean() < 0.3 else 2
+        if now - self.last_read_end < interval or not (calm or now - self.changed_since > 0.8):
+            return
+        self.changed_since = 0.0
+        self.read_frame = frame
+        self.reading = True
+        self._start(0, self._read, frame, self.moves)
+
+    def _unsettled(self, now):
+        """Text on a moving background can only be confirmed by reading it a second time."""
+        return any(not b.translated and not b.failed and not b.settled and now - b.read_at > 2 * SETTLE + 0.5
+                   for b in self.blocks)
+
+    def _read(self, frame, moves):
+        img = Image.frombytes("RGB", frame.shot.size, frame.shot.bgra, "raw", "BGRX")
         with self.ocr_processor.ocr_lock:
             backend = self.ocr_processor.ocr_backend
             paragraphs = backend.scan(img) if backend else None
         if paragraphs is None:
             return None
-        self.last_image = cv2.cvtColor(np.frombuffer(shot.bgra, np.uint8).reshape(shot.height, shot.width, 4),
-                                       cv2.COLOR_BGRA2RGB) if blends_in() else None
-        self.last_lines = {}
+        height, width = frame.pixels.shape[:2]
         found = []
         for p in paragraphs:
             text = _clean(p.full_text)
             if not _has_source_text(text):
                 continue
+            lines, size, vertical = looks.text_lines(p, width, height)
+            look = looks.read_look(frame.rgb, lines, size, vertical)
+            if look is None:
+                continue
+            watched = watch.Watched(frame.pixels, lines, size, vertical, look.letters, look.letters_at)
+            if not watched.ok:
+                continue
+            look.letters = None  # no longer needed
             b = p.box
-            position = (b.center_x - b.width / 2, b.center_y - b.height / 2, b.width, b.height)
-            found.append((text, *position))
-            self.last_lines[position] = p
-        found.sort(key=lambda f: (round(f[2], 2), f[1]))
-        self.last_found = found
-        return found
+            found.append(TranslatedBlock(
+                text, "", b.center_x - b.width / 2, b.center_y - b.height / 2, b.width, b.height,
+                look if blends_in() else None, lines, size, vertical, watched, frame.taken_at, looked_at=frame.taken_at,
+                nearby=self._surroundings(frame, watched.rect, size)))
+        found.sort(key=lambda f: (round(f.y, 2), f.x))
+        return found, frame, moves
 
-    def _update_looks(self, blocks) -> bool:
-        """Blend In style: find out what the text looks like now. Returns True if that visibly changed."""
-        if self.last_image is None:
+    @staticmethod
+    def _surroundings(frame, rect, size):
+        """Where more of the same text would appear while it is still being typed."""
+        x, y = round(1.5 * size), round(size)
+        rect = watch.clip((rect[0] - x, rect[1] - y, rect[2] + x, rect[3] + y), frame.pixels)
+        return rect, watch.cut(frame.pixels, rect).copy()
+
+    def _merge(self, found, frame, moves):
+        """Compare what was read with what is already known. Known text that the OCR missed or misread just stays:
+        whether text is still there is decided by _follow, from the pixels."""
+        now = frame.taken_at
+        by_id = {b.uid: b for b in self.blocks}
+        if moves != self.moves:
+            self.read_frame = None  # something moved in the meantime, so these positions may be wrong
+            return
+        new, previous, self.last_seen = [], self.last_seen, [(f.original, f.lines) for f in found]
+        for f in found:
+            f.replaces = tuple(b.uid for b in self.blocks if _covered_by(b.lines, f.lines) > 0.5)
+            replaced = [by_id[uid] for uid in f.replaces]
+            stale = [b for b in replaced if b.partly_since]
+            known = [r for b in self.blocks if b not in stale for r in b.lines]
+            again = any(len(_compact(f.original)) == len(_compact(t)) and _same_text(f.original, t, True) and
+                        _covered_by(f.lines, lines) > 0.5 for t, lines in previous)  # the same way twice
+            covered = _covered_by(f.lines, known)
+            if covered >= 0.7 and not self._has_grown(f, covered, replaced, again, now):
+                for b in replaced:
+                    b.settled |= again
+                continue
+            if f.watched.compare(self.frame.pixels) == watch.GONE:
+                continue  # it is already gone again
+            if any(f.size < 0.75 * h.size and _covered_by(f.lines, h.lines) > 0.6 for h in self.hidden):
+                continue  # what sticks out from under a window: only a part of the letters, so it reads as nonsense
+            self._reuse(f, stale)
+            new.append(f)
+        self.fruitless = 0 if new else self.fruitless + 1
+        if blends_in() and new:
+            existing = [b.look for b in self.blocks if b.look]
+            styled = [f.look for f in new]
+            earlier = [self.styles.get(f.original) for f in new]
+            for i, (f, e) in enumerate(zip(new, earlier)):
+                if e and max(f.size, e.size) < 1.3 * min(f.size, e.size):
+                    f.font_px, f.shown_at = f.font_px or e.font_px, f.shown_at or e.shown_at
+                    styled[i] = looks.with_style(f.look, e.size, e.color)
+                    existing.append(styled[i])
+            fresh = [i for i, look in enumerate(styled) if look is new[i].look]
+            for i, look in zip(fresh, looks.match_styles([styled[i] for i in fresh], existing)):
+                styled[i] = look
+            looks.set_alignment(styled + [b.look for b in self.blocks if b.look], frame.pixels.shape[1])
+            for f, look in zip(new, styled):
+                f.look = look
+        for f in new:
+            if f.translated:
+                self._swap_in(f)
+        gone = {uid for f in new for uid in f.replaces if not by_id[uid].translated}
+        self.blocks = [b for b in self.blocks if b.uid not in gone] + new
+        self.hidden = [h for h in self.hidden if h.hidden_since > now or
+                       not any(_same_text(h.original, f.original) for f in new)]
+        self.dirty |= any(f.translated for f in new) or (self._in_box() and bool(self.hidden))
+        if self._in_box():  # the box isn't on top of the text, so it only changes when the new text is known
+            self.hidden = [h for h in self.hidden if h.hidden_since > now]
+
+    def _has_grown(self, f, covered, parts, again, now):
+        """Whether characters were added to known text. The OCR alone isn't proof: it often sees one more or less."""
+        length = sum(max(r[2] - r[0], r[3] - r[1]) for r in f.lines)
+        if (1 - covered) * length < 0.8 * f.size:
             return False
-        changed = False
-        height, width = self.last_image.shape[:2]
-        for block in blocks:
-            paragraph = self.last_lines.get((block.x, block.y, block.w, block.h))
-            if paragraph is None:
-                continue
-            look = refresh(self.last_image, *text_lines(paragraph, width, height), block.look)
-            if look is not block.look:
-                block.look = look
-                changed = True
-        if changed:
-            set_alignment([b.look for b in blocks if b.look], width)
-        return changed
+        if any(self._is_busy(b, now) for b in parts):
+            return again
+        return any(self._changed_nearby(b) for b in parts)
 
-    def _tick(self, area):
-        now = time.perf_counter()
-        if now < self.blocked_until:
-            return  # paused after "too many requests"; the overlay already says so
-        if self._cannot_read_korean(area):
-            return
-        found = self._read_area(area)
-        if found is None:
-            return
+    def _changed_nearby(self, b):
+        rect, pixels = b.nearby
+        return watch.area_changed(pixels, watch.cut(self.frame.pixels, rect))
 
-        if not found:
-            if self.blocks and config.translate_hide_when_empty:
+    def _reuse(self, f, stale):
+        """Text that was translated before, also when it now has other numbers in it, isn't translated again."""
+        old = [b for b in stale + self.hidden if b.translated]
+        same = next((b for b in old if _same_text(f.original, b.original)), None)
+        if same:
+            f.original, f.translated = same.original, same.translated
+            f.hides, f.font_px, f.shown_at = same.hides, same.font_px, same.shown_at
+            return
+        for b in old:
+            if _same_text(f.original, b.original, ignore_numbers=True):
+                f.translated = _swap_numbers(b.original, f.original, b.translated) or ""
+                if f.translated:
+                    f.font_px = b.font_px
+                    return
+        f.translated = self.cache.get(self._key(f.original), "")
+
+    def _swap_in(self, block):
+        """A finished translation takes the place of the ones for the parts it consists of."""
+        block.settled = True
+        if block.replaces:
+            self.blocks = [b for b in self.blocks if b.uid not in block.replaces]
+            block.replaces = ()
+
+    # ---- translating ----
+
+    def _is_settled(self, b):
+        if not b.settled and self.frame.taken_at - b.read_at >= SETTLE:
+            b.settled = not self._changed_nearby(b)  # otherwise it has to be read the same way twice, see _merge
+        return b.settled
+
+    def _translate_if_needed(self):
+        if self.translating or time.perf_counter() < self.blocked_until:
+            return
+        waiting = [b for b in self.blocks if not b.translated and not b.failed and self._is_settled(b)]
+        if not waiting:
+            return
+        self._note_nearby(waiting, [(b.original, b.x, b.y, b.w, b.h) for b in self.blocks])
+        if self.effective_engine() == Offline.NAME:
+            waiting = waiting[:OFFLINE_AT_ONCE]
+        self.translating = True
+        logger.info(f"Translate: {len(waiting)} new text block(s), sent as one request", extra=CONSOLE_ONLY)
+        self._start(1, self._translate_all, list(dict.fromkeys(b.original for b in waiting)), self.generation)
+
+    def _translate_all(self, texts, generation):
+        def ready(answers):
+            self.answers.put((generation, "ready", (answers,)))
+        if self.pools and self.effective_engine() != Offline.NAME:
+            time.sleep(max(0.0, MIN_REQUEST_GAP - (time.perf_counter() - self.last_request_time)))
+        self.on_ready = lambda text, translated: ready({text: translated})
+        ready(dict(zip(texts, self._translate(texts))))
+
+    def _translated(self, answers):
+        problem = next((t for t in answers.values() if t.startswith("⚠")), "")
+        if problem != self.banner:
+            self.banner = problem
+            self.dirty = True
+        if problem:
+            return
+        done = []
+        for b in self.blocks + self.hidden:
+            if b.original in answers and not b.translated:
+                b.translated = answers[b.original]
+                b.failed = not b.translated
+                if b.translated:
+                    done.append(b)
+        for b in done:
+            if not b.hidden_since:
+                self._swap_in(b)
+                self.dirty = True
+        self._note_recent(done)
+
+    # ---- showing ----
+
+    @staticmethod
+    def _in_box():
+        return config.translate_area == "region" and config.translate_display == "box"
+
+    def _show(self):
+        blocks = [b for b in self.blocks if b.translated]
+        if self._in_box():
+            blocks = sorted(blocks + [b for b in self.hidden if b.translated], key=lambda b: (round(b.y, 2), b.x))
+            if not blocks and not self.banner:
                 self.empty_since = self.empty_since or time.perf_counter()
-                if time.perf_counter() - self.empty_since > 1.0:
-                    self.blocks = []
-                    self.signals.result.emit(area, [])
+                if not config.translate_hide_when_empty or time.perf_counter() - self.empty_since < 1.0:
+                    return
+            else:
+                self.empty_since = None
+        if not self.dirty:
             return
-        self.empty_since = None
-
-        # Reuse translations for text that's (almost) the same as last time, in the same place.
-        # New blocks wait until they appear the same way on two reads in a row (so typewriter text
-        # settles), without letting one ticking timer block the rest of the screen.
-        new_blocks, to_translate, renumbered = [], [], False
-        for text, x, y, w, h in found:
-            match = next((b for b in self.blocks if b.translated and not b.translated.startswith("⚠")
-                          and _overlaps(b, x, y, w, h) and _same_text(text, b.original, ignore_numbers=True)), None)
-            if match and _numbers(text) == _numbers(match.original):
-                new_blocks.append(TranslatedBlock(match.original, match.translated, x, y, w, h, match.look))
-                continue
-            swapped = _swap_numbers(match.original, text, match.translated) if match else None
-            if swapped is not None:
-                new_blocks.append(TranslatedBlock(text, swapped, x, y, w, h, match.look))
-                renumbered = True
-                continue
-            settled = any(_overlaps(TranslatedBlock("", "", sx, sy, sw, sh), x, y, w, h)
-                          and _same_text(text, st, ignore_numbers=True) for st, sx, sy, sw, sh in self.seen_blocks)
-            if not settled:
-                continue
-            block = TranslatedBlock(text, "", x, y, w, h)
-            new_blocks.append(block)
-            to_translate.append(block)
-        self.seen_blocks = found
-
-        unchanged = not to_translate and not renumbered and len(new_blocks) == len(self.blocks)
-        if to_translate:
-            wait = MIN_REQUEST_GAP - (time.perf_counter() - self.last_request_time)
-            if wait > 0:
-                time.sleep(wait)
-            logger.info(f"Translate: {len(to_translate)} new text block(s), sent as one request",
-                        extra=CONSOLE_ONLY)
-            self._note_nearby(to_translate, found)
-            for block, translated in zip(to_translate, self._translate([b.original for b in to_translate])):
-                block.translated = translated
-            self._note_recent(to_translate)
-        if self._update_looks(new_blocks):
-            unchanged = False
-        self.blocks = new_blocks
-        if not unchanged:
-            self.signals.result.emit(area, list(new_blocks))
+        self.dirty = False
+        if self.banner:
+            blocks = [TranslatedBlock("", self.banner, 0, 0, 1, 0.1)] + blocks
+        self.shown_frame = self.frame
+        for b in blocks:
+            if b.look:  # it should look the same when it comes back
+                self.styles[b.original] = Style(b.look.size, b.look.color, b)
+                self.styles.move_to_end(b.original)
+        while len(self.styles) > CACHE_SIZE:
+            self.styles.popitem(last=False)
+        self.signals.result.emit(self.area, blocks)
 
     def _cannot_read_korean(self, area) -> bool:
         """Japanese-only OCR engines turn Korean into nonsense Japanese. If the user chose Korean, say so instead
@@ -314,9 +797,8 @@ class TranslateWorker(threading.Thread):
                 self.told_about.add(backend.NAME)
                 self.signals.notice.emit(advice)
         if warning != self.warning:
-            self.warning = warning
-            self.blocks = []
-            self.last_raw = None  # read the screen again, also if it hasn't changed
+            self._clear()  # also reads the screen again if it hasn't changed
+            self.area, self.warning = area, warning
             self.signals.result.emit(area, [TranslatedBlock("", warning, 0, 0, 1, 0.1)] if warning else [])
         return bool(warning)
 
@@ -352,6 +834,9 @@ class TranslateWorker(threading.Thread):
     def _context(self, text) -> str:
         return describe_context(text, list(self.recent), self.nearby.get(text, ()))
 
+    def _key(self, text):
+        return self.effective_engine(), config.translate_source_lang, config.translate_target_lang, text
+
     def _translate(self, texts):
         engine_name, src, tgt = self.effective_engine(), config.translate_source_lang, config.translate_target_lang
         keys = [(engine_name, src, tgt, t) for t in texts]
@@ -365,18 +850,17 @@ class TranslateWorker(threading.Thread):
             try:
                 engine = get_engine(engine_name)
                 engine.context = self._context  # only the offline translator uses it, so it stays on this PC
+                engine.on_ready = self.on_ready
                 results = engine.translate_batch(missing, src, tgt, api_key)
                 self.backoff = 0
             except ModelNotReady as e:
                 # First use: the offline model is downloading. Check again shortly.
                 self.blocked_until = time.perf_counter() + 2
-                self.pending_signature = None
                 return [f"⚠ {e}"] + [""] * (len(texts) - 1)
             except RateLimited as e:
                 # Back off instead of hammering the service (which only makes the block last longer)
                 self.backoff = min(max(BACKOFF_START, self.backoff * 2), BACKOFF_MAX)
                 self.blocked_until = time.perf_counter() + self.backoff
-                self.pending_signature = None
                 msg = (f"{e}. Pausing for {self.backoff}s, then trying again. "
                        f"Tip: a smaller box or a DeepL key avoids this.")
                 logger.warning(msg)
@@ -386,7 +870,6 @@ class TranslateWorker(threading.Thread):
                 logger.error(str(e))
                 self.signals.error.emit(str(e))
                 self.blocked_until = time.perf_counter() + 10
-                self.pending_signature = None
                 return [f"⚠ {e}"] + [""] * (len(texts) - 1)
             for t, r in zip(missing, results):
                 self.cache[(engine_name, config.translate_source_lang, tgt, t)] = r

@@ -17,7 +17,8 @@ import numpy as np
 
 PLAIN_TOLERANCE = 7     # color difference (0-255) that still counts as the same plain background
 PLAIN_SHARE = 0.72      # how much of the surroundings must have that color
-MIN_CONTRAST = 3.0      # below this the original text color would be hard to read
+MIN_CONTRAST = 4.5      # below this the original text color would be hard to read
+ALIKE_COLOR = 60        # texts whose colors differ less than this were meant to have the same one
 SAME_COLOR = 28         # smaller differences than this are not worth redrawing for
 SAME_BACKGROUND = 7     # the same, for the average difference of a blurred background
 
@@ -35,7 +36,9 @@ class Look:
     patch: Optional[np.ndarray] = field(default=None, repr=False)  # RGBA cover, only for busy backgrounds
     patch_at: tuple = (0, 0)
     found: list = field(default_factory=list, repr=False)  # the lines exactly as the OCR gave them
-    thumb: Optional[np.ndarray] = field(default=None, repr=False)  # tiny copy of the original, to notice changes
+    covers: list = field(default_factory=list, repr=False)  # what to paint over on a plain background
+    letters: Optional[np.ndarray] = field(default=None, repr=False)  # which pixels are letters, for watch.py
+    letters_at: tuple = (0, 0)
 
     @property
     def box(self):
@@ -205,7 +208,7 @@ def _whole_letters(crop, lines, background, size):
     nothing sticks out from under the cover. Anything larger, such as a frame, is left alone."""
     different = (_difference(crop, background) > 20).astype(np.uint8)
     _, _, stats, _ = cv2.connectedComponentsWithStats(different, connectivity=8)
-    near, far = round(size * 0.2), round(size * 0.65)
+    near, far = round(size * 0.35), round(size * 0.65)
     x0, y0 = stats[1:, 0], stats[1:, 1]
     x1, y1 = x0 + stats[1:, 2], y0 + stats[1:, 3]
     result = []
@@ -216,6 +219,23 @@ def _whole_letters(crop, lines, background, size):
         result.append((min(a, *x0[ours]), min(b, *y0[ours]), max(c, *x1[ours]), max(d, *y1[ours]))
                       if ours.any() else (a, b, c, d))
     return [tuple(int(v) for v in r) for r in result]
+
+
+def _trimmed(image, rect, background, size):
+    """Keep a cover off the edge of whatever is right next to the text, such as a window on top of it."""
+    height, width = image.shape[:2]
+    x0, y0, x1, y1 = max(0, rect[0]), max(0, rect[1]), min(width, rect[2]), min(height, rect[3])
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return x0, y0, x1, y1
+    other = _difference(image[y0:y1, x0:x1], background) > 20
+    columns, rows = other.mean(axis=0) > 0.9, other.mean(axis=1) > 0.9
+    most = round(size * 0.7)
+
+    def edge(full):
+        """How far from this side something else reaches in."""
+        found = np.flatnonzero(full[:min(most, len(full) // 3)])
+        return int(found[-1]) + 1 if len(found) else 0
+    return x0 + edge(columns), y0 + edge(rows), x1 - edge(columns[::-1]), y1 - edge(rows[::-1])
 
 
 def _room(image, box, background, plain, size, pad):
@@ -248,12 +268,6 @@ def _room(image, box, background, plain, size, pad):
     return x0, max(0, min(y0, y0 - pad - up + gap)), x1, min(height, max(y1, y1 + pad + down - gap))
 
 
-def _thumb(image, box, size):
-    m = round(size * 0.3)
-    crop = image[max(0, box[1] - m):box[3] + m, max(0, box[0] - m):box[2] + m]
-    return cv2.resize(crop, (24, 8), interpolation=cv2.INTER_AREA).astype(np.int16)
-
-
 def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) -> Optional[Look]:
     """`image` is an RGB array. Returns None if the text isn't inside it."""
     height, width = image.shape[:2]
@@ -281,6 +295,13 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
     plain = float((_difference(ring, background) <= PLAIN_TOLERANCE).mean()) >= (
         PLAIN_SHARE if old is None else PLAIN_SHARE + (0.12 if old.patch is not None else -0.12))  # don't flip-flop
 
+    if not plain:
+        # Right at the edge of a window, half of the surroundings belong to something else. What counts then is
+        # that the space between the letters has one color, which some of the surroundings have too.
+        between = _color(crop[inside])
+        share = [float((_difference(pixels, between) <= PLAIN_TOLERANCE).mean()) for pixels in (crop[inside], ring)]
+        if share[0] >= 0.5 and share[1] >= 0.3:
+            background, plain = between, True
     if plain:
         lines = [(a + left, b + top, c + left, d + top) for a, b, c, d in _whole_letters(
             crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], background, size)]
@@ -289,49 +310,101 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
     if color is None:
         color = black_or_white(background)
     look = Look(lines, size, color, background, vertical=vertical, outline=outline, found=found,
-                room=_room(image, box, background, plain, size, pad), thumb=_thumb(image, box, size))
-    if not plain:
+                room=_room(image, box, background, plain, size, pad), letters=letters, letters_at=(left, top))
+    if plain:
+        look.covers = [_trimmed(image, (a - pad, b - pad, c + pad, d + pad), background, size) for a, b, c, d in lines]
+    else:
         soft = _soft_cover(crop, letters, cover, size)
         look.patch, look.patch_at = np.ascontiguousarray(soft), (left, top)
         look.background = tuple(int(v) for v in soft[cover][:, :3].mean(axis=0))
-    if look.outline is None:
+    return readable(look)
+
+
+def readable(look):
+    """Make sure the text can be read. An outline only helps on a busy background, and is always the same kind."""
+    if look.patch is None:
+        look.outline = None
         if contrast(look.color, look.background) < MIN_CONTRAST:
             look.color = black_or_white(look.background)
-        if not plain:
-            look.outline = black_or_white(look.color)
-    elif contrast(look.color, look.outline) < MIN_CONTRAST:
+    else:
+        if look.outline is None and contrast(look.color, look.background) < MIN_CONTRAST / 1.5:
+            look.color = black_or_white(look.background)
         look.outline = black_or_white(look.color)
     return look
 
 
-def refresh(image, lines, size, vertical, old: Optional[Look]) -> Optional[Look]:
-    """The look of text that was already on screen before. Returns `old` itself if nothing changed."""
-    if old is not None and float(np.abs(_thumb(image, old.box, old.size) - old.thumb).mean()) < 2.5:
-        return old  # quick check first: most text on a changing screen stays the same
-    if old is not None and len(lines) == len(old.found) and vertical == old.vertical:
-        moved = max(abs(a - b) for a, b in zip(union(lines), union(old.found)))
-        if moved > max(3.0, old.size * 0.25):
-            new = read_look(image, lines, size, vertical, old)
-            return replace(new, align=old.align) if new else None  # for example by scrolling
-        new = read_look(image, old.found, old.size, vertical, old)  # OCR boxes always wobble a little: ignore that
-        return steady(old, new) if new else None
-    return read_look(image, lines, size, vertical)
+def moved(look, dx, dy):
+    """The same look somewhere else."""
+    def there(r):
+        return r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy
+    return replace(look, lines=[there(r) for r in look.lines], found=[there(r) for r in look.found],
+                   room=there(look.room), patch_at=(look.patch_at[0] + dx, look.patch_at[1] + dy),
+                   covers=[there(r) for r in look.covers],
+                   letters_at=(look.letters_at[0] + dx, look.letters_at[1] + dy))
 
 
-def steady(old: Look, new: Look) -> Look:
-    """Keep the old look unless the difference is worth redrawing for."""
-    if max(abs(a - b) for a, b in zip(old.color, new.color)) > SAME_COLOR or \
-            (old.patch is None) != (new.patch is None):
-        return replace(new, size=old.size, align=old.align)
-    if old.patch is None:
-        same = max(abs(a - b) for a, b in zip(old.background, new.background)) <= PLAIN_TOLERANCE
+def _color_distance(a, b):
+    return max(abs(x - y) for x, y in zip(a, b))
+
+
+def _belong_together(a, b):
+    """Two texts that were surely meant to have the same style. In a menu or list, the measured size may differ
+    more: it depends on which characters happen to be in the text."""
+    if a.vertical != b.vertical or (a.patch is None) != (b.patch is None) or \
+            _color_distance(a.color, b.color) > ALIKE_COLOR:
+        return False
+    x, y, slack = a.box, b.box, max(a.size, b.size) * 0.4
+    gap = max(x[1] - y[3], y[1] - x[3], 0)
+    in_list = gap < 4 * max(a.size, b.size) and \
+        min(abs(x[0] - y[0]), abs(x[2] - y[2]), abs(x[0] + x[2] - y[0] - y[2]) / 2) <= slack or \
+        abs(x[1] + x[3] - y[1] - y[3]) / 2 <= slack
+    # The size of a word of two or three characters is hardly more than a guess
+    short = min(max(l.box[2] - l.box[0], l.box[3] - l.box[1]) / l.size for l in (a, b)) < 5
+    return max(a.size, b.size) / min(a.size, b.size) <= ((1.55 if short else 1.28) if in_list else 1.15)
+
+
+def match_styles(new, existing=()):
+    """Give similar texts exactly the same size and color. Looks that are already on the screen never change:
+    new ones follow them. Returns the new looks, in the same order."""
+    result, groups = list(new), []
+    for i in sorted(range(len(new)), key=lambda i: -len(new[i].lines) * new[i].size):
+        leader = next((e for e in existing if _belong_together(new[i], e)), None)
+        if leader:
+            result[i] = with_style(new[i], leader.size, leader.color)
+            continue
+        group = next((g for g in groups if any(_belong_together(new[i], new[j]) for j in g)
+                      and new[i].size / new[g[0]].size > 0.6), None)
+        if group:
+            group.append(i)
+        else:
+            groups.append([i])
+    for group in groups:
+        size = statistics.median(new[i].size for i in group)
+        # Thin letters are partly mixed with the background, so the strongest color is the real one
+        color = max((new[i] for i in group), key=lambda l: contrast(l.color, l.background)).color
+        for i in group:
+            result[i] = with_style(new[i], size, color)
+    return result
+
+
+def with_style(look, size, color):
+    return readable(replace(look, size=size, color=color))
+
+
+def steady(old: Look, new: Look, recolored=False) -> Look:
+    """The look for text that is still there while something around it changed. Size, side and color stay, unless
+    the letters themselves were `recolored`. Returns `old` itself if the difference isn't worth redrawing for."""
+    recolored = recolored and _color_distance(old.color, new.color) > SAME_COLOR
+    if (old.patch is None) != (new.patch is None):
+        same = False
+    elif old.patch is None:
+        same = _color_distance(old.background, new.background) <= PLAIN_TOLERANCE
     else:
         same = old.patch.shape == new.patch.shape and \
             float(np.abs(old.patch[..., :3].astype(np.int16) - new.patch[..., :3]).mean()) <= SAME_BACKGROUND
-    if same:
-        old.thumb = new.thumb
+    if same and not recolored and max(abs(a - b) for a, b in zip(old.room, new.room)) <= old.size * 0.5:
         return old
-    return replace(new, size=old.size, align=old.align, color=old.color, outline=old.outline)
+    return replace(with_style(new, old.size, new.color if recolored else old.color), align=old.align)
 
 
 def set_alignment(looks, width):

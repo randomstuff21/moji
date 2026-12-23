@@ -515,9 +515,15 @@ class OfflineTranslator:
         # Models sometimes repeat the markers around the text, mostly when it's a single letter
         return re.sub(r"</?text>|^\s*\[Source Text\]", "", r.json()["choices"][0]["message"]["content"] or "").strip()
 
-    def translate_many(self, texts, target_name, contexts=None):
+    def translate_many(self, texts, target_name, contexts=None, on_ready=None):
         """One request per text block, so blocks can never get mixed up. `contexts` has one text per block
-        that helps to understand it (see describe_context) and isn't translated itself."""
+        that helps to understand it (see describe_context) and isn't translated itself. `on_ready` is told about each one that is done."""
+        def one(text, context):
+            answer = self._translate_one(url, text, target_name, context)
+            if on_ready:
+                on_ready(text, answer)
+            return answer
+
         contexts = contexts or [""] * len(texts)
         with self._lock:
             if not self._running():
@@ -526,7 +532,7 @@ class OfflineTranslator:
             self._busy += 1
         try:
             with ThreadPoolExecutor(PARALLEL) as pool:
-                return list(pool.map(lambda t, c: self._translate_one(url, t, target_name, c), texts, contexts))
+                return list(pool.map(one, texts, contexts))
         finally:
             with self._lock:
                 self._busy -= 1

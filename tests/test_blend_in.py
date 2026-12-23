@@ -183,7 +183,7 @@ class TestFit(unittest.TestCase):
 
     def test_does_not_run_into_other_text(self):
         first, second = self.look(), self.look(lines=[(260, 100, 360, 120)], room=(210, 80, 500, 160))
-        blocks = [SimpleNamespace(translated="A rather long translation", look=x) for x in (first, second)]
+        blocks = [TranslatedBlock("字", "A rather long translation", 0, 0, 1, 1, x) for x in (first, second)]
         a, b = blend.arrange(blocks, 1.0, QFont(), QRectF(0, 0, WIDTH, HEIGHT))
         self.assertFalse(a.rect.intersects(QRectF(260, 100, 100, 20)))
         self.assertFalse(a.rect.intersects(b.rect))
@@ -212,7 +212,7 @@ class TestOnScreen(unittest.TestCase):
         raw = np.dstack([image[..., ::-1], np.zeros((HEIGHT, WIDTH), np.uint8)]).tobytes()
         shot = SimpleNamespace(raw=raw, bgra=raw, size=(WIDTH, HEIGHT), width=WIDTH, height=HEIGHT)
         with mock.patch.object(worker_module.mss, "mss") as mss, \
-                mock.patch.object(worker_module, "MIN_REQUEST_GAP", 0):
+                mock.patch.object(worker_module, "SETTLE", 0):
             mss.return_value.__enter__.return_value.grab.return_value = shot
             self.worker._tick(self.area)
 
@@ -240,12 +240,14 @@ class TestOnScreen(unittest.TestCase):
         highlighted = screen(BLUE)
         write(highlighted, 100, 100, 6)
         self.scan(highlighted)
+        self.scan(highlighted)
         self.assertEqual(self.shown[-1][0].look.background, BLUE)
         scrolled = screen(BLUE)
         write(scrolled, 100, 90, 6)
         self.paragraphs = [paragraph([(100, 90, 6)])]
         self.scan(scrolled)
-        self.assertEqual(len(self.shown), 3)
+        self.scan(scrolled)
+        self.assertEqual(self.shown[2], [])  # gone from the old place first
         self.assertLess(abs(self.shown[-1][0].look.box[1] - 90), 4)
 
     def test_solid_box_and_panel_skip_the_extra_work(self):

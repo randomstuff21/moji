@@ -1,0 +1,233 @@
+# meikipop/translate/watch.py
+"""Notices from the pixels alone whether text is still where it was read.
+
+This is what lets a translation disappear at once when something covers its text, stay when the OCR misses the
+text, and move along when the text moves. It has to be quick: it runs many times a second.
+
+Text is compared cell by cell (about one character each). So a window that covers a few characters is noticed,
+while a video playing behind the letters, or a menu item that lights up, is not mistaken for new text.
+"""
+import cv2
+import numpy as np
+
+cv2.setNumThreads(1)   # these pictures are tiny: sharing the work between processor cores costs more than it saves
+
+SAME = "same"          # nothing changed
+KEPT = "kept"          # the text is still there, but its background or color changed
+PARTLY = "partly"      # a few characters changed and nothing around them did, for example a countdown
+GONE = "gone"          # covered, moved or replaced
+
+NOTICEABLE = 16        # color difference (0-255) that counts as a change
+LETTER_CHANGE = 40     # letters may differ this much, because video compression and soft edges are never exact
+STEP = 3               # text may wobble by this many pixels without counting as moved
+LONGEST_SAMPLE = 320   # pixels of a line that are searched for when text has moved
+
+
+def difference(a, b):
+    d = cv2.absdiff(a, b)
+    return np.maximum(np.maximum(d[..., 0], d[..., 1]), d[..., 2])
+
+
+def _inside(rect, frame):
+    return rect[0] >= 0 and rect[1] >= 0 and rect[2] <= frame.shape[1] and rect[3] <= frame.shape[0]
+
+
+def cut(frame, rect):
+    return frame[rect[1]:rect[3], rect[0]:rect[2], :3]
+
+
+def clip(rect, frame):
+    return (max(0, int(rect[0])), max(0, int(rect[1])),
+            min(frame.shape[1], int(rect[2])), min(frame.shape[0], int(rect[3])))
+
+
+def shifted(rect, dx, dy):
+    return rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy
+
+
+def area_changed(before, now) -> bool:
+    """Whether something appeared in an area that holds no text, ignoring tiny things like a text cursor."""
+    if before.shape != now.shape:
+        return True
+    if not before.size:
+        return False
+    changed = (difference(before, now) > NOTICEABLE).astype(np.uint8) * 255
+    if not changed.any():
+        return False
+    tiles = cv2.resize(changed, (max(1, changed.shape[1] // 12), max(1, changed.shape[0] // 12)),
+                       interpolation=cv2.INTER_AREA)
+    return bool(tiles.max() > 0.25 * 255) or float(changed.mean()) > 0.04 * 255
+
+
+class Watched:
+    """Remembers what one text looked like. `frame` is a BGRA screenshot, `lines` are its lines in pixels."""
+
+    def __init__(self, frame, lines, size, vertical=False, letters=None, letters_at=(0, 0)):
+        lines = [clip(r, frame) for r in lines]
+        lines = [r for r in lines if r[2] - r[0] >= 2 and r[3] - r[1] >= 2]
+        self.ok = bool(lines)
+        if not lines:
+            return
+        margin = max(STEP + 1, round(size * 0.35))
+        box = (min(r[0] for r in lines), min(r[1] for r in lines), max(r[2] for r in lines), max(r[3] for r in lines))
+        self.rect = clip((box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin), frame)
+        x, y = self.rect[:2]
+        self.first = cut(frame, self.rect).copy()  # the letters are always compared with how they were read
+        self.last = self.first
+        self.recolored = False  # whether the letters have another color now than when they were read
+        shape = self.first.shape[:2]
+        self.cells = np.zeros(shape, np.int32)     # 0 is around the text
+        count = 0
+        for x0, y0, x1, y1 in lines:
+            a, b = (y0 - y, y1 - y) if vertical else (x0 - x, x1 - x)
+            parts = np.linspace(a, b, max(1, round((b - a) / max(size, 6))) + 1).astype(int)
+            for start, end in zip(parts, parts[1:]):
+                count += 1
+                if vertical:
+                    self.cells[start:end, x0 - x:x1 - x] = count
+                else:
+                    self.cells[y0 - y:y1 - y, start:end] = count
+        self.count = count + 1
+        self.sizes = np.maximum(np.bincount(self.cells.ravel(), minlength=self.count), 1)
+        self.gray = cv2.cvtColor(self.first, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        self._find_letters(letters, letters_at)
+        widest = max(lines, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+        if vertical:
+            widest = (*widest[:3], min(widest[3], widest[1] + LONGEST_SAMPLE))
+        else:
+            widest = (widest[0], widest[1], min(widest[2], widest[0] + LONGEST_SAMPLE), widest[3])
+        self.sample_at = widest[0] - x, widest[1] - y
+        self.sample = self.gray[widest[1] - y:widest[3] - y, widest[0] - x:widest[2] - x].astype(np.uint8)
+
+    def _find_letters(self, letters, at):
+        text = self.cells > 0
+        mask = np.zeros(text.shape, bool)
+        if letters is not None:  # already worked out by look.py, in its own crop of the screenshot
+            dx, dy = self.rect[0] - at[0], self.rect[1] - at[1]
+            part = letters[max(0, dy):max(0, dy + text.shape[0]), max(0, dx):max(0, dx + text.shape[1])]
+            mask[max(0, -dy):max(0, -dy) + part.shape[0], max(0, -dx):max(0, -dx) + part.shape[1]] = part
+            mask &= text
+        if not mask.any():
+            around = self.first[~text] if (~text).any() else self.first.reshape(-1, 3)
+            away = np.abs(self.first.astype(np.int16) - np.median(around, axis=0).astype(np.int16)).max(axis=2)
+            mask = text & (away > 0.5 * max(np.percentile(away[text], 98), 1))
+        self.letters = mask
+        self.letter_count = np.bincount(self.cells[mask], minlength=self.count)
+        self.color = np.median(self.first[mask], axis=0) if mask.any() else np.zeros(3)
+        n = self.sizes
+        self.mean = np.bincount(self.cells.ravel(), self.gray.ravel(), self.count) / n
+        self.spread = np.sqrt(np.maximum(
+            np.bincount(self.cells.ravel(), (self.gray ** 2).ravel(), self.count) / n - self.mean ** 2, 0))
+        self.like_letters = self._like_letters(self.first)
+
+    def _like_letters(self, now):
+        """Per cell, how much of the space between the letters has the color of the letters."""
+        near = np.abs(now.astype(np.int16) - self.color.astype(np.int16)).max(axis=2) <= LETTER_CHANGE
+        between = np.maximum(self.sizes - self.letter_count, 1)
+        return np.bincount(self.cells[near & ~self.letters], minlength=self.count) / between
+
+    def _spread_of(self, now):
+        """Per cell, how much the brightness varies: about 0 where there are no characters."""
+        gray, flat = cv2.cvtColor(now, cv2.COLOR_BGR2GRAY).astype(np.float32).ravel(), self.cells.ravel()
+        mean = np.bincount(flat, gray, self.count) / self.sizes
+        return np.sqrt(np.maximum(np.bincount(flat, gray ** 2, self.count) / self.sizes - mean ** 2, 0))
+
+    def unclear(self, frame) -> float:
+        """How much of the text (0 to 1) can't be recognized."""
+        useful = max(int((self.letter_count[1:] >= 4).sum()), 1)
+        return float(self._wrong(cut(frame, self.rect)).sum()) / useful
+
+    def _wrong(self, now):
+        """Which cells no longer show the same characters."""
+        cells = self.cells
+        # The letters kept their color, whatever happens behind them
+        changed = (difference(now, self.first) > LETTER_CHANGE) & self.letters
+        letters = np.bincount(cells[changed], minlength=self.count) <= 0.3 * self.letter_count
+        letters &= self._like_letters(now) <= self.like_letters + 0.35  # not just an area in the letters' color
+        # Or they have the same shape in other colors: highlighted, dimmed or fading
+        gray = cv2.cvtColor(now, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        flat = cells.ravel()
+        mean = np.bincount(flat, gray.ravel(), self.count) / self.sizes
+        spread = self._spread_of(now)
+        together = np.bincount(flat, (gray * self.gray).ravel(), self.count) / self.sizes - mean * self.mean
+        shape = (np.abs(together) >= 0.85 * spread * self.spread) & (spread >= np.maximum(6, 0.12 * self.spread))
+        self.recolored = letters[self.letter_count >= 4][1:].mean() < 0.5 if self.count > 2 else not letters[1:].all()
+        wrong = ~(letters | shape)
+        wrong[0] = False
+        wrong[self.letter_count < 4] = False  # empty cells, such as spaces, say nothing
+        return wrong
+
+    def compare(self, frame):
+        """SAME, KEPT, PARTLY or GONE."""
+        if not _inside(self.rect, frame):
+            return GONE
+        now = cut(frame, self.rect)
+        changed = difference(now, self.last) > NOTICEABLE
+        if not changed.any():
+            return SAME
+        per_cell = np.bincount(self.cells[changed], minlength=self.count) / self.sizes
+        if per_cell[0] <= 0.01 and per_cell[1:].max(initial=0) <= 0.06:
+            return SAME
+        wrong = self._wrong(now)
+        if not wrong.any():
+            self.last = now.copy()
+            return KEPT
+        if self._wobbled(now):
+            return SAME
+        useful = max((self.letter_count[1:] >= 4).sum(), 1)
+        around = (difference(now, self.first) > NOTICEABLE) & (self.cells == 0)
+        if wrong.sum() <= max(1, useful * 0.5) < useful and around.sum() <= 0.02 * self.sizes[0] and \
+                (self._spread_of(now)[wrong] >= 0.4 * self.spread[wrong]).all():  # other characters, not a cover
+            return PARTLY
+        return GONE
+
+    def _wobbled(self, now):
+        """The same text, a pixel or so away."""
+        gray = cv2.cvtColor(now, cv2.COLOR_BGR2GRAY)
+        x, y = self.sample_at
+        h, w = self.sample.shape
+        x0, y0 = max(0, x - STEP), max(0, y - STEP)
+        near = gray[y0:y + h + STEP, x0:x + w + STEP]
+        _, best, _, at = cv2.minMaxLoc(cv2.matchTemplate(near, self.sample, cv2.TM_CCOEFF_NORMED))
+        dx, dy = at[0] + x0 - x, at[1] + y0 - y
+        if best < 0.8 or not (dx or dy):
+            return False
+        back = cv2.warpAffine(now, np.float32([[1, 0, -dx], [0, 1, -dy]]), (now.shape[1], now.shape[0]),
+                              borderMode=cv2.BORDER_REPLICATE)
+        return not self._wrong(back).any()
+
+    def is_at(self, frame, dx, dy) -> bool:
+        """Whether the whole text is visible this far from where it was."""
+        rect = shifted(self.rect, dx, dy)
+        return _inside(rect, frame) and not self._wrong(cut(frame, rect)).any()
+
+    def move(self, frame, dx, dy):
+        self.rect = shifted(self.rect, dx, dy)
+        self.last = cut(frame, self.rect).copy()
+
+    def find(self, gray, half=None):
+        """Look for the text elsewhere. Returns how far it moved, or None. `gray` is the whole screenshot, and
+        `half` the same at half size: with it, the whole screen is searched instead of straight up and down."""
+        h, w = self.sample.shape
+        x, y = self.rect[0] + self.sample_at[0], self.rect[1] + self.sample_at[1]
+        if h < 6 or w < 6 or self.sample.std() < 6:
+            return None
+        if half is None:
+            places = [(max(0, x - STEP), 0, min(gray.shape[1], x + w + STEP), gray.shape[0]),
+                      (0, max(0, y - STEP), gray.shape[1], min(gray.shape[0], y + h + STEP))]
+        else:
+            small = cv2.resize(self.sample, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+            if small.shape[0] > half.shape[0] or small.shape[1] > half.shape[1]:
+                return None
+            _, best, _, at = cv2.minMaxLoc(cv2.matchTemplate(half, small, cv2.TM_CCOEFF_NORMED))
+            if best < 0.6:
+                return None
+            ax, ay = at[0] * 2, at[1] * 2
+            places = [(max(0, ax - 4), max(0, ay - 4), min(gray.shape[1], ax + w + 5), min(gray.shape[0], ay + h + 5))]
+        for x0, y0, x1, y1 in places:
+            if x1 - x0 < w or y1 - y0 < h:
+                continue
+            _, best, _, at = cv2.minMaxLoc(cv2.matchTemplate(gray[y0:y1, x0:x1], self.sample, cv2.TM_CCOEFF_NORMED))
+            if best >= 0.9:
+                return at[0] + x0 - x, at[1] + y0 - y
+        return None
