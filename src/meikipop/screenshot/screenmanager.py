@@ -124,6 +124,18 @@ class ScreenManager(threading.Thread):
             else:
                 logger.error(f"Cannot set scan screen: index {screen_index} is out of bounds.")
 
+    def choose_area(self, area: str) -> bool:
+        """The user picked 'region' or a screen number. False if they didn't draw a box."""
+        if area == "region":
+            if not self.set_scan_region():
+                return False
+        elif area != self.scan_area:
+            self.set_scan_screen(int(area))
+        if config.scan_region != area:
+            config.scan_region = area
+            config.save()
+        return True
+
     def get_scan_geometry(self):
         if not self.monitor:
             return 0, 0, 0, 0

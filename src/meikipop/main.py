@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QApplication
 
 from meikipop.config.config import APP_NAME, APP_VERSION, config
 from meikipop.dictionary.lookup import DICT_PATH, Lookup
+from meikipop.gui.control_bar import ControlBar
 from meikipop.gui.dictionary_setup import ensure_dictionary
 from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
@@ -80,6 +81,8 @@ def run_gui():
     translate_worker = TranslateWorker(shared_state, ocr_processor)
     translate_controller = TranslateController(translate_worker, shared_state)
     tray_icon = TrayIcon(screen_manager, ocr_processor, popup_window, input_loop, lookup, translate_controller)
+    control_bar = ControlBar(translate_controller, screen_manager, tray_icon)
+    popup_window.is_blocked = control_bar.is_under_mouse
     ocr_processor.signals.status.connect(translate_controller.show_status)
     ocr_processor.signals.status.connect(tray_icon.show_status)
 

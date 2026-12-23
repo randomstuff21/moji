@@ -3,7 +3,7 @@ import logging
 
 from PyQt6.QtCore import Qt, QPoint, QRect, QTimer
 from PyQt6.QtGui import QColor, QPainter, QPen, QMouseEvent, QKeyEvent, QGuiApplication, QCursor
-from PyQt6.QtWidgets import QDialog
+from PyQt6.QtWidgets import QApplication, QDialog
 
 from meikipop.gui.input import InputLoop
 
@@ -111,7 +111,15 @@ class RegionSelector(QDialog):
     @staticmethod
     def get_region():
         logger.info("Awaiting region selection... you can change the scan region in the tray")
-        selector = RegionSelector()
-        if selector.exec() == QDialog.DialogCode.Accepted:
-            return selector.selection_rect
-        return None
+        # Moji's control bar steps aside, so a box can be drawn around text behind it
+        in_the_way = [w for w in QApplication.topLevelWidgets() if w.property("hideWhileDrawing") and w.isVisible()]
+        for window in in_the_way:
+            window.hide()
+        try:
+            selector = RegionSelector()
+            if selector.exec() == QDialog.DialogCode.Accepted:
+                return selector.selection_rect
+            return None
+        finally:
+            for window in in_the_way:
+                window.show()

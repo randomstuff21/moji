@@ -48,6 +48,7 @@ class Popup(QWidget):
         self.probe_label.setWordWrap(True)
         self.probe_label.setTextFormat(Qt.TextFormat.RichText)
 
+        self.is_blocked = lambda: False  # the control bar sets this: no popup for text behind the bar
         self.is_calibrated = False
         self.header_chars_per_line = 50
         self.def_chars_per_line = 50
@@ -180,7 +181,7 @@ class Popup(QWidget):
         self._last_max_height = max_height
 
         if self._latest_data and self.input_loop.is_virtual_hotkey_down() and config.is_enabled \
-                and not config.translate_enabled:
+                and not config.translate_enabled and not self.is_blocked():
             self.show_popup()
         else:
             self.hide_popup()

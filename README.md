@@ -95,7 +95,8 @@ here are some tips and recommendations:
 2.  it scans your main screen by default. to scan only part of it, right-click the tray icon and choose `Lookup Area` > `Custom Region...`. you will be asked to draw the area again each time the app starts.
 3.  move your mouse over any japanese text on your screen.
 4.  a popup with dictionary entries will appear.
-5.  **right-click the system tray icon** to open the settings, reselect the scan region, change the ocr provider or quit the application.
+5.  use the **bar at the top of the screen** to switch between lookup and translate, choose the full screen or a region, pick the languages and open the settings. its arrow (or `ctrl+alt+b`) hides it to a small tab.
+6.  **right-click the system tray icon** to open the settings, reselect the scan region, change the ocr provider or quit the application.
 
 ## configuration
 

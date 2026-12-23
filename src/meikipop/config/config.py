@@ -89,6 +89,8 @@ class Config:
             'translate_toggle_hotkey': 'ctrl+alt+t',
             'translate_region_hotkey': 'ctrl+alt+r',
             'mode_cycle_hotkey': 'ctrl+alt+m',
+            'control_bar_hotkey': 'ctrl+alt+b',
+            'control_bar_hidden': False,  # only its small tab is left at the top of the screen
             'always_show_mode_label': False
         }
     }

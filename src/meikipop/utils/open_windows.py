@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 CLICK_THROUGH = 0x20     # WS_EX_TRANSPARENT: overlays such as Moji's own translations
 LAYERED = 0x80000        # WS_EX_LAYERED
+see_through = set()     # ids of Moji's own windows that are left out of screenshots, so they cover nothing
 _api = None
 
 
@@ -73,7 +74,7 @@ def open_windows() -> tuple:
         _api = _api or _load()
 
         def add(handle, _):
-            window = _describe(handle)
+            window = None if handle in see_through else _describe(handle)
             if window:
                 found.append(window)
             return True

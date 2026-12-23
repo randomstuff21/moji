@@ -113,6 +113,7 @@ LABELS = {
     "Check Every": "Refresh Interval",
     "Select Region Hotkey": "Select Region Hotkey",
     "Switch Mode Shortcut": "Mode Cycle Hotkey",
+    "Control Bar Shortcut": "Control Bar Hotkey",
     "Always Show Current Mode": "Always Show Mode Indicator",
 }
 GROUP_TITLES = {
@@ -192,6 +193,8 @@ HELP = {
                         "uses less CPU. A small region drawn around subtitles is always checked as fast as possible.",
     "Mode Cycle Hotkey": "Cycles between Lookup, Translating a Custom Region, and Translating the screen under "
                          "the cursor. A brief indicator in the top-right corner shows the active mode.",
+    "Control Bar Hotkey": "Hides the bar at the top of the screen, or brings it back. While it is hidden, a small "
+                          "tab stays there, and clicking that brings it back too.",
     "Always Show Mode Indicator": "Keeps the mode indicator visible at all times instead of briefly after each "
                                   "change. It is excluded from screenshots and recordings.",
 }
@@ -737,6 +740,9 @@ class SettingsDialog(QDialog):
         self.mode_cycle_hotkey_edit = QLineEdit(pretty_hotkey(config.mode_cycle_hotkey))
         tr_box_layout.addRow("Switch Mode Shortcut:", self.mode_cycle_hotkey_edit)
 
+        self.control_bar_hotkey_edit = QLineEdit(pretty_hotkey(config.control_bar_hotkey))
+        tr_box_layout.addRow("Control Bar Shortcut:", self.control_bar_hotkey_edit)
+
         self.always_show_mode_check = QCheckBox()
         self.always_show_mode_check.setChecked(config.always_show_mode_label)
         tr_box_layout.addRow("Always Show Current Mode:", self.always_show_mode_check)
@@ -1033,6 +1039,7 @@ class SettingsDialog(QDialog):
         config.translate_toggle_hotkey = self.translate_toggle_hotkey_edit.text().strip().lower()
         config.translate_region_hotkey = self.translate_region_hotkey_edit.text().strip().lower()
         config.mode_cycle_hotkey = self.mode_cycle_hotkey_edit.text().strip().lower()
+        config.control_bar_hotkey = self.control_bar_hotkey_edit.text().strip().lower()
         config.always_show_mode_label = self.always_show_mode_check.isChecked()
         config.save()
 

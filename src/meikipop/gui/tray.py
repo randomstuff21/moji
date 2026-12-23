@@ -121,7 +121,7 @@ class TrayIcon(QSystemTrayIcon):
                 self.translate_area_group.addAction(a)
             self.translate_area_group.triggered.connect(
                 lambda a: (self.translate_controller.set_area(a.data()), self._refresh_translate_check()))
-            self.translate_controller.on_state_changed = self._refresh_translate_check
+            self.translate_controller.state_changed.connect(self._refresh_translate_check)
             self._refresh_translate_check()
             self.menu.addSeparator()
 
@@ -180,20 +180,8 @@ class TrayIcon(QSystemTrayIcon):
             config.save()
 
     def _on_scan_area_selected(self, action: QAction):
-        selected_id = action.data()
-        if selected_id == 'region':
-            if self.screen_manager.set_scan_region():
-                if config.scan_region != 'region':
-                    config.scan_region = 'region'
-                    config.save()
-            else:
-                self.update_scan_area_check()
-        else:  # It's a screen index
-            index = int(selected_id)
-            if str(index) != config.scan_region:
-                self.screen_manager.set_scan_screen(index)
-                config.scan_region = str(index)
-                config.save()
+        if not self.screen_manager.choose_area(str(action.data())):
+            self.update_scan_area_check()
 
     def _on_ocr_provider_selected(self, action):
         provider_name = action.data()

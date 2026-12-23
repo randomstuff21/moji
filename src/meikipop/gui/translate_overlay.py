@@ -42,6 +42,17 @@ def physical_to_logical(rect: dict) -> QRect:
     return QRect(x, y, w, h)
 
 
+def screen_number_at(pos: QPoint) -> int:
+    """The number of the screen at a point in Qt's coordinates, as screenshots count them (from 1)."""
+    from meikipop.translate.worker import mss
+    geo_screen = QApplication.screenAt(pos) or QApplication.primaryScreen()
+    geo, ratio = geo_screen.geometry(), geo_screen.devicePixelRatio()
+    px, py = geo.x() + (pos.x() - geo.x()) * ratio, geo.y() + (pos.y() - geo.y()) * ratio
+    with mss.mss() as sct:
+        return next((i for i, m in enumerate(sct.monitors) if i and m["left"] <= px < m["left"] + m["width"]
+                     and m["top"] <= py < m["top"] + m["height"]), 1)
+
+
 def hide_from_screen_capture(widget: QWidget):
     """Windows 10 2004+: keep this window out of screenshots (but visible to you)."""
     if sys.platform != "win32":
@@ -74,6 +85,7 @@ class InPlaceOverlay(QWidget):
         self.scale = 1.0
         self._style = None  # the font the translations were placed with
         self._capture_hidden = False
+        self.keep_clear = QRect()  # where the control bar is
 
     def show_blocks(self, area: dict, blocks: list):
         self.blocks = blocks
@@ -188,6 +200,9 @@ class InPlaceOverlay(QWidget):
             inner = QFontMetricsF(font).boundingRect(QRectF(0, 0, banner_w - 24, 1000),
                                                      int(Qt.TextFlag.TextWordWrap), errors[0])
             rect.setHeight(inner.height() + 20)
+            bar = QRectF(self.keep_clear.translated(-self.pos()))
+            if rect.intersects(bar):
+                rect.moveTop(bar.bottom() + 10)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(bg)
             painter.drawRoundedRect(rect, 8, 8)
@@ -338,6 +353,9 @@ class TranslateController(QObject):
     toggle_requested = pyqtSignal()
     region_requested = pyqtSignal()
     cycle_requested = pyqtSignal()
+    bar_requested = pyqtSignal()    # the hotkey that hides or shows the control bar
+    state_changed = pyqtSignal()    # the tray and the control bar update what they show
+    overlay_shown = pyqtSignal()    # translations came up in front of everything
 
     def __init__(self, worker, shared_state=None):
         super().__init__()
@@ -351,7 +369,6 @@ class TranslateController(QObject):
         self.region_requested.connect(self.select_region)
         self.cycle_requested.connect(self.cycle_mode)
         self.mode_label = ModeLabel(self.mode_name)
-        self.on_state_changed = None  # set by the tray to refresh its checkmarks
         self._hotkey_handles = []
         self._held_hotkeys = set()  # already fired, and not released yet
         self._release_hook = None
@@ -382,20 +399,24 @@ class TranslateController(QObject):
         if not config.translate_enabled or not blocks:
             self.hide_all()
             return
-        if self._use_box():
-            self.inplace.hide()
-            self.box.show_blocks(area, blocks)
-        else:
-            self.box.hide()
-            self.inplace.show_blocks(area, blocks)
+        shown, other = (self.box, self.inplace) if self._use_box() else (self.inplace, self.box)
+        was_visible = shown.isVisible()
+        other.hide()
+        shown.show_blocks(area, blocks)
+        if not was_visible:
+            self.overlay_shown.emit()
 
     def toggle(self):
-        if self._asking or not self._hotkey_ready():
+        if self._hotkey_ready():
+            self.set_translating(not config.translate_enabled)
+
+    def set_translating(self, on: bool):
+        if self._asking or on == config.translate_enabled:
             return
-        if not config.translate_enabled and config.translate_area == "region" and not config.translate_region:
+        if on and config.translate_area == "region" and not config.translate_region:
             if not self.select_region():
                 return
-        config.translate_enabled = not config.translate_enabled
+        config.translate_enabled = on
         config.save()
         if self._after_change():
             self.show_mode()
@@ -425,14 +446,7 @@ class TranslateController(QObject):
             config.translate_area = "region"
             config.translate_enabled = True
         elif config.translate_area == "region":
-            from meikipop.translate.worker import mss
-            with mss.mss() as sct:  # the screen your mouse is on
-                pos = QCursor.pos()
-                ratio = (QApplication.screenAt(pos) or QApplication.primaryScreen()).devicePixelRatio()
-                px, py = pos.x() * ratio, pos.y() * ratio
-                index = next((i for i, m in enumerate(sct.monitors) if i and m["left"] <= px < m["left"] + m["width"]
-                              and m["top"] <= py < m["top"] + m["height"]), 1)
-            config.translate_area = str(index)
+            config.translate_area = str(screen_number_at(QCursor.pos()))  # the screen your mouse is on
         else:
             config.translate_enabled = False
         config.save()
@@ -498,8 +512,7 @@ class TranslateController(QObject):
             config.save()
             self.mode_label.flash("Translation is off: the offline translator isn't downloaded. "
                                   "Get it in Settings > Translate.", 8000)
-        if self.on_state_changed:
-            self.on_state_changed()
+        self.state_changed.emit()
         return agreed
 
     def download_offline(self, level=None):
@@ -531,9 +544,12 @@ class TranslateController(QObject):
         if not config.translate_enabled and self.shared_state:
             # wake hover lookups back up
             self.shared_state.screenshot_trigger_event.set()
-        if self.on_state_changed:
-            self.on_state_changed()
+        self.state_changed.emit()
         return allowed
+
+    def language_changed(self):
+        """Translate what is on the screen again, in the new language."""
+        self._after_change()
 
     def reapply_settings(self):
         self.box.apply_style()
@@ -564,7 +580,8 @@ class TranslateController(QObject):
             self._release_hook = keyboard.on_release(lambda event: self._held_hotkeys.clear())
         for combo, signal in ((config.translate_toggle_hotkey, self.toggle_requested),
                               (config.translate_region_hotkey, self.region_requested),
-                              (config.mode_cycle_hotkey, self.cycle_requested)):
+                              (config.mode_cycle_hotkey, self.cycle_requested),
+                              (config.control_bar_hotkey, self.bar_requested)):
             if combo.strip():
                 try:
                     self._hotkey_handles.append(keyboard.add_hotkey(combo, self._hotkey_pressed, args=(combo, signal)))
