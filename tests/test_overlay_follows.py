@@ -20,6 +20,7 @@ from meikipop.gui.translate_overlay import InPlaceOverlay
 from meikipop.ocr.interface import BoundingBox, Paragraph, Word
 from meikipop.translate import engines, look as looks, offline, watch, worker as worker_module
 from meikipop.translate.worker import TranslateWorker
+from meikipop.utils.open_windows import Window, open_windows
 
 W, H, SIZE = 800, 600, 20
 DARK, WHITE = (40, 44, 52), (250, 250, 250)
@@ -91,6 +92,10 @@ class FollowCase(unittest.TestCase):
         self.shown, self.updates = [], 0
         self.worker.signals.result.connect(self.show)
         self.now = 1000.0
+        self.windows = [Window(1, (0, 0, W, H), "Page one - Browser")]
+        patch = mock.patch.object(worker_module, "open_windows", lambda: tuple(self.windows))
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def scan(self, image):
         self.reads += 1
@@ -281,6 +286,103 @@ class TestCovered(FollowCase):
         self.look(3)
         self.look()
         self.assertEqual(self.texts() - {"装備を強化する"}, set())
+
+
+class TestCoveredByOtherText(FollowCase):
+    """What comes up has text in the same place, color and size, so the pixels alone look like a new subtitle."""
+
+    def other_text(self):
+        self.screen.texts = [("天気予報を見よ", 100, 100), ("地図を広げてみ", 100, 200)]
+
+    def without_reading(self):
+        return mock.patch.object(self.worker, "_merge")
+
+    def test_a_changed_subtitle_keeps_its_translation(self):
+        self.start()
+        self.screen.texts[0] = ("天気予報を見よ", 100, 100)
+        with self.without_reading():
+            self.look(3)
+            self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+
+    def test_a_window_with_text_on_top(self):
+        self.start()
+        self.screen.texts[0] = ("天気予報を見よ", 100, 100)
+        self.windows.insert(0, Window(2, (50, 50, 500, 150), "Terminal"))
+        with self.without_reading():
+            self.look()
+            self.assertEqual(self.texts(), {"装備を強化する"})
+
+    def test_a_window_that_is_drawn_a_moment_after_it_opened(self):
+        self.start()
+        self.windows.insert(0, Window(2, (50, 50, 500, 150), "Terminal"))
+        self.look(2)
+        self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})  # still visible, so nothing blinks
+        self.screen.texts[0] = ("天気予報を見よ", 100, 100)
+        with self.without_reading():
+            self.look()
+            self.assertEqual(self.texts(), {"装備を強化する"})
+
+    def test_a_window_that_fades_in_hides_at_the_first_sign(self):
+        self.start()
+        self.windows.insert(0, Window(2, (50, 50, 500, 150), "Terminal"))
+        self.screen.color = (60, 64, 72)  # the letters can still be read through it
+        self.look()
+        self.assertEqual(self.texts(), {"装備を強化する"})
+
+    def test_a_new_tab_and_a_title_that_changes_a_little_later(self):
+        for late in (False, True):
+            with self.subTest(late=late):
+                self.screen = Screen(("設定を変更する", 100, 100), ("装備を強化する", 100, 200))
+                self.windows = [Window(1, (0, 0, W, H), "Page one - Browser")]
+                self.worker.reset()
+                self.look(6)
+                self.other_text()
+                with self.without_reading():
+                    if late:
+                        self.look()
+                    self.windows = [Window(1, (0, 0, W, H), "Page two - Browser")]
+                    self.look()
+                    self.assertEqual(self.shown, [])
+
+    def test_a_program_that_shows_numbers_or_keeps_changing_its_title(self):
+        self.start()
+        for i in range(30):
+            self.windows = [Window(1, (0, 0, W, H), f"Game {i} FPS " + "|/-"[i % 3])]
+            self.look()
+        self.screen.texts[0] = ("天気予報を見よ", 100, 100)
+        with self.without_reading():
+            self.look(2)
+            self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+
+    def test_scrolling_brings_other_text_to_the_same_place(self):
+        """The old text left the screen, so it can't be found any more."""
+        self.screen.texts = [("設定を変更する", 100, 20), ("天気予報を見よ", 100, 220)]
+        self.start()
+        self.screen.texts = [("天気予報を見よ", 100, 20)]
+        with self.without_reading():
+            self.look()
+            self.assertNotIn("設定を変更する", self.texts())
+
+    def test_a_new_page_without_any_sign_from_windows(self):
+        self.screen.texts = [(t, 100, 100 * i) for i, t in enumerate(("設定を変更", "装備を強化", "仲間と話す", "冒険を記録"), 1)]
+        self.start()
+        self.screen.texts = [(t, 100, 100 * i) for i, t in enumerate(("天気予報を", "地図を広げ", "電車が来た", "駅前で待つ"), 1)]
+        self.screen.front = [((500, 50, 780, 550), (90, 40, 40))]
+        with self.without_reading():
+            self.look()
+            self.assertEqual(self.shown, [])
+
+    def test_the_pause_ends_when_a_window_comes_up(self):
+        self.start()
+        self.assertFalse(self.worker._pause(0.03))
+        self.windows.insert(0, Window(2, (50, 50, 500, 150), "Terminal"))
+        started = time.perf_counter()
+        self.worker._pause(5)
+        self.assertLess(time.perf_counter() - started, 1)
+
+    def test_windows_can_be_listed(self):
+        for window in open_windows():  # none on Linux
+            self.assertGreater(window.rect[2], window.rect[0])
 
 
 class TestOtherWays(FollowCase):

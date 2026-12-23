@@ -35,6 +35,7 @@ from meikipop.ocr.ocr import DEFAULT_PROVIDER
 from meikipop.translate import look as looks, watch
 from meikipop.translate.offline import describe_context, detect_language
 from meikipop.utils.logger import CONSOLE_ONLY
+from meikipop.utils.open_windows import open_windows
 
 if IS_WAYLAND:
     from meikipop.screenshot import wayland_mss_shim
@@ -49,7 +50,7 @@ CACHE_SIZE = 500
 RECENT_LINES = 4           # earlier lines that the offline translator gets as context
 NEARBY_TEXTS = 6
 MIN_REQUEST_GAP = 1.5      # seconds between two requests to an online translator, at most
-WATCH_EVERY = 0.045        # seconds between two looks at the screen while translations are shown (plus the work)
+WATCH_EVERY = 0.03         # seconds between two looks at the screen while translations are shown (plus the work)
 IDLE_EVERY = 0.2           # the same while there are none
 SETTLE = 0.35              # text must stay the same for this long before it is translated (typewriter text)
 CALM_SHARE = 0.015         # less of the picture than this changes between two looks: nothing is moving
@@ -58,6 +59,10 @@ REMEMBER = 12              # seconds to remember hidden text, which may only be 
 SEARCH_TIME = 0.04         # seconds to spend on finding moved text before looking at the screen again
 READ_AGAIN = 0.1           # when a shown text may have changed, read the screen again this soon
 CUT_OFF_FOR = 3.0          # seconds that the visible rest of a half covered text isn't translated by itself
+COVER_TIME = 1.0           # letters that change this soon after another window or tab came up are covered by it
+GLANCE_EVERY = 0.01        # seconds between two checks of the open windows while waiting for the next look
+ALERT_FOR = 0.3            # seconds to look as often as possible after a window moved: it takes a moment to be drawn
+NEW_PAGE_CHANGE = 0.05     # share of the picture beside the texts that changes at once when a page is replaced
 HOLD = 20                  # seconds to wait for the next translation before the old one is hidden anyway
 OFFLINE_AT_ONCE = 8        # texts given to the offline translator together, so vanished text isn't waited for
 BACKOFF_START = 30         # first pause after a "too many requests" answer, doubling up to BACKOFF_MAX
@@ -118,6 +123,9 @@ class TranslatedBlock:
     clip: tuple = ()            # areas where something lies on top of the space that the translation also uses
     spot: Spot = field(default_factory=Spot)
     font_px: int = 0            # the size that this text had earlier
+    on_top: tuple = ()          # the windows that the text is in, see _windows_over
+    on_top_changed: float = 0.0  # when another window or tab came up there
+    window_came: float = 0.0    # the same, but only for windows
     waits: bool = False         # translated, but another part of the text that it replaces isn't yet
 
     @property
@@ -141,8 +149,8 @@ class Style:
 class Frame:
     """One screenshot."""
 
-    def __init__(self, shot, taken_at):
-        self.shot, self.taken_at = shot, taken_at
+    def __init__(self, shot, taken_at, windows=()):
+        self.shot, self.taken_at, self.windows = shot, taken_at, windows
         self.pixels = np.frombuffer(shot.raw, np.uint8).reshape(shot.height, shot.width, 4)
         self.dots = np.ascontiguousarray(self.pixels[2::5, 2::5, :3])  # enough to notice any new text, and quick
         self._made = {}
@@ -283,6 +291,8 @@ class TranslateWorker(threading.Thread):
         self.pools = None  # the threads for reading and translating. Without them, _tick does everything itself
         self.answers = queue.Queue()  # what those threads found out, for the watching thread
         self.generation = 0
+        self.titles = {}         # window -> (its title, when that changed lately)
+        self.alert_until = 0.0   # a window moved or came up just now
         self.wants_reset = False
         self.on_ready = None  # is told about each translation as soon as it is ready
         self._sct = None
@@ -344,10 +354,22 @@ class TranslateWorker(threading.Thread):
                 self._close_capture()
                 time.sleep(1)
             pause = WATCH_EVERY if self.blocks or self.hidden or self.reading else IDLE_EVERY
-            time.sleep(max(pause, (time.perf_counter() - started) * 0.5))  # leave time for a slow PC's other work
+            self._pause(max(pause, (time.perf_counter() - started) * 0.5))  # leave time for a slow PC's other work
         self._close_capture()
         for pool in self.pools:
             pool.shutdown(wait=False, cancel_futures=True)
+
+    def _pause(self, seconds):
+        """Wait for the next look, but not when another window comes up in front of a text."""
+        end = time.perf_counter() + seconds
+        while (now := time.perf_counter()) < end:
+            time.sleep(min(GLANCE_EVERY, end - now))
+            if self.blocks and self.frame and self.area:
+                windows = open_windows()
+                if any(self._windows_over(b, windows) != b.on_top for b in self.blocks):
+                    self.alert_until = time.perf_counter() + ALERT_FOR
+                if time.perf_counter() < self.alert_until:
+                    return
 
     # ---- one round ----
 
@@ -361,6 +383,7 @@ class TranslateWorker(threading.Thread):
             return
         frame = self._grab(area)
         before, self.frame = self.frame, frame
+        self._note_windows(frame)
         if before is None or frame.shot.raw != before.shot.raw:
             changed = frame.changes(before) if before else np.zeros(frame.dots.shape[:2], bool)
             calm = np.count_nonzero(changed) < CALM_SHARE * changed.size
@@ -387,10 +410,10 @@ class TranslateWorker(threading.Thread):
         now = time.perf_counter()
         if self.pools is None:
             with mss.mss() as sct:
-                return Frame(sct.grab(area), now)
+                return Frame(sct.grab(area), now, open_windows())
         if self._sct is None:
             self._sct = mss.mss()  # starting it each time would cost more than the screenshot
-        return Frame(self._sct.grab(area), now)
+        return Frame(self._sct.grab(area), now, open_windows())
 
     def _close_capture(self):
         if self._sct is not None:
@@ -444,7 +467,17 @@ class TranslateWorker(threading.Thread):
         now = frame.taken_at
         states = {b.uid: watch.SAME if b.outgoing else b.watched.compare(frame.pixels) for b in self.blocks}
         changed = [b for b in self.blocks if states[b.uid] == watch.GONE]
-        moving = self._has_moved(changed, frame)
+        covered = {b.uid for b in self.blocks if self._is_covered(b, states[b.uid], now)}
+        if covered:  # Windows says so, which is the quickest answer: hide these before anything else is worked out
+            for b in self.blocks:
+                if b.uid in covered:
+                    self._hide(b, now)
+            self.blocks = [b for b in self.blocks if b.uid not in covered]
+            changed = [b for b in changed if b.uid not in covered]
+            self._show()
+        outgoing = [b for b in self.blocks if b.outgoing]
+        moving = bool(changed) and (self._is_new_page(changed, frame, before, now) or self._has_moved(changed, frame)) \
+            or self._has_scrolled(changed + outgoing, frame, before, now)
         waited_for = {uid for b in self.blocks if not b.failed for uid in b.replaces}
         staying = []
         for b in self.blocks:
@@ -469,6 +502,71 @@ class TranslateWorker(threading.Thread):
         self._show()  # hide what is gone first: everything after this takes longer
         if self.hidden:
             self._bring_back(frame, calm, now, before or frame)
+
+    def _windows_over(self, b, windows):
+        """The windows that the text is in or behind, and the title of the last one: a browser puts its tab there."""
+        x, y = self.area["left"], self.area["top"]
+        x0, y0, x1, y1 = watch.shifted(looks.union(b.lines), x, y)
+        found = []
+        for w in windows:
+            left, top, right, bottom = w.rect
+            if left < x1 and right > x0 and top < y1 and bottom > y0:
+                found.append((w.id, w.rect))
+                if left <= x0 and top <= y0 and right >= x1 and bottom >= y1:
+                    return tuple(found), self._title(w)
+        return tuple(found), ""
+
+    def _title(self, w):
+        """Without numbers, and "" for a program that keeps changing its title, for example to show its speed."""
+        title, times = re.sub(r"\d+", "", w.title), self.titles.get(w.id, ("", ()))[1]
+        return "" if len(times) > 6 else title
+
+    def _note_windows(self, frame):
+        now, titles = frame.taken_at, {}
+        for w in frame.windows:
+            title = re.sub(r"\d+", "", w.title)
+            before, times = self.titles.get(w.id, (title, ()))
+            times = tuple(t for t in times if now - t < 10)
+            titles[w.id] = title, times if title == before else times + (now,)
+        self.titles = titles
+        for b in self.blocks:
+            on_top = self._windows_over(b, frame.windows)
+            if on_top != b.on_top:
+                if b.on_top and (on_top[0] != b.on_top[0] or on_top[1] and b.on_top[1]):
+                    b.on_top_changed = now
+                    self.alert_until = time.perf_counter() + ALERT_FOR  # it may not be drawn yet
+                    if on_top[0] != b.on_top[0]:
+                        b.window_came = now
+                b.on_top = on_top
+
+    def _is_covered(self, b, state, now):
+        """The letters are not what they were. Did another window or tab come up there? Then what is there now has
+        nothing to do with the old translation, even if it is text too."""
+        if state in (watch.KEPT, watch.PARTLY) and not b.outgoing:
+            # A new window fades in, so the first sign of it is enough. Over a video there are always such signs
+            return b.window_came > now - ALERT_FOR and not self._is_busy(b, now)
+        if state != watch.GONE and not b.outgoing:
+            return False
+        since = b.outgoing or b.doubt_since or now
+        return bool(b.on_top_changed) and b.on_top_changed > since - COVER_TIME
+
+    def _has_scrolled(self, changed, frame, before, now):
+        """Whether the page moved so far that the old text is no longer on it."""
+        return before is not None and any(not self._is_busy(b, now) and b.watched.scrolled(frame.pixels, before.pixels)
+                                          for b in changed[:3])
+
+    def _is_new_page(self, changed, frame, before, now):
+        """Most texts are gone at once and so is what was around them. New subtitles or dialogue are only a text or
+        two, and the rest of a menu stays as it was."""
+        known = [b for b in self.blocks if not b.outgoing]
+        fresh = [b for b in changed if not b.doubt_since]
+        if len(fresh) < 3 or len(fresh) < 0.6 * len(known) or any(self._is_busy(b, now) for b in fresh):
+            return False
+        beside = np.ones(frame.dots.shape[:2], bool)
+        for b in known:
+            x0, y0, x1, y1 = (v // 5 for v in b.watched.rect)
+            beside[y0:y1 + 1, x0:x1 + 1] = False
+        return bool(beside.any()) and float(frame.changes(before)[beside].mean()) > NEW_PAGE_CHANGE
 
     def _may_be_text(self, b, frame, now):
         """If this says no, the text is certainly gone. Otherwise the OCR has to find out what is there now."""
@@ -557,6 +655,9 @@ class TranslateWorker(threading.Thread):
             if time.perf_counter() - started > SEARCH_TIME:
                 waiting.append(b)  # its turn comes at the next look: hiding must never have to wait
                 continue
+            if now - b.window_came < ALERT_FOR:
+                waiting.append(b)  # still readable through a window that is only fading in
+                continue
             restless = min(0.25 * (b.hides - 1), 2.0) if b.hides > 1 else 0
             if now - b.hidden_since < restless:
                 waiting.append(b)
@@ -585,7 +686,7 @@ class TranslateWorker(threading.Thread):
     def _placed_at(self, b, frame, dx, dy):
         height, width = frame.pixels.shape[:2]
         b.watched.move(frame.pixels, dx, dy)
-        b = replace(b, x=b.x + dx / width, y=b.y + dy / height, lines=[watch.shifted(r, dx, dy) for r in b.lines],
+        b = replace(b, on_top=(), on_top_changed=0.0, window_came=0.0, x=b.x + dx / width, y=b.y + dy / height, lines=[watch.shifted(r, dx, dy) for r in b.lines],
                     hidden_since=0.0, around=None, clip=(), spot=b.spot.moved(dx, dy) if dx or dy else b.spot,
                     nearby=self._surroundings(frame, b.watched.rect, b.size))
         if dx or dy:
@@ -662,10 +763,12 @@ class TranslateWorker(threading.Thread):
             return None
         look.letters = None  # no longer needed
         b = p.box
-        return TranslatedBlock(
+        block = TranslatedBlock(
             text, "", b.center_x - b.width / 2, b.center_y - b.height / 2, b.width, b.height,
             look if blends_in() else None, lines, size, vertical, watched, frame.taken_at, looked_at=frame.taken_at,
             nearby=self._surroundings(frame, watched.rect, size), paragraph=p)
+        block.on_top = self._windows_over(block, frame.windows)
+        return block
 
     def _without(self, f, known, frame):
         """The OCR sometimes joins texts that it kept apart before. Returns the part that isn't known yet, or None."""
