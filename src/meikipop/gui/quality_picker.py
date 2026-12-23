@@ -1,29 +1,38 @@
 # meikipop/gui/quality_picker.py
 """Settings > Translate: choose and download a model for the offline translator."""
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QRadioButton, QVBoxLayout, QWidget
 
+from meikipop.gui.info_icon import InfoIcon
 from meikipop.translate.offline import MODELS, offline_translator, recommended
 from meikipop.utils.downloads import readable_size
 
-# What the level is for, and the details behind its (i) icon
+MEASURED = ("Speed was measured on an RTX 4070 SUPER with a demanding game (simulated) running. Other PCs differ, and "
+            "without a graphics card it is slower.")
+# What the level is for, and the details behind its (i) icon. Only say what our own tests showed.
 TEXTS = {
-    "lightweight": (
-        "Quick and easy to run. Best for menus and demanding games. May be less accurate.",
-        "Uses Gemma 4 E2B by Google.\n\n"
-        "Good for menus, items and short lines. Long conversations and slang are more often wrong.\n\n"
-        "Also the better choice for a PC without a gaming graphics card. It then runs on the processor and is slower."),
+    "best": (
+        "The most accurate and the largest download. Uses the most graphics memory. "
+        "Best for visual novels, shows and reading.",
+        "Model: Gemma 4 12B\nMaker: Google\nLicense: Apache 2.0\n\n"
+        "It scored 96 out of 100 in our own test of 110 lines. Balanced came close with 94.\n\n"
+        "Next to a demanding game, the game dropped from 60 to about 55 frames per second. The other levels didn't "
+        "slow it down. Only tested on a 12 GB graphics card.\n\n" + MEASURED),
     "balanced": (
-        "Good accuracy with moderate graphics card use. Best for most games and everyday use.",
-        "Uses Gemma 4 E4B by Google.\n\n"
-        "The most accurate level, also for visual novels, shows and reading. In our own test of 110 lines it made "
-        "far fewer mistakes than Lightweight.\n\n"
-        "Graphics cards with 10 GB or more have room for it next to a demanding game. With 8 GB it fits next to "
-        "lighter games."),
+        "Good accuracy with a medium download. Best for most games and everyday use.",
+        "Model: Gemma 4 E4B\nMaker: Google\nLicense: Apache 2.0\n\n"
+        "It scored 94 out of 100 in our own test of 110 lines.\n\n" + MEASURED),
+    "lightweight": (
+        "The smallest download and the easiest to run. Best for menus and demanding games. May be less accurate.",
+        "Model: Gemma 4 E2B\nMaker: Google\nLicense: Apache 2.0\n\n"
+        "It scored 83 out of 100 in our own test of 110 lines.\n\n"
+        "Also the better choice for a PC without a gaming graphics card.\n\n" + MEASURED),
     "original": (
         "The model you already have. It keeps working, but is the least accurate.",
-        "Uses Hy-MT3 1.8B by Tencent, the only model in earlier versions of Moji.\n\n"
-        "You can keep it, or download one of the others and then remove this one in Settings > Downloads."),
+        "Model: Hy-MT3 1.8B\nMaker: Tencent\nLicense: Apache 2.0\n\n"
+        "It scored 72 out of 100 in our own test of 110 lines. It was the only model in earlier versions of Moji.\n\n"
+        "You can keep it, or download one of the others and then remove this one in Settings > Downloads.\n\n"
+        + MEASURED),
 }
 
 
@@ -37,24 +46,21 @@ class LevelCard(QFrame):
         self.radio = QRadioButton(model.title)
         self.radio.setAccessibleDescription(description)
         self.radio.toggled.connect(self._show_selected)
-        info = QLabel("i")
-        info.setObjectName("info")
-        info.setFixedSize(16, 16)
-        info.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        info.setToolTip(details)
-        info.setCursor(Qt.CursorShape.WhatsThisCursor)
+        self.info = InfoIcon(model.title, details)
         self.badge = QLabel("Recommended for this PC")
         self.badge.setObjectName("recommended")
         top = QHBoxLayout()
         top.setSpacing(8)
         top.addWidget(self.radio)
-        top.addWidget(info)
+        top.addWidget(self.info)
         top.addWidget(self.badge)
         top.addStretch()
 
         text = QLabel(description)
         text.setWordWrap(True)
-        facts = QLabel(f"Download: {readable_size(model.size)}   •   Graphics memory: {model.memory}")
+        facts = QLabel(f"Download: {readable_size(model.size)}   •   Graphics memory: {model.memory}   •   "
+                       f"Speed: {model.speed}")
+        facts.setWordWrap(True)
         facts.setObjectName("muted")
         self.status = QLabel()
         self.status.setObjectName("muted")
@@ -91,7 +97,7 @@ class QualityPicker(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 4, 0, 4)
         layout.setSpacing(8)
-        layout.addWidget(QLabel("Translation Quality:"))
+        layout.addWidget(QLabel("Translation Model:"))
         self.group = QButtonGroup(self)
         self.cards = {}
         best = recommended()

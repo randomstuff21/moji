@@ -1,5 +1,5 @@
 # meikipop/gui/settings_dialog.py
-from PyQt6.QtCore import Qt, QObject, QEvent
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QIcon, QFontDatabase
 from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
                              QSpinBox, QCheckBox, QPushButton, QColorDialog, QVBoxLayout, QHBoxLayout,
@@ -11,6 +11,7 @@ from meikipop.dictionary.lookup import Lookup
 from meikipop.config.config import config, APP_NAME, APP_VERSION, BASED_ON, IS_WINDOWS
 from meikipop.gui.downloads_page import DownloadsPage
 from meikipop.gui.ui_theme import settings_stylesheet, THEME_CHOICES, display_name
+from meikipop.gui.info_icon import LabelIcon
 from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
 from meikipop.gui.quality_picker import QualityPicker
@@ -184,7 +185,9 @@ HELP = {
                          "the game or page.\n"
                          "• Solid Box: a box in your Color Preset. Always the same look and easy to spot.",
     "Overlay Font Size": "Used by Solid Box and by the panel. Blend In uses the size of the original text.",
-    "Show Original Text": "Displays the source text above the translation. Panel style only.",
+    "Show Original Text": "Shows the original text above the translation, in the panel.\n\n"
+                          "Only works when Translation Position is Panel Below Region, which needs Capture Area set "
+                          "to Custom Region. With Overlay on Text, the translation covers the original instead.",
     "Refresh Interval": "How often the capture area is checked for new text. Lower is more responsive; higher "
                         "uses less CPU.",
     "Mode Cycle Hotkey": "Cycles between Lookup, Translating a Custom Region, and Translating the screen under "
@@ -192,18 +195,6 @@ HELP = {
     "Always Show Mode Indicator": "Keeps the mode indicator visible at all times instead of briefly after each "
                                   "change. It is excluded from screenshots and recordings.",
 }
-
-
-class InfoIconPlacer(QObject):
-    """Keeps a small (i) icon just after a label's text."""
-
-    def eventFilter(self, label, event):
-        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            icon = label.findChild(QLabel, "info")
-            if icon:
-                x = label.fontMetrics().horizontalAdvance(label.text()) + 6
-                icon.move(x, max((label.height() - icon.height()) // 2, 0))
-        return False
 
 
 def pretty_hotkey(combo: str) -> str:
@@ -708,8 +699,14 @@ class SettingsDialog(QDialog):
 
         self.translate_show_original_check = QCheckBox()
         self.translate_show_original_check.setChecked(config.translate_show_original)
-        self.translate_show_original_check.setToolTip("Only for the 'one box' style")
-        tr_box_layout.addRow("Show Original Text:", self.translate_show_original_check)
+        self.translate_show_original_label = QLabel("Show Original Text:")
+        self.translate_show_original_note = QLabel("Only works with Panel Below Region")
+        self.translate_show_original_note.setObjectName("muted")
+        show_original_row = QHBoxLayout()
+        show_original_row.setSpacing(12)
+        show_original_row.addWidget(self.translate_show_original_check)
+        show_original_row.addWidget(self.translate_show_original_note, 1)
+        tr_box_layout.addRow(self.translate_show_original_label, show_original_row)
 
         self.translate_hide_empty_check = QCheckBox()
         self.translate_hide_empty_check.setChecked(config.translate_hide_when_empty)
@@ -836,6 +833,9 @@ class SettingsDialog(QDialog):
         on_text = self.translate_display_combo.currentData() == "inplace"
         self.translate_style_combo.setEnabled(on_text)
         self.translate_font_spin.setEnabled(not on_text or self.translate_style_combo.currentData() == "solid")
+        self.translate_show_original_check.setEnabled(not on_text)
+        self.translate_show_original_label.setEnabled(not on_text)
+        self.translate_show_original_note.setVisible(on_text)
 
     def _update_translate_key_state(self, engine_name):
         self.deepl_key_label.setVisible(engine_name == DeepL.NAME)
@@ -874,24 +874,21 @@ class SettingsDialog(QDialog):
 
     def _add_info_icons(self):
         self._apply_wording()
-        self._info_placer = InfoIconPlacer(self)
+        self.info_icons = {}
         for layout in self.form_layouts:
             for i in range(layout.rowCount()):
                 item = layout.itemAt(i, QFormLayout.ItemRole.LabelRole)
                 label = item.widget() if item else None
                 if not isinstance(label, QLabel):
                     continue
-                text = HELP.get(label.text().rstrip(":").strip())
+                title = label.text().rstrip(":").strip()
+                text = HELP.get(title)
                 if not text:
                     continue
-                icon = QLabel("i", label)
-                icon.setObjectName("info")
-                icon.setFixedSize(16, 16)
-                icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                icon.setToolTip(text)
-                icon.setCursor(Qt.CursorShape.WhatsThisCursor)
-                label.setToolTip(text)
-                label.installEventFilter(self._info_placer)
+                icon = self.info_icons[label] = LabelIcon(label, title, text).icon
+                field = layout.itemAt(i, QFormLayout.ItemRole.FieldRole)
+                if field:  # the Tab key goes from a setting to its icon
+                    self.setTabOrder(field.widget() or field.layout().itemAt(0).widget(), icon)
 
     def _finalize_layout_styling(self):
         """ Sets all label columns to that width to align the controls perfectly"""
@@ -910,8 +907,8 @@ class SettingsDialog(QDialog):
                 item = layout.itemAt(i, QFormLayout.ItemRole.LabelRole)
                 if item and item.widget():
                     # Room for the (i) icon after the text, plus a little padding
-                    has_icon = item.widget().findChild(QLabel, "info") is not None
-                    widths[page] = max(widths.get(page, 0), item.widget().sizeHint().width() + (26 if has_icon else 8))
+                    has_icon = item.widget() in self.info_icons
+                    widths[page] = max(widths.get(page, 0), item.widget().sizeHint().width() + (28 if has_icon else 8))
 
         # Pass 2: Apply width and standard styling
         for layout in self.form_layouts:

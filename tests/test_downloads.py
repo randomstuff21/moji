@@ -91,12 +91,12 @@ class TestMojiFiles(FilesCase):
 
     def test_each_translation_model_can_be_removed_on_its_own(self):
         folder = self.data / "offline_translator"
-        for level in ("lightweight", "balanced"):
+        for level in ("best", "lightweight", "balanced"):
             (folder / offline.MODELS[level].file["name"]).write_text("x" * 10)
         names = {d.key: d.name for d in self.files.list() if d.key.startswith("offline")}
         self.assertEqual(names, {f"offline_{level}": f"Offline translator: {model.title}"
                                  for level, model in offline.MODELS.items()})
-        for level in ("balanced", "original"):
+        for level in ("best", "balanced", "original"):
             self.files.remove(f"offline_{level}")
             self.assertFalse((folder / offline.MODELS[level].file["name"]).exists())
             self.assertTrue((folder / f"engine-{offline.ENGINE_TAG}").exists())  # the others need it

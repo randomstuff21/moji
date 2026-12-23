@@ -75,8 +75,9 @@ class MojiFiles:
              [(data, "screen_ai", rf"{version}(\.tmp)?|(windows|linux|mac)[a-z0-9-]*-{version}\.zip(\.part)?")]),
             *((key, f"Offline translator: {name}", "Translates on this PC.",
                [(data, "offline_translator", rf"{model}[\w.-]+\.gguf(\.part)?")])
-              for key, name, model in (("offline_lightweight", "Lightweight", "gemma-4-E2B"),
+              for key, name, model in (("offline_best", "Best Quality", "gemma-4-12b"),
                                        ("offline_balanced", "Balanced", "gemma-4-E4B"),
+                                       ("offline_lightweight", "Lightweight", "gemma-4-E2B"),
                                        ("offline_original", "Original", "Hy-MT"))),
             # Shared by all models, so it only shows up on its own when no model is left
             (OFFLINE_ENGINE, "Offline translator", "The program that runs the translation models.",

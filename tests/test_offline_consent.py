@@ -172,7 +172,8 @@ class TestQuestion(ConsentCase):
 
 class TestLevels(ConsentCase):
     def test_new_users_get_what_fits_their_pc(self):
-        for gigabytes, level in ((0, "lightweight"), (8, "lightweight"), (12, "balanced")):
+        for gigabytes, level in ((0, "lightweight"), (8, "lightweight"), (12, "balanced"),
+                                 (24, "balanced")):
             with mock.patch.object(offline, "graphics_memory", return_value=gigabytes * 1024 ** 3):
                 self.assertEqual(self.translator.level(), level)
 
@@ -243,16 +244,16 @@ class TestPicker(ConsentCase):
     def shown(self, picker):
         return [level for level, card in picker.cards.items() if not card.isHidden()]
 
-    def test_new_users_see_two_levels_and_one_recommendation(self):
+    def test_new_users_see_three_levels_best_first_and_one_recommendation(self):
         picker = self.picker()
-        self.assertEqual(self.shown(picker), ["lightweight", "balanced"])
+        self.assertEqual(self.shown(picker), ["best", "balanced", "lightweight"])
         self.assertEqual([level for level, c in picker.cards.items() if not c.badge.isHidden()], ["lightweight"])
         self.assertEqual(picker.level(), "lightweight")
 
     def test_the_old_model_shows_only_for_people_who_have_it(self):
         self.install(ORIGINAL)
         picker = self.picker()
-        self.assertEqual(self.shown(picker), ["lightweight", "balanced", "original"])
+        self.assertEqual(self.shown(picker), ["best", "balanced", "lightweight", "original"])
         self.assertEqual(picker.level(), "original")
         self.assertTrue(picker.cards["original"].button.isHidden())
 

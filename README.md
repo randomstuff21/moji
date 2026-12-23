@@ -114,7 +114,7 @@ changes are saved to a platform-specific user data directory which contains `con
 | chrome screen ai (reads the text on your screen) | first start | google | about 77 mb (125 mb unpacked) on windows |
 | meiki ocr | only if screen ai can't load, or you choose it | hugging face | |
 | mida + VOCR6 | only if you choose it | hugging face | |
-| offline translator | only if you choose it and click `Download` | github and hugging face | about 3.3 gb (lightweight) or 5.2 gb (balanced) |
+| offline translator | only if you choose it and click `Download` | github and hugging face | about 7.0 gb (best quality), 5.2 gb (balanced) or 3.3 gb (lightweight) |
 
 the dictionary, screen ai and the offline translator are checked against known fingerprints (sha-256) before they are used.
 

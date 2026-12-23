@@ -1,8 +1,8 @@
 # meikipop/translate/offline.py
 """Free offline translation that runs on this PC (no key, no limits, nothing sent online).
 
-Models: Gemma 4 E2B ("Lightweight") and E4B ("Balanced") by Google, both Apache-2.0. People who already
-        had Hy-MT3-1.8B by Tencent (Apache-2.0) keep it as "Original".
+Models: Gemma 4 12B ("Best Quality"), E4B ("Balanced") and E2B ("Lightweight") by Google, all Apache-2.0.
+        People who already had Hy-MT3-1.8B by Tencent (Apache-2.0) keep it as "Original".
 Engine: llama.cpp (MIT), the official Windows build. It uses the graphics card through Vulkan and
         falls back to the processor.
 
@@ -52,26 +52,32 @@ class Model:
     file: dict
     size: int        # bytes to download
     memory: str      # graphics memory it uses, measured
+    speed: str       # time for one line, measured (see gui/quality_picker.py)
     prompts: str     # which wording it understands: "gemma" or "hunyuan"
 
 
-MODELS = {
-    "lightweight": Model("Lightweight", {
-        "url": "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/"
-               "675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf",
-        "sha256": "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
-        "name": "gemma-4-E2B_q4_0-it.gguf"}, 3_349_516_256, "1.5 GB", "gemma"),
+MODELS = {  # best first, which is also the order in Settings
+    "best": Model("Best Quality", {
+        "url": "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/"
+               "29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf",
+        "sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+        "name": "gemma-4-12b-it-qat-q4_0.gguf"}, 6_975_879_296, "7.9 GB", "about 0.5 s per line", "gemma"),
     "balanced": Model("Balanced", {
         "url": "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/"
                "4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf",
         "sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
-        "name": "gemma-4-E4B_q4_0-it.gguf"}, 5_154_941_280, "3.1 GB", "gemma"),
+        "name": "gemma-4-E4B_q4_0-it.gguf"}, 5_154_941_280, "3.1 GB", "about 0.3 s per line", "gemma"),
+    "lightweight": Model("Lightweight", {
+        "url": "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/"
+               "675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf",
+        "sha256": "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
+        "name": "gemma-4-E2B_q4_0-it.gguf"}, 3_349_516_256, "1.5 GB", "about 0.1 s per line", "gemma"),
     # The only model before the quality setting existed. Kept for people who have it, not offered to others.
     "original": Model("Original", {
         "url": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/"
                "02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf",
         "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
-        "name": "Hy-MT3-1.8B-Q4_K_M.gguf"}, 1_348_432_160, "1.8 GB", "hunyuan"),
+        "name": "Hy-MT3-1.8B-Q4_K_M.gguf"}, 1_348_432_160, "1.8 GB", "about 0.1 s per line", "hunyuan"),
 }
 BALANCED_MEMORY = 9.5 * 1024 ** 3   # graphics memory that fits Balanced, the desktop and a demanding game
 SPARE_SPACE = 1024 ** 3  # must stay free on the disk after the download
@@ -121,7 +127,8 @@ def describe_context(text, recent=(), nearby=()) -> str:
 
 
 def recommended() -> str:
-    """The best level for this PC, with room left for a game."""
+    """The best level for this PC, with room left for a game. Best Quality is never picked automatically: it slowed a
+    game down in our test, and Balanced was nearly as accurate."""
     return "balanced" if graphics_memory() >= BALANCED_MEMORY else "lightweight"
 
 
@@ -221,7 +228,7 @@ class OfflineTranslator:
         return bool(self._server_path()) and os.path.exists(self._model_path(level))
 
     def _first_installed(self):
-        return next((level for level in ("balanced", "lightweight", "original") if self.installed(level)), "")
+        return next((level for level in MODELS if self.installed(level)), "")
 
     def level(self) -> str:
         """The level the user chose. Without a choice: what they already have, or the best one for this PC."""

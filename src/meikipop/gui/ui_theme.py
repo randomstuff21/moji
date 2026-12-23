@@ -113,11 +113,17 @@ def settings_stylesheet(theme_name: str) -> str:
     QLabel#brand {{ font-size: 17px; font-weight: 700; padding: 0 0 8px 22px; }}
     QLabel#pageTitle {{ font-size: 22px; font-weight: 600; padding: 2px 0 6px 2px; }}
     QLabel#muted {{ color: {t['muted']}; }}
-    QLabel#info {{
-        color: {t['muted']}; border: 1px solid {t['muted']}; border-radius: 8px;
-        font-size: 10px; font-weight: 700; font-family: Georgia, serif; font-style: italic;
+    QToolButton#info {{
+        background: transparent; padding: 0;
+        color: {t['muted']}; border: 1px solid {t['muted']}; border-radius: 9px;
+        font-size: 11px; font-weight: 700; font-family: Georgia, serif; font-style: italic;
     }}
-    QLabel#info:hover {{ color: {t['accent']}; border-color: {t['accent']}; }}
+    QToolButton#info:hover, QToolButton#info:focus {{ color: {t['accent']}; border-color: {t['accent']}; }}
+    QToolButton#info:focus {{ background: {t['hover']}; }}
+    QFrame#infoBubble {{ background: {t['surface']}; border: 1px solid {t['muted']}; border-radius: 9px; }}
+    QFrame#infoBubble QLabel {{ color: {t['text']}; font-family: {font}; font-size: 13px; font-weight: 400; }}
+    QFrame#infoBubble QLabel#infoTitle {{ font-weight: 600; }}
+    QLabel:disabled {{ color: {t['muted']}; }}
     QLabel#recommended {{ color: #3B82F6; font-size: 11px; font-weight: 600; }}
 
     /* Sidebar */
