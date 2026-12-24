@@ -78,6 +78,21 @@ def changed_areas(before, now, at) -> tuple:
     return tuple(found)
 
 
+def outside(areas, rects) -> tuple:
+    """The parts of the areas that don't lie in any of the rects."""
+    for x0, y0, x1, y1 in rects:
+        parts = []
+        for a in areas:
+            left, top, right, bottom = max(a[0], x0), max(a[1], y0), min(a[2], x1), min(a[3], y1)
+            if left >= right or top >= bottom:
+                parts.append(a)
+                continue
+            around = (a[0], a[1], a[2], top), (a[0], bottom, a[2], a[3]), (a[0], top, left, bottom), (right, top, a[2], bottom)
+            parts += [p for p in around if p[0] < p[2] and p[1] < p[3]]
+        areas = parts
+    return tuple(areas)
+
+
 class Watched:
     """Remembers what one text looked like. `frame` is a BGRA screenshot, `lines` are its lines in pixels."""
 
@@ -251,6 +266,17 @@ class Watched:
                 (self._spread_of(now)[wrong] >= 0.4 * self.spread[wrong]).all():  # other characters, not a cover
             return PARTLY
         return GONE
+
+    def character_changed(self, frame) -> bool:
+        """Whether a character or two look a little different while the rest is exactly as it was, like a 6 that
+        became an 8. Too little to notice by itself, but enough to believe the OCR when it reads another number."""
+        useful = self.letter_count >= 4
+        useful[0] = False
+        if not _inside(self.rect, frame) or useful.sum() < 3:
+            return False
+        changed = (difference(cut(frame, self.rect), self.first) > LETTER_CHANGE) & self.letters
+        share = np.bincount(self.cells[changed], minlength=self.count)[useful] / self.letter_count[useful]
+        return bool(share.max() > 0.08 and np.median(share) < 0.05)
 
     def _wobbled(self, now):
         """The same text, a pixel or so away."""

@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import QApplication
 
 from meikipop.config.config import config
 from meikipop.gui import blend
-from meikipop.gui.translate_overlay import InPlaceOverlay
+from meikipop.gui.translate_overlay import BoxOverlay, InPlaceOverlay
 from meikipop.ocr.interface import BoundingBox, Paragraph, Word
 from meikipop.translate import engines, look as looks, offline, watch, worker as worker_module
 from meikipop.translate.worker import TranslateWorker
@@ -276,6 +276,49 @@ class TestCovered(FollowCase):
         after = next(b for b in self.shown if b.original == "設定を変更する")
         self.assertEqual((after.spot, after.clip), (before, ()))
 
+    def test_a_shadow_on_the_text_does_not_cut_the_cover(self):
+        """The shadow of a window next to the text isn't something in front of it: the original must stay covered."""
+        self.start()
+        b = next(b for b in self.shown if b.original == "設定を変更する")
+        picture = self.screen.picture()
+        picture[85:105, 60:400] = (picture[85:105, 60:400] * 0.55).astype(np.uint8)
+        self.screen.picture = lambda: picture
+        self.look(3)
+        after = next(b for b in self.shown if b.original == "設定を変更する")
+        self.assertTrue(after.clip)  # the space around it is still left alone
+        x0, y0, x1, y1 = looks.union(b.lines)
+        for left, top, right, bottom in after.clip:
+            self.assertFalse(left < x1 and right > x0 and top < y1 and bottom > y0, (left, top, right, bottom))
+
+    def test_nothing_old_is_left_in_a_hidden_overlay(self):
+        """Windows shows the last picture of a window again when it comes back, so that picture must be empty."""
+        self.start()
+        painted = []
+
+        class Spy(InPlaceOverlay):
+            def paintEvent(self, event):
+                super().paintEvent(event)
+                painted.append(len(self.blocks))
+        overlay = Spy()
+        self.addCleanup(overlay.deleteLater)
+        overlay.show_blocks({"left": 0, "top": 0, "width": W, "height": H}, self.shown)
+        self.app.processEvents()
+        self.assertEqual(painted[-1], 2)
+        overlay.hide()
+        self.assertEqual(painted[-1], 0)
+
+    def test_nothing_old_is_left_in_a_hidden_box(self):
+        self.start()
+        box = BoxOverlay()
+        self.addCleanup(box.deleteLater)
+        box.show_blocks({"left": 0, "top": 0, "width": W, "height": H}, self.shown)
+        self.assertTrue(box.frame.isVisible())
+        box.hide()
+        self.assertFalse(box.frame.isVisibleTo(box))
+        box.show_blocks({"left": 0, "top": 0, "width": W, "height": H}, self.shown)
+        self.assertTrue(box.frame.isVisible())
+        self.assertIn("T 設定", box.label.text())
+
     def test_hidden_while_translating(self):
         """Nothing is shown for text that vanished before its translation was ready."""
         def slow(texts):
@@ -437,6 +480,26 @@ class TestBackgrounds(FollowCase):
             self.look()
             self.assertEqual(len(self.shown), 2)
         self.assertEqual({b.look.background for b in self.shown}, {(30, 90, 200)})
+
+    def test_a_number_that_looks_almost_like_the_last_one(self):
+        self.screen = Screen(("残り時間19秒です", 100, 100))
+        self.start()
+        self.screen.texts = [("残り時間18秒です", 100, 100)]
+        with mock.patch.object(watch.Watched, "compare", lambda *_: watch.SAME):  # as if the pixels didn't tell
+            self.look(8)
+        self.assertEqual({b.translated for b in self.shown}, {"T 残り時間18秒です"})
+        self.assertEqual(self.asked, [])
+
+    def test_a_number_that_is_only_misread_changes_nothing(self):
+        self.screen = Screen(("残り時間19秒です", 100, 100))
+        self.start()
+        self.screen.misread = {"残り時間19秒です": "残り時間18秒です"}
+        reads = self.reads
+        for i in range(12):  # something else on the screen changes, so it is read again and again
+            self.screen.front = [((500, 300 + 20 * (i % 2), 700, 400), (90, 160, 90))]
+            self.look()
+        self.assertGreater(self.reads, reads + 1)
+        self.assertEqual({b.translated for b in self.shown}, {"T 残り時間19秒です"})
 
     def test_countdown_stays_and_gets_the_new_number(self):
         self.screen = Screen(("残り時間19秒です", 100, 100))

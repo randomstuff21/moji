@@ -110,6 +110,14 @@ class InPlaceOverlay(QWidget):
             self._capture_hidden = True
         self.update()
 
+    def setVisible(self, visible):
+        # Windows keeps the last picture of a hidden window and shows it again until a new one is painted
+        if not visible and self.isVisible():
+            blocks, self.blocks = self.blocks, []
+            self.repaint()
+            self.blocks = blocks
+        super().setVisible(visible)
+
     def _remember(self, block, px, rect, fits, drawn):
         """So that the translation stays right there for as long as its text does."""
         spot, block.font_px = block.spot, px
@@ -262,7 +270,15 @@ class BoxOverlay(QWidget):
         font.setPixelSize(config.translate_font_size)
         self.label.setFont(font)
 
+    def setVisible(self, visible):
+        # Windows keeps the last picture of a hidden window and shows it again until a new one is painted
+        if not visible and self.isVisible():
+            self.frame.hide()
+            self.repaint()
+        super().setVisible(visible)
+
     def show_blocks(self, area: dict, blocks: list):
+        self.frame.show()
         original = "\n".join(b.original for b in blocks)
         translated = "\n".join(b.translated for b in blocks)
         parts = []

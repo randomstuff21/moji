@@ -660,6 +660,10 @@ class TranslateWorker(threading.Thread):
             clip = watch.changed_areas(b.around[1], pixels, area)
             if _covered_by(b.lines, clip) > 0.5:  # its own background changed: a highlight, not something on top
                 b.around, clip = (area, pixels.copy()), ()
+            # The letters are all still there, so nothing lies on them: at most a window's shadow. Without this
+            # the original text would show through the translation there
+            edge = max(2, round(0.15 * b.size))
+            clip = watch.outside(clip, [(r[0] - edge, r[1] - edge, r[2] + edge, r[3] + edge) for r in b.lines])
             if clip != b.clip:
                 b, self.dirty = replace(b, clip=clip), True
         if (b.doubt_since or b.outgoing) and not busy:
@@ -878,6 +882,10 @@ class TranslateWorker(threading.Thread):
         def same_place(a, b):
             return max(_covered_by(a.lines, b.lines), _covered_by(b.lines, a.lines)) > 0.5
         for f in found:
+            for b in self.blocks:
+                if is_sure(b) and same_place(b, f) and self._has_new_number(b, f, frame, previous):
+                    b.doubt_since = now
+                    in_doubt.append(b)
             stale = [b for b in self.blocks if (b in in_doubt or b.outgoing) and same_place(b, f)]
             sure = [b for b in self.blocks if is_sure(b) and _covered_by(b.lines, f.lines) > 0.5]
             fixed = [b for b in sure if b.translated and not self._continues(b, f)]
@@ -1012,6 +1020,17 @@ class TranslateWorker(threading.Thread):
         f.confirmed = any(_only_letters(text) == letters and _covered_by(f.lines, lines) > 0.5
                           for text, lines in previous)
         return f.confirmed
+
+    def _has_new_number(self, b, f, frame, previous) -> bool:
+        """One digit can look so much like the next that _follow sees no difference. The OCR may misread a digit too,
+        so it is only believed if that character did change a little. Over a video, where that can't be told, it has
+        to read the same number twice."""
+        if not b.translated or _numbers(f.original) == _numbers(b.original) or \
+                len(_compact(f.original)) != len(_compact(b.original)) or \
+                not _same_text(f.original, b.original, ignore_numbers=True):
+            return False
+        return b.watched.character_changed(frame.pixels) or self._is_busy(b, frame.taken_at) and not self.subtitles and \
+            any(_compact(text) == _compact(f.original) and _covered_by(f.lines, lines) > 0.5 for text, lines in previous)
 
     @staticmethod
     def _continues(b, f) -> bool:
