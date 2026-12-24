@@ -14,7 +14,7 @@ from meikipop.utils.downloads import note_downloaded_dictionary
 
 logger = logging.getLogger(__name__)
 
-# A fixed copy that is never replaced. "Updating the dictionary" in CLAUDE.md explains how to move to a new one.
+# A fixed copy that is never replaced. The update-dictionary skill (.claude/skills) explains how to move to a new one.
 DICTIONARY_RELEASE = "dictionary-2026-12-21"
 DICTIONARY_URL = f"https://github.com/randomstuff21/moji/releases/download/{DICTIONARY_RELEASE}/dictionary.zip"
 DICTIONARY_SHA256 = "26440996ba9f52e47bf0f082a2a3df01df39b1edf90b2ac69b19532708b75e10"
