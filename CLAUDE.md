@@ -7,8 +7,9 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 ## How to work
 
 - I'm new to coding. Explain what you changed and why in plain English.
-- Do only what I asked. List other ideas at the end instead of building them.
+- Finish the whole goal, including related bugs you find on the way. Ask before adding new features or changing a product decision.
 - Test what you changed, then run the full test suite once at the end. Check more thoroughly for risky changes and bugs that are hard to reproduce.
+- After any change to translate mode or the overlay, run the verify skill before saying it's done.
 - Never move or click my real mouse, and never use my real Moji settings, when testing. This also counts for one-off scripts:
   - Every test file starts with `import tests`, which sets a temporary settings folder (`MOJI_DATA_DIR`) and makes code that moves the mouse fail. Click with `QTest` on the widget or with `button.click()`.
   - Start the app or an exe only with `venv/Scripts/python tests/start_safely.py [path to Moji.exe]`. It uses a temporary folder, checks that it was really used, and closes that Moji again. Changing `LOCALAPPDATA` does not work.
