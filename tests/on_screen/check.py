@@ -10,12 +10,15 @@
 It opens a test window on the screen (stage.py), draws a region around it and runs the real screenshots, OCR,
 TranslateWorker and overlay on it. Every picture that the overlay paints is recorded, and measure.py compares that
 with what the test window showed at the same moment. Only the region is captured. It never touches the mouse, the
-keyboard, or the user's settings, and ignores what other windows do outside the region.
+keyboard, or the user's settings, and ignores what other windows do outside the region. For whole-screen translation
+the test window fills the screen, so that nothing of the user's is captured.
 
 The numbers and pictures of any problems are saved in dist/verify."""
 import tests  # first: a temporary settings folder, and hands off the mouse
 
 import argparse
+import ctypes
+import ctypes.wintypes
 import hashlib
 import json
 import os
@@ -40,6 +43,7 @@ from meikipop.config.config import config
 from meikipop.gui import translate_overlay
 from meikipop.ocr.providers.screenai import provider as screenai
 from meikipop.translate import engines, offline, worker as worker_module
+from meikipop.utils.logger import keep_own_output
 from meikipop.utils.open_windows import open_windows
 from meikipop.utils.paths import paths
 from tests.on_screen.measure import Drawn, Item, Limits, letters, measure, passed, summary
@@ -52,8 +56,15 @@ SCENES = {
     "disappearing": ("text that disappears", Limits(1.2, 0.3)),
     "covered": ("another window or tab, and scrolling", Limits(2.0, 0.3)),
     "game": ("a menu, a countdown and typed dialogue", Limits(2.0, 0.3)),
+    "korean": ("Korean: a page, subtitles over a video and a window on top", Limits(2.0, 0.3)),
+    "korean_captions": ("Korean subtitles and a growing caption", Limits(1.0, 0.3)),
+    "chinese": ("Chinese: the same as the Korean page", Limits(2.0, 0.3)),
+    "chinese_captions": ("Chinese subtitles and a growing caption", Limits(1.0, 0.3)),
+    # While only a video moves, Moji saves power and reads a whole screen every 2.8 s (see _read_if_needed)
+    "screen": ("whole-screen translation of a page with a video", Limits(3.5, 0.3)),
 }
 OUTPUT = Path(__file__).parents[2] / "dist" / "verify"
+TOO_BUSY = 150      # a pause of this many milliseconds makes the numbers unfair
 SAME_PICTURE = 6    # how far (0-255) the recording may be from a real screenshot, on average, where Moji draws
 
 ENGLISH = {
@@ -71,6 +82,16 @@ ENGLISH = {
     "秋の味覚を楽しむ祭りを開催": "A festival of autumn flavors", "駅ビルの工事が順調に進む": "Station building work is on schedule",
     "会員登録はこちらから": "Sign up here", "お問い合わせ窓口の案内": "How to contact us", "装備を変更する": "Change equipment",
     "持ち物を見る": "View items", "冒険を記録する": "Save your adventure", "北の森には魔物が出るらしい": "They say monsters roam the northern forest",
+    "새로운 도서관이 다음 달에 문을 엽니다": "A new library opens next month", "주말에는 전국에 비가 내리겠습니다": "Rain is expected this weekend",
+    "지역 고등학교가 대회에서 우승했습니다": "The local high school won", "회원 가입은 여기에서": "Sign up here", "자주 묻는 질문 보기": "Frequently asked questions",
+    "오늘은 날씨가 좋으니까 산책하러 가자": "It's such nice weather, let's go for a walk", "역 앞 카페에서 기다리고 있을게요": "I'm waiting at the café by the station",
+    "어제 한 약속을 벌써 잊어버렸어": "Did you forget yesterday's promise?", "미안해 완전히 잊고 있었어": "Sorry, I completely forgot",
+    "여러분 안녕하세요 오늘은 새로운 요리를 소개하겠습니다": "Hello everyone, today I'd like to introduce a new dish",
+    "新的图书馆下个月正式开放": "The new library opens next month", "周末全国各地都会下雨": "It will rain everywhere this weekend",
+    "歷史博物館今天免費參觀": "The history museum is free today", "请在这里注册会员": "Please sign up here", "查看常见问题解答": "See common questions",
+    "今天天气很好我们去散步吧": "The weather is nice today, let's take a walk", "我在车站前面的咖啡店等你": "I'll wait at the coffee shop by the station",
+    "你忘记昨天的约定了吗": "Did you forget what we agreed yesterday?", "对不起我完全忘记了": "I'm sorry, I forgot all about it",
+    "大家好今天我要介绍一道新菜": "Hello everyone, today I will show you a new dish",
     "気をつけて行くんだぞ": "Be careful out there", "王様がお前を呼んでいる": "The king is calling for you",
 }
 KNOWN = {letters(japanese): english for japanese, english in ENGLISH.items()}
@@ -90,6 +111,14 @@ def pretend_translation(url, text, *args, **kwargs):
             words = english.split()
             return " ".join(words[:max(1, len(words) * len(text) // len(japanese))])
     return f"(misread {hashlib.md5(text.encode()).hexdigest()[:4]})"
+
+
+def is_ours(x, y, windows) -> bool:
+    """Whether one of these windows is the front one at this point. Moji's own overlay doesn't count."""
+    user = ctypes.windll.user32
+    user.WindowFromPoint.argtypes, user.WindowFromPoint.restype = [ctypes.wintypes.POINT], ctypes.wintypes.HWND
+    user.GetAncestor.argtypes, user.GetAncestor.restype = [ctypes.wintypes.HWND, ctypes.c_uint], ctypes.wintypes.HWND
+    return user.GetAncestor(user.WindowFromPoint(ctypes.wintypes.POINT(x, y)), 2) in windows
 
 
 class Recorder(translate_overlay.InPlaceOverlay):
@@ -154,6 +183,7 @@ class Check:
         self.answers = queue.Queue()
         self.stage = subprocess.Popen([sys.executable, "-X", "utf8", "-m", "tests.on_screen.stage", str(screen)],
                                       cwd=Path(__file__).parents[2], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=open(OUTPUT / "test-window-messages.txt", "w", encoding="utf-8"),
                                       encoding="utf-8", bufsize=1)
         threading.Thread(target=self._listen, daemon=True).start()
         self.set_up_translator(translator)
@@ -171,9 +201,17 @@ class Check:
         translate_overlay.TranslateController.register_hotkeys = lambda controller: None  # leave the keyboard alone
         self.controller = translate_overlay.TranslateController(self.worker, state)
         self.overlay = self.controller.inplace = Recorder()
-        self.overlay.frame = lambda: self.worker.shown_frame.shot if self.worker.shown_frame else None
+        self.overlay.frame = lambda: self.shots.get(tuple(map(id, self.overlay.blocks)), (None, None))[1]
+        self.shots = {}  # blocks that were sent to the overlay -> the screenshot that they belong to
+        self.worker.signals.result.connect(self._remember_shot, Qt.ConnectionType.DirectConnection)
         self.worker.start()
         self.wait_for("ready")
+
+    def _remember_shot(self, area, blocks):
+        """Called in Moji's watching thread, which may be at another screenshot by the time the overlay paints."""
+        self.shots[tuple(map(id, blocks))] = blocks, self.worker.shown_frame.shot if self.worker.shown_frame else None
+        while len(self.shots) > 20:
+            self.shots.pop(next(iter(self.shots)))
 
     @staticmethod
     def set_up_translator(level):
@@ -233,7 +271,7 @@ class Check:
                 return answer
             if "ended" in answer:
                 break
-        raise RuntimeError("the test window closed or didn't answer")
+        raise RuntimeError(f"the test window closed or didn't answer. See {OUTPUT / 'test-window-messages.txt'}")
 
     # ---- one scene ----
 
@@ -245,6 +283,8 @@ class Check:
         ready = self.wait_for("area")
         area, windows = ready["area"], set(ready["windows"])
         config.translate_region = ",".join(str(area[k]) for k in ("left", "top", "width", "height"))
+        config.translate_area = self.number_of(area) if scene == "screen" else "region"
+        config.translate_source_lang = ready["language"]
         config.translate_enabled = True
         self.controller._after_change()
         self.pump(1)
@@ -262,26 +302,39 @@ class Check:
                 if w.rect[0] < area["left"] + area["width"] and w.rect[2] > area["left"] and \
                         w.rect[1] < area["top"] + area["height"] and w.rect[3] > area["top"]:
                     disturbed.add(w.title or "a window without a title")
+            # The list above leaves out some parts of Windows itself, such as the taskbar's previews
+            for x in range(1, 12):
+                for y in range(1, 8):
+                    if not is_ours(area["left"] + area["width"] * x // 12, area["top"] + area["height"] * y // 8, windows):
+                        disturbed.add("a part of Windows, such as a taskbar preview")
         timer = QTimer(timerType=Qt.TimerType.PreciseTimer, interval=50)
         timer.timeout.connect(look_around)
         timer.start()
         photo = []
-        if scene == "still":
+        if scene in ("still", "screen"):
             def compare():
                 photo.append(self.compare_with_screen(area))
                 last[0] = time.perf_counter()  # that pause was this check's own
-            QTimer.singleShot(9000, compare)
+            QTimer.singleShot(9000 if scene == "still" else 3500, compare)
         self.order("play")
         end = self.wait_for("done", truth)["done"]
         timer.stop()
         drawn, self.overlay.drawn = self.overlay.drawn, []
         return truth, drawn, end, dict(disturbed=sorted(disturbed), slowest_ms=round(slow[0] * 1000), photo=photo)
 
+    @staticmethod
+    def number_of(area):
+        """The number of the screen that the test window fills."""
+        with worker_module.mss.MSS() as camera:
+            for i, screen in enumerate(camera.monitors):
+                if i and all(screen[k] == area[k] for k in area):
+                    return str(i)
+        raise RuntimeError("the test window doesn't fill the screen, so other windows would be read too")
+
     def compare_with_screen(self, area):
         """Is the recording really what can be seen? Moji hides its overlay from screenshots. So stop Moji from
         looking, make the overlay visible to screenshots for a moment, and compare the two. Returns the average
         difference in color (0-255) where Moji has drawn something, or None if it couldn't be compared."""
-        import ctypes
         window = int(self.overlay.winId())
         self.seen.clear()
         try:
@@ -367,10 +420,7 @@ def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for old in OUTPUT.glob("*.png"):
         old.unlink()
-    # The OCR library fills the window with messages that nobody needs. Python's own errors are still shown
-    sys.stderr = os.fdopen(os.dup(2), "w", encoding="utf-8", buffering=1)
-    with open(OUTPUT / "library-messages.txt", "w") as messages:
-        os.dup2(messages.fileno(), 2)
+    keep_own_output()  # as Moji does: some OCR engines cut off the output while they read
     check, results = Check(args.screen, args.translator), []
     print(f"translator: {args.translator}, style: {args.style}. Times in seconds: median/longest.\n"
           f"{'':7}{'scene':13}{'run':>3}{'flickers':>9}{'changed':>9}{'leftover':>9}{'missing':>9}{'late':>6}"
@@ -378,9 +428,9 @@ def main():
     try:
         for run in range(1, args.runs + 1):
             for scene in args.scenes or SCENES:
-                for attempt in range(2):
+                for attempt in range(3):
                     truth, drawn, end, notes = check.play(scene)
-                    if not notes["disturbed"]:
+                    if not notes["disturbed"] and notes["slowest_ms"] <= TOO_BUSY:
                         break
                 limits = SCENES[scene][1]
                 problems, appear, vanish = measure(truth, drawn, end)
@@ -392,7 +442,7 @@ def main():
                 doubts = []
                 if notes["disturbed"]:
                     doubts.append(f"not a fair test: another window was on top ({', '.join(notes['disturbed'])})")
-                if notes["slowest_ms"] > 150:
+                if notes["slowest_ms"] > TOO_BUSY:
                     doubts.append(f"not a fair test: this PC was too busy (a pause of {notes['slowest_ms']} ms)")
                 for photo in notes["photo"]:
                     if photo is None or photo > SAME_PICTURE:
@@ -419,4 +469,5 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     code = main()
     sys.stdout.flush()
+    os.dup2(os.open(os.devnull, os.O_WRONLY), 2)  # Qt complains about the threads that are still running
     os._exit(code)  # Moji's threads and the OCR library don't always stop by themselves

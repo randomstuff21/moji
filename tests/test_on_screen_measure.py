@@ -57,6 +57,19 @@ class TestMeasure(unittest.TestCase):
         def drawn(*screens):
             return [Drawn(1.4, [item(HELLO)], picture(0), screens[0]), Drawn(3, [item(HELLO)], picture(90), screens[1])]
         self.assertEqual(self.check([(1, [text(HELLO)])], drawn(picture(5), picture(5))), ["changed"])
+        # A cover with the color of a window that is long gone: the background hardly changed
+        self.assertEqual(self.check([(1, [text(HELLO)])], drawn(picture(5), picture(9))), ["changed"])
+        # The end of a shadow that fades away in steps, which the cover follows a moment later
+        steps = [Drawn(3 + i / 20, [item(HELLO)], picture(cover), picture(behind))
+                 for i, (cover, behind) in enumerate(((60, 60), (60, 20), (60, 8), (5, 5)))]
+        self.assertEqual(self.check([(1, [text(HELLO)])], [Drawn(2.9, [item(HELLO)], picture(60), picture(60)), *steps]), [])
+        # A shadow falls on a text that stood still for long. First only something else is drawn, then its cover follows
+        drawn_first = [Drawn(1.4, [item(HELLO)], picture(5), picture(5)), Drawn(5, [item(HELLO)], picture(5), picture(60)),
+                       Drawn(5.05, [item(HELLO)], picture(60), picture(60))]
+        self.assertEqual(self.check([(1, [text(HELLO)])], drawn_first), [])
+        # But not when that takes too long
+        drawn_first[-1].t = 6
+        self.assertEqual(self.check([(1, [text(HELLO)])], drawn_first), ["changed"])
         # The cover takes on a background that changed, such as the shadow of a window
         self.assertEqual(self.check([(1, [text(HELLO)])], drawn(picture(5), picture(50))), [])
         # Over a video it always changes

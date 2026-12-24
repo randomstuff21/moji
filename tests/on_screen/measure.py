@@ -95,21 +95,27 @@ def _visible(drawn, rect) -> bool:
     return bool(part.size) and float((part > 128).mean()) >= COVERS
 
 
-def _background_changed(a, b, rect) -> bool:
-    """Whether the test window itself looks different there, for example in the shadow of another window."""
+def _background_change(a, b, rect) -> float:
+    """How much (0-255) the test window itself looks different there, for example in the shadow of another window."""
     if a.screen is None or b.screen is None or a.screen is b.screen:
-        return False
+        return 0
     around = rect[0] - 12, rect[1] - 12, rect[2] + 12, rect[3] + 12
     x, y = (_cut(d.screen, around).astype(np.int16) for d in (a, b))
-    return x.shape != y.shape or bool(x.size) and float((np.abs(x - y).max(axis=2) > 2).mean()) > 0.01
+    if x.shape != y.shape:
+        return 255
+    return float(np.percentile(np.abs(x - y).max(axis=2), 98)) if x.size else 0
 
 
-def _looks_different(a, b, rect) -> bool:
+def _picture_change(a, b, rect) -> float:
+    """How much (0-255) what Moji drew looks different there. 0 if that is too little to see."""
     if a.picture is None or b.picture is None or a.picture is b.picture:
-        return False
+        return 0
     x, y = _cut(a.picture, rect).astype(np.int16), _cut(b.picture, rect).astype(np.int16)
-    return x.shape != y.shape or bool(x.size) and \
-        float((np.abs(x - y).max(axis=2) > PIXEL_CHANGE).mean()) > CHANGED_SHARE
+    if x.shape != y.shape:
+        return 255
+    change = np.abs(x - y).max(axis=2)
+    seen = change > PIXEL_CHANGE
+    return float(np.median(change[seen])) if x.size and seen.mean() > CHANGED_SHARE else 0
 
 
 class Span:
@@ -137,7 +143,7 @@ class Life:
         self.end = None
         self.last = None       # (item, Drawn) shown last
         self.gap = Span()
-        self.background = -9.0  # when the background behind it changed last
+        self.before_now = []   # (until when, Drawn) shown in the last moments: backgrounds fade in many steps
 
 
 def measure(truth, drawn, end):
@@ -202,9 +208,11 @@ def measure(truth, drawn, end):
                 if life.first is None:
                     life.first = t
                 elif life.last:
-                    if _background_changed(life.last[1], shown, x["rect"]):
-                        life.background = t
-                    what = _difference(life.last, (item, shown), x, t - life.background < FOLLOWS)
+                    whole = (*map(min, x["rect"][:2], item.place), *map(max, x["rect"][2:], item.place[2:]))
+                    if life.last[1] is not shown:
+                        life.before_now = [x for x in life.before_now if t - x[0] < FOLLOWS] + [(t, life.last[1])]
+                    background = max((_background_change(d, shown, whole) for _, d in life.before_now), default=0)
+                    what = _difference(life.last, (item, shown), x, background)
                     if what:
                         problems.append(Problem("changed", t, 0, x["text"], what))
                 life.last = item, shown
@@ -251,7 +259,7 @@ def _belongs_to_earlier(item, life):
     return False
 
 
-def _difference(before, now, text, new_background=False):
+def _difference(before, now, text, background=0):
     """What changed about a translation although its text didn't. "" if nothing did."""
     (a, drawn_a), (b, drawn_b) = before, now
     if a is b:
@@ -267,7 +275,8 @@ def _difference(before, now, text, new_background=False):
         what.append(f"color: {a.color} became {b.color}")
     if max(abs(x - y) for x, y in zip(a.place, b.place)) > MOVED and a.translated == b.translated:
         what.append(f"place: {_whole(a.place)} became {_whole(b.place)}")
-    if not what and text["plain"] and not new_background and _looks_different(drawn_a, drawn_b, a.place):
+    # A cover takes on the background, so it may change as much as that did
+    if not what and text["plain"] and _picture_change(drawn_a, drawn_b, a.place) > 2.5 * background:
         what.append("it was drawn differently")
     return ", ".join(what)
 

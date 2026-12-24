@@ -33,6 +33,17 @@ OTHER_TAB = ["有名な作家の講演会を開催", "海岸で清掃活動が�
 FURTHER_DOWN = ["秋の味覚を楽しむ祭りを開催", "駅ビルの工事が順調に進む"]
 WINDOW = ["会員登録はこちらから", "お問い合わせ窓口の案内"]
 MENU = ["装備を変更する", "持ち物を見る", "冒険を記録する"]
+KOREAN = dict(language="ko", font="Malgun Gothic",
+              page=["새로운 도서관이 다음 달에 문을 엽니다", "주말에는 전국에 비가 내리겠습니다", "지역 고등학교가 대회에서 우승했습니다"],
+              window=["회원 가입은 여기에서", "자주 묻는 질문 보기"],
+              subtitles=["오늘은 날씨가 좋으니까 산책하러 가자", "역 앞 카페에서 기다리고 있을게요", "어제 한 약속을 벌써 잊어버렸어",
+                         "미안해 완전히 잊고 있었어"],
+              caption=["여러분", " 안녕하세요", " 오늘은", " 새로운", " 요리를", " 소개하겠습니다"])
+CHINESE = dict(language="zh", font="Microsoft YaHei UI",
+               page=["新的图书馆下个月正式开放", "周末全国各地都会下雨", "歷史博物館今天免費參觀"],
+               window=["请在这里注册会员", "查看常见问题解答"],
+               subtitles=["今天天气很好我们去散步吧", "我在车站前面的咖啡店等你", "你忘记昨天的约定了吗", "对不起我完全忘记了"],
+               caption=["大家好", "今天", "我要", "介绍", "一道", "新菜"])
 TALK = ["北の森には魔物が出るらしい", "気をつけて行くんだぞ", "王様がお前を呼んでいる"]
 
 
@@ -49,10 +60,11 @@ class Text:
     growing: bool = False  # more words are still being added
     plain: bool = True     # nothing moves behind it, so its translation must stay the same to the pixel
     covered: bool = False
+    font: str = "Yu Gothic UI"
 
 
 def _path(t: Text):
-    font = QFont("Yu Gothic UI")
+    font = QFont(t.font)
     font.setPixelSize(t.px)
     font.setBold(t.outline)
     metrics = QFontMetricsF(font)
@@ -104,7 +116,7 @@ class Stage(QObject):
         self.at = screen.geometry()
         self.page = Page("Moji test")
         x, y = self.at.x() + (self.at.width() - W) // 2, self.at.y() + (self.at.height() - H) // 2
-        self.page.setGeometry(x, y, W, H)
+        self.place = QRect(x, y, W, H)
         self.over = Page("Another window", framed=True)
         self.over.back = "#2b3140"
         self.film = _film()
@@ -155,7 +167,8 @@ class Stage(QObject):
             self.over.texts, self.page.texts = {}, {}
             self.page.back, self.page.behind = "#ffffff", None
             self.animation.stop()
-            self.region = QRect(*STRIP) if scene in ("subtitles", "captions") else QRect(0, 0, W, H)
+            self.page.setGeometry(self.at if scene == "screen" else self.place)
+            self.region = QRect(*STRIP) if scene.endswith(("subtitles", "captions")) else self.page.rect()
             self.script = getattr(self, scene)()
             next(self.script)  # draws the background
             self.page.show()
@@ -167,6 +180,7 @@ class Stage(QObject):
             left, top = (round(o + (v - o) * ratio) for v, o in ((place.x(), self.at.x()), (place.y(), self.at.y())))
             self.say(area=dict(left=left, top=top, width=int(self.region.width() * ratio),
                                height=int(self.region.height() * ratio)),
+                     language={"korean": "ko", "chinese": "zh"}.get(scene.split("_")[0], "ja"),
                      windows=[int(self.page.winId()), int(self.over.winId())])
             self.truth()
         elif name == "play":
@@ -295,6 +309,108 @@ class Stage(QObject):
             yield 3
             self.show_texts(**{key: None for key in (*page, *down)})
             yield 1.2
+
+    def korean(self):
+        return self.foreign_page(**KOREAN)
+
+    def chinese(self):
+        return self.foreign_page(**CHINESE)
+
+    def korean_captions(self):
+        return self.foreign_captions(**KOREAN)
+
+    def chinese_captions(self):
+        return self.foreign_captions(**CHINESE)
+
+    def foreign_page(self, font, page, window, subtitles, **_):
+        """Text that stays, subtitles over a video below it, and a window that comes over a part of the page."""
+        def behind(p, t):
+            p.setClipRect(QRectF(0, 330, W, 210))
+            p.drawImage(QRectF(0, 330, W, 210), self.film, QRectF(W / 2 + 400 * np.sin(t * .8), 300, W, 210))
+            p.setClipping(False)
+        self.move_behind(behind)
+        yield
+        lines = {f"line{i}": Text(t, 60, 70 + 95 * i, font=font) for i, t in enumerate(page)}
+        self.show_texts(**lines)
+        yield 2.5
+        for line in subtitles[:3]:
+            self.show_texts(sub=Text(line, W / 2, 470, 34, "#ffffff", True, True, "sub", plain=False, font=font))
+            yield 2.6
+        self.show_texts(sub=None)
+        yield 1
+        yield from self.window_over(QRect(30, 120, 620, 190), ("line1", "line2"), window, font)
+        self.show_texts(line0=None)
+        yield 1
+        self.show_texts(line1=None, line2=None)
+        yield 1.2
+
+    def window_over(self, rect, keys, texts, font="Yu Gothic UI"):
+        """Another window comes up over these texts and goes away again."""
+        before = {key: self.page.texts[key] for key in keys}
+        self.over.setGeometry(rect.translated(self.page.geometry().topLeft()))
+        self.over.texts = {f"window{i}": Text(t, 60, 65 + 75 * i, color="#ffffff", font=font) for i, t in enumerate(texts)}
+        self.page.texts.update({key: replace(t, covered=True) for key, t in before.items()})
+        self.over.show()
+        self.over.raise_()
+        self.over.repaint()
+        self.truth()
+        yield 2.5
+        self.over.hide()
+        self.page.texts.update(before)
+        self.truth()
+        yield 2
+
+    def foreign_captions(self, font, subtitles, caption, **_):
+        self.move_behind(self.draw_film)
+        yield
+        for line in subtitles:
+            self.show_texts(sub=Text(line, W / 2, 490, 32, "#ffffff", True, True, "sub", plain=False, font=font))
+            yield 2.2
+        self.show_texts(sub=None)
+        yield 1.2
+        self.animation.stop()
+        self.page.back, self.page.behind = "#111111", None
+        self.page.repaint()
+        yield 0.5
+        for i in range(len(caption)):
+            self.show_texts(caption=Text("".join(caption[:i + 1]), 90, 480, 30, "#ffffff", slot="caption",
+                                         growing=i + 1 < len(caption), font=font))
+            yield 0.28
+        yield 1.6
+        self.show_texts(caption=None)
+        yield 1
+
+    def screen(self):
+        """The whole screen: a page with a column of links, and a video with subtitles that goes on beside it."""
+        film = QRectF(600, 330, 640, 330)
+
+        def behind(p, t):
+            p.fillRect(QRectF(0, 0, self.page.width(), 40), QColor("#e4e7ee"))
+            p.drawImage(film, self.film, QRectF(W / 2 + 400 * np.sin(t * .8), 300, 640, 330))
+        self.move_behind(behind)
+        yield
+        page = {f"line{i}": Text(t, 60, 120 + 95 * i) for i, t in enumerate(PAGE)}
+        side = {f"side{i}": Text(t, 640, 120 + 80 * i, 24) for i, t in enumerate(OTHER_TAB[:3])}
+
+        def subtitle(line):
+            return Text(line, 920, 630, 30, "#ffffff", True, True, "sub", plain=False)
+        self.show_texts(**page, **side)
+        yield 5
+        for line in SUBTITLES[:4]:
+            self.show_texts(sub=subtitle(line))
+            yield 2.8
+        self.show_texts(sub=None)
+        yield 1.2
+        # Its lower edge cuts through the letters of line3, so what is left of them can't be read
+        yield from self.window_over(QRect(30, 160, 480, 230), ("line1", "line2", "line3"), WINDOW)
+        self.show_texts(side1=None)
+        yield 1.2
+        # Another page
+        self.show_texts(**{key: None for key in (*page, "side0", "side2")},
+                        **{f"down{i}": Text(t, 60, 160 + 110 * i, 30) for i, t in enumerate(FURTHER_DOWN)})
+        yield 3
+        self.show_texts(down0=None, down1=None)
+        yield 1.2
 
     def game(self):
         """A menu that stays, a countdown, and dialogue that is typed letter by letter."""
