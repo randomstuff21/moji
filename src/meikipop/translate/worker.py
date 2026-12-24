@@ -71,6 +71,8 @@ CONFIRM_FOR = 1.5          # after this long, what was read first stays
 GROWING = 0.4              # a caption that got no new words for this long is complete
 PARTS_EVERY = 0.7          # until then, its translation is updated this often
 AT_ONCE = 3                # translations at the same time, so a new line never waits for the one before it
+STILL_FOR = 0.06           # seconds without any change before a text that was covered is shown again
+FADES_FOR = 0.4            # seconds that a closing window may take to fade out
 HOLD = 20                  # seconds to wait for the next translation before the old one is hidden anyway
 OFFLINE_AT_ONCE = 8        # texts given to the offline translator together, so vanished text isn't waited for
 BACKOFF_START = 30         # first pause after a "too many requests" answer, doubling up to BACKOFF_MAX
@@ -121,6 +123,7 @@ class TranslatedBlock:
     outgoing: float = 0.0       # other text is here since then: this only stays until that is translated
     hidden_since: float = 0.0
     last_hidden: float = 0.0
+    returning: tuple = ()       # hidden, but readable again: since when, and what it looked like at which time
     searches: int = 0           # how often it was looked for elsewhere since it was hidden
     hides: int = 0              # how often it was hidden lately: a restless text has to calm down first
     failed: bool = False        # the translator had no answer
@@ -616,7 +619,7 @@ class TranslateWorker(threading.Thread):
         if b.original in self.styles:
             self.styles[b.original].update()
         b.hidden_since = b.last_hidden = now
-        b.searches = 0
+        b.searches, b.returning = 0, ()
         self.fruitless = 0  # something else may be there now
         b.doubt_since, b.misses, b.other, b.around, b.clip = 0.0, 0, "", None, ()
         if not b.outgoing:
@@ -668,8 +671,10 @@ class TranslateWorker(threading.Thread):
                 b, self.dirty = replace(b, clip=clip), True
         if (b.doubt_since or b.outgoing) and not busy:
             return b  # what is here now may be a window or other text, so its colors say nothing
-        if not calm and not busy:
-            return b  # wait until things stand still: the text itself may be gone at the next look
+        if not calm and not busy and state != watch.SAME:
+            # Wait until things stand still here: the text itself may be gone at the next look. Elsewhere a video may
+            # go on for hours, and a cover that was read through a window that fades out must not stay that long
+            return b
         if b.look is None or not b.outdated or now - b.looked_at < (0.5 if busy or b.doubt_since else 0):
             return b
         b.outdated = False
@@ -708,6 +713,9 @@ class TranslateWorker(threading.Thread):
             if now - b.hidden_since < restless:
                 waiting.append(b)
                 continue
+            if self._is_fading_out(b, frame, now):
+                waiting.append(b)  # its cover would get the colors of the window that is just going away
+                continue
             shift = (0, 0) if is_at(b, (0, 0)) else None
             if shift is None and try_moved and now - b.hidden_since < 4:
                 shift = next((s for s, _ in self.shifts if is_at(b, s)), None)
@@ -729,11 +737,29 @@ class TranslateWorker(threading.Thread):
             self.blocks = self.blocks + found
             self.dirty |= any(b.translated for b in found)
 
+    @staticmethod
+    def _is_fading_out(b, frame, now) -> bool:
+        """Whether something that was in front of this hidden text is still going away: its letters can be read again,
+        but the colors around them still change. Never waits long, because there may also be a video behind it."""
+        if b.last_hidden - b.window_came > COVER_TIME:
+            return False  # it wasn't a window that covered it
+        if not b.watched.is_at(frame.pixels, 0, 0):
+            b.returning = ()
+            return False
+        x0, y0, x1, y1 = b.watched.rect
+        edge = round(b.size / 2)
+        pixels = watch.cut(frame.pixels, watch.clip((x0 - edge, y0 - edge, x1 + edge, y1 + edge), frame.pixels))
+        since, at, before = b.returning or (now, now, pixels.copy())
+        if b.returning and np.percentile(watch.difference(before, pixels), 95) > 3:
+            at, before = now, pixels.copy()
+        b.returning = since, at, before
+        return now - at < STILL_FOR and now - since < FADES_FOR
+
     def _placed_at(self, b, frame, dx, dy):
         height, width = frame.pixels.shape[:2]
         b.watched.move(frame.pixels, dx, dy)
         b = replace(b, on_top=(), on_top_changed=0.0, window_came=0.0, x=b.x + dx / width, y=b.y + dy / height, lines=[watch.shifted(r, dx, dy) for r in b.lines],
-                    hidden_since=0.0, around=None, clip=(), spot=b.spot.moved(dx, dy) if dx or dy else b.spot,
+                    hidden_since=0.0, returning=(), around=None, clip=(), spot=b.spot.moved(dx, dy) if dx or dy else b.spot,
                     nearby=self._surroundings(frame, b.watched.rect, b.size))
         if dx or dy:
             b.hides = 0
@@ -770,6 +796,10 @@ class TranslateWorker(threading.Thread):
             interval = max(config.translate_interval_seconds, 0.2) if self.pools else 0
             if self._unsettled(now):
                 interval = min(interval, SETTLE)
+                if self.read_frame is not None and now - self.read_frame.taken_at >= SETTLE and \
+                        any(not b.settled and now - b.first_seen < 3 for b in self.blocks) and \
+                        getattr(self.ocr_processor.ocr_backend, "runs_locally", False):
+                    interval = 0  # reading itself took a part of the time already. Never for engines that work online
             elif self.fruitless >= 5:
                 # Things move, but there is no new text: don't keep the PC busy for nothing. Wait even longer if only
                 # a part that always moves changed, unless it fills the screen: a video may get a subtitle any moment.
@@ -826,7 +856,7 @@ class TranslateWorker(threading.Thread):
         look = looks.read_look(frame.rgb, lines, size, vertical)
         if look is None:
             return None
-        watched = watch.Watched(frame.pixels, lines, size, vertical, look.letters, look.letters_at)
+        watched = watch.Watched(frame.pixels, lines, size, vertical, look.letters, look.letters_at, look.color)
         if not watched.ok:
             return None
         look.letters = None  # no longer needed
@@ -912,14 +942,17 @@ class TranslateWorker(threading.Thread):
             covered = _covered_by(f.lines, known)
             if covered >= 0.7 and not self._has_grown(f, covered, sure, again, now) and \
                     not self._was_misread(f, [b for b in sure if b.uid not in shorter], previous):
-                for b in sure:
-                    b.settled |= again
+                for b in sure:  # a slip in between doesn't matter when it reads as it did at first
+                    b.settled |= again or _only_letters(f.original) == _only_letters(b.original)
                 continue
             if self.subtitles:
                 self._continue_line(f, sure + stale)
             back = next((h for h in self.hidden if h.translated and same_place(h, f) and
                          _only_letters(h.original) == _only_letters(f.original)), None)
-            if back and back.watched.is_at(self.frame.pixels, 0, 0):  # it was covered: show it exactly as before
+            fading_in = back and self.frame.taken_at - back.window_came < ALERT_FOR  # still readable through a window
+            if back and not fading_in and self._is_fading_out(back, self.frame, self.frame.taken_at):
+                continue  # _bring_back does it in a moment
+            if back and not fading_in and back.watched.is_at(self.frame.pixels, 0, 0):  # show it exactly as before
                 self.hidden = [h for h in self.hidden if h is not back]
                 self.blocks = [b for b in self.blocks if b.uid not in f.replaces] + \
                     [self._placed_at(back, self.frame, 0, 0)]
@@ -932,7 +965,7 @@ class TranslateWorker(threading.Thread):
             if f.watched.compare(self.frame.pixels) == watch.GONE:
                 continue  # it is already gone again
             if any(f.size < 0.75 * h.size and _covered_by(f.lines, h.lines) > 0.6 and self._may_be_cut_off(h)
-                   for h in self.hidden):
+                   for h in self.hidden) or any(self._is_cut_through(h, f) for h in self.hidden):
                 continue  # what sticks out from under a window: only a part of the letters, so it reads as nonsense
             old = self._reuse(f, stale)
             if old and all(abs(x - y) <= 0.2 * f.size for x, y in zip(looks.union(old.lines), looks.union(f.lines))):
@@ -1128,6 +1161,25 @@ class TranslateWorker(threading.Thread):
         return bool(h.translated) and length(f) < length(h) - 0.4 * h.size and _covered_by(f.lines, h.lines) > 0.7 and \
             (part in whole or _same_text(f.original, h.original) or
              difflib.SequenceMatcher(None, part, whole).find_longest_match().size >= 0.6 * len(part))
+
+    def _is_cut_through(self, h, f) -> bool:
+        """Whether `f` is what sticks out of the hidden text `h` above, below or beside the edge of a window that
+        cuts through its letters."""
+        if _covered_by(f.lines, h.lines) <= 0.6 or _same_letters(f.original, h.original):
+            return False
+        i, x, y = (0 if h.vertical else 1), self.area["left"], self.area["top"]  # i: across the direction of the text
+        line, own = looks.union(f.lines), self._windows_over(f, self.frame.windows)[0]
+        for handle, rect in self._windows_over(h, self.frame.windows)[0]:
+            if own and handle == own[-1][0]:
+                return False  # the window that the text is in
+            w = watch.shifted(rect, -x, -y)
+            if min(w[3 - i], line[3 - i]) - max(w[1 - i], line[1 - i]) < 0.5 * h.size:
+                continue  # it only covers another part of the line
+            for r in h.lines:
+                edge = 0.1 * (r[i + 2] - r[i])
+                if any(r[i] + edge < w[side] < r[i + 2] - edge for side in (i, i + 2)):
+                    return True
+        return False
 
     @staticmethod
     def _starts_alike(a, b):

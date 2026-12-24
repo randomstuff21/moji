@@ -6,7 +6,7 @@ import shutil
 import sys
 import time
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import List, Optional
 
@@ -15,7 +15,8 @@ from .chrome_screen_ai_pb2 import VisualAnnotation
 
 from meikipop.config.config import config
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
-from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted
+from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted, \
+    join_korean_words
 from meikipop.utils.download import download_file
 from meikipop.utils.paths import paths
 
@@ -63,7 +64,10 @@ def find_resources():
 
 @contextmanager
 def suppress_output():
-    """Redirects C/C++ level stdout and stderr to devnull to suppress native library spam."""
+    """Redirects C/C++ level stdout and stderr to devnull to suppress native library spam.
+    This is for the whole process, so other threads can't print meanwhile. In a real Windows console that even raises
+    an error. Programs that use this call keep_own_output() (utils/logger.py) first.
+    Not for Screen AI on Windows, see muted_library."""
     devnull = os.open(os.devnull, os.O_WRONLY)
     original_stdout = os.dup(1)
     original_stderr = os.dup(2)
@@ -79,6 +83,58 @@ def suppress_output():
         os.close(devnull)
 
 
+_nowhere = None  # never closed: the library writes to it for as long as Moji runs
+
+
+@contextmanager
+def muted_library():
+    """Load Screen AI in this. On Windows the library has outputs of its own: it keeps the ones that the process has
+    while it loads. suppress_output can't change those afterwards. It even closes them, and then the messages go to
+    whatever gets the same handle next, such as the terminal or a file."""
+    global _nowhere
+    if sys.platform != "win32":
+        yield
+        return
+    import msvcrt
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetStdHandle.argtypes, kernel.GetStdHandle.restype = [wintypes.DWORD], wintypes.HANDLE
+    kernel.SetStdHandle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+    if _nowhere is None:
+        _nowhere = open(os.devnull, "wb")
+    outputs = [wintypes.DWORD(n).value for n in (-11, -12)]  # stdout and stderr
+    before = [kernel.GetStdHandle(n) for n in outputs]
+    for n in outputs:
+        kernel.SetStdHandle(n, msvcrt.get_osfhandle(_nowhere.fileno()))
+    try:
+        yield
+    finally:
+        for n, handle in zip(outputs, before):
+            kernel.SetStdHandle(n, handle)
+
+
+# Elsewhere the library shares its outputs with Python, so they have to be muted each time
+muted_call = nullcontext if sys.platform == "win32" else suppress_output
+
+
+MOST_TURNED_ROWS = 3  # each one takes about 40 ms
+
+
+def _is_upside_down(r) -> bool:
+    return abs(getattr(r, "angle", 0) or 0) > 135
+
+
+def _corners(r):
+    """Left, top, right and bottom. The box of a line that is upside down starts at its bottom right corner."""
+    if _is_upside_down(r):
+        return r.x - r.width, r.y - r.height, r.x, r.y
+    return r.x, r.y, r.x + r.width, r.y + r.height
+
+
+def _is_inside(r, row) -> bool:
+    x0, y0, x1, y1 = _corners(r)
+    return row[0] <= (x0 + x1) / 2 <= row[2] and row[1] <= (y0 + y1) / 2 <= row[3]
+
 
 def _to_box(r, img_w, img_h) -> BoundingBox:
     x, y, width, height = r.x, r.y, r.width, r.height
@@ -88,6 +144,8 @@ def _to_box(r, img_w, img_h) -> BoundingBox:
     if config.translate_enabled and 45 < abs(angle) < 135:
         x, y = (r.x, r.y - r.width) if angle < 0 else (r.x - r.height, r.y)
         width, height = r.height, r.width
+    elif config.translate_enabled and _is_upside_down(r):
+        x, y = _corners(r)[:2]
     return BoundingBox(center_x=(x + width / 2) / img_w, center_y=(y + height / 2) / img_h,
                        width=width / img_w, height=height / img_h)
 
@@ -166,7 +224,8 @@ class ScreenAiOcr(OcrProvider):
         if hasattr(os, 'RTLD_LAZY'):
             self.lib = ctypes.CDLL(str(self.dll_path), mode=os.RTLD_LAZY)
         else:
-            self.lib = ctypes.CDLL(str(self.dll_path))
+            with muted_library():
+                self.lib = ctypes.CDLL(str(self.dll_path))
 
         @ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_char_p)
         def get_file_content_size(p):
@@ -192,7 +251,7 @@ class ScreenAiOcr(OcrProvider):
         self.lib.FreeLibraryAllocatedCharArray.argtypes = [ctypes.c_void_p]
 
         # Suppress the initialization logs
-        with suppress_output():
+        with muted_call():
             self.lib.SetFileContentFunctions(ScreenAiOcr._cb1, ScreenAiOcr._cb2)
             if not self.lib.InitOCRUsingCallback():
                 raise RuntimeError("InitOCRUsingCallback failed.")
@@ -208,39 +267,74 @@ class ScreenAiOcr(OcrProvider):
         try:
             if image.width * image.height > 4000000:
                 image.thumbnail((2000, 2000), Image.Resampling.LANCZOS)
-
-            img_rgba = image.convert('RGBA')
-            width, height = img_rgba.size
-            img_bytes = img_rgba.tobytes()
-
-            bitmap = self.SkBitmap()
-            bitmap.fPixmap.fPixels = ctypes.cast(ctypes.c_char_p(img_bytes), ctypes.c_void_p)
-            bitmap.fPixmap.fRowBytes = width * 4
-            bitmap.fPixmap.fInfo.fColorInfo.fColorType = 4  # kRGBA_8888
-            bitmap.fPixmap.fInfo.fColorInfo.fAlphaType = 1  # kPremul
-            bitmap.fPixmap.fInfo.fDimensions.fWidth = width
-            bitmap.fPixmap.fInfo.fDimensions.fHeight = height
-
-            output_length = ctypes.c_uint32(0)
-
-            # Suppress the heavy console spam during the actual OCR process
-            with suppress_output():
-                result_ptr = self.lib.PerformOCR(ctypes.byref(bitmap), ctypes.byref(output_length))
-
-            if not result_ptr:
+            response = self._read(image)
+            if response is None:
                 return []
-
-            proto_bytes = ctypes.string_at(result_ptr, output_length.value)
-            self.lib.FreeLibraryAllocatedCharArray(result_ptr)
-
-            response = VisualAnnotation()
-            response.ParseFromString(proto_bytes)
-
-            return self._transform(response, width, height)
+            if config.translate_enabled:
+                self._read_turned_rows_again(image, response)
+            return self._transform(response, *image.size)
 
         except Exception as e:
             logger.error(f"{self.NAME} error: {e}", exc_info=True)
             return None
+
+    def _read(self, image: Image.Image) -> Optional[VisualAnnotation]:
+        img_rgba = image.convert('RGBA')
+        width, height = img_rgba.size
+        img_bytes = img_rgba.tobytes()
+
+        bitmap = self.SkBitmap()
+        bitmap.fPixmap.fPixels = ctypes.cast(ctypes.c_char_p(img_bytes), ctypes.c_void_p)
+        bitmap.fPixmap.fRowBytes = width * 4
+        bitmap.fPixmap.fInfo.fColorInfo.fColorType = 4  # kRGBA_8888
+        bitmap.fPixmap.fInfo.fColorInfo.fAlphaType = 1  # kPremul
+        bitmap.fPixmap.fInfo.fDimensions.fWidth = width
+        bitmap.fPixmap.fInfo.fDimensions.fHeight = height
+
+        output_length = ctypes.c_uint32(0)
+
+        # Suppress the heavy console spam during the actual OCR process
+        with muted_call():
+            result_ptr = self.lib.PerformOCR(ctypes.byref(bitmap), ctypes.byref(output_length))
+
+        if not result_ptr:
+            return None
+
+        proto_bytes = ctypes.string_at(result_ptr, output_length.value)
+        self.lib.FreeLibraryAllocatedCharArray(result_ptr)
+
+        response = VisualAnnotation()
+        response.ParseFromString(proto_bytes)
+        return response
+
+    def _read_turned_rows_again(self, image: Image.Image, response: VisualAnnotation):
+        """Over a moving picture, a short word is sometimes read upside down: 오늘은 turned around looks like 긍륵어.
+        Text on a screen is hardly ever upside down, and that row alone is nearly always read correctly."""
+        turned = [_corners(line.bounding_box) for line in response.lines if _is_upside_down(line.bounding_box)]
+        for x0, y0, x1, y1 in turned[:MOST_TURNED_ROWS]:
+            height = y1 - y0
+            for line in response.lines:  # the other words of the row belong to it
+                a0, b0, a1, b1 = _corners(line.bounding_box)
+                if min(y1, b1) - max(y0, b0) > 0.6 * max(height, b1 - b0):
+                    x0, x1 = min(x0, a0), max(x1, a1)
+            left, top = max(0, int(x0 - height)), max(0, int(y0 - height))
+            again = self._read(image.crop((left, top, min(image.width, int(x1 + height)),
+                                           min(image.height, int(y1 + height)))))
+            row = (x0 - left, y0 - top, x1 - left, y1 - top)
+            better = [line for line in again.lines if _is_inside(line.bounding_box, row)] if again else []
+            if not better or any(_is_upside_down(line.bounding_box) for line in better):
+                continue
+            for i in reversed(range(len(response.lines))):
+                if _is_inside(response.lines[i].bounding_box, (x0, y0, x1, y1)):
+                    del response.lines[i]
+            for line in better:
+                new = response.lines.add()
+                new.CopyFrom(line)
+                boxes = [new.bounding_box, *(w.bounding_box for w in new.words),
+                         *(s.bounding_box for w in new.words for s in w.symbols)]
+                for box in boxes:
+                    box.x += left
+                    box.y += top
 
     def _transform(self, response: VisualAnnotation, img_w: int, img_h: int) -> List[Paragraph]:
         raw_lines = []
@@ -275,4 +369,4 @@ class ScreenAiOcr(OcrProvider):
                 is_vertical=is_vertical
             ))
 
-        return group_lines_into_paragraphs(raw_lines)
+        return group_lines_into_paragraphs(join_korean_words(raw_lines, img_w / img_h))

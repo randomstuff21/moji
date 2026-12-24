@@ -26,6 +26,9 @@ ScreenManager -> ocr_queue -> OcrProcessor -> hit_scan_queue -> HitScanner -> lo
 - A provider that needs files downloads them in `prepare()`. Screen AI is pinned: update its version, package ids and SHA-256s together. A copy in `~/.config/screen_ai` wins over the downloaded one.
 - Boxes are 0 to 1 with **center** coordinates.
 - Providers that return lines should use `group_lines_into_paragraphs` from `ocr/providers/postprocessing.py`. Keep only lines that pass its `is_wanted`, and keep the spaces between words when `is_korean`. Both count Korean only in translate mode: lookup is Japanese only.
+- Screen AI takes the spaces in Korean for the end of a line. `join_korean_words` puts such rows together again.
+- Over a moving picture, Screen AI sometimes reads a short word upside down (오늘은 becomes 긍륵어, with an angle of 180 degrees). In translate mode only that row is read once more, which takes about 40 ms (`_read_turned_rows_again`).
+- OCR libraries print a lot. Never redirect outputs 1 and 2 while other threads may print: in a real Windows console that raises an error, and elsewhere the output is lost. Every program that loads an engine calls `keep_own_output` (`utils/logger.py`) first. On Windows, Screen AI has outputs of its own and gets a silent one while it loads (`muted_library`).
 - `reads_korean = False` (Meiki, Mida) makes translate mode say so. Those engines turn Korean into nonsense Japanese.
 - Add a new provider to `datas` and `hiddenimports` in every PyInstaller spec, or it will be missing from the exe.
 

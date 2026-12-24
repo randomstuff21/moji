@@ -149,6 +149,26 @@ class TestMissedReads(FollowCase):
 
 
 class TestLetters(unittest.TestCase):
+    def test_letters_with_an_outline_can_be_seen_in_a_bright_scene(self):
+        """White letters may still be there when the picture turns white. With a black outline they would be visible."""
+        for outline in (True, False):
+            pixels = np.full((60, 200, 3), 90, np.uint8)
+            letters = np.zeros((60, 200), bool)
+            for x in range(12, 186, 12):
+                if outline:
+                    pixels[20:40, x - 2:x + 6] = 0
+                    letters[20:40, x - 2:x + 6] = True
+                pixels[22:38, x:x + 4] = 250
+                letters[22:38, x:x + 4] = True
+            text = watch.Watched(pixels, [(8, 20, 192, 40)], 20, False, letters, color=(250, 250, 250))
+            bright = np.full((60, 200, 3), 245, np.uint8)
+            self.assertEqual(text.outlined, outline)
+            self.assertEqual(text.color.tolist(), [250] * 3)  # not the gray between white and black
+            self.assertEqual(text.can_tell(bright), outline)
+            self.assertFalse(text.strokes_here(bright))
+        other = watch.Watched(pixels, [(8, 20, 192, 40)], 20, False, letters, color=(0, 0, 0))  # made up by look.py
+        self.assertFalse(other.outlined)
+
     def test_background_that_looked_like_letters_is_left_out(self):
         def picture(behind):
             pixels = np.full((60, 200, 3), 90, np.uint8)
@@ -290,6 +310,23 @@ class TestCovered(FollowCase):
         for left, top, right, bottom in after.clip:
             self.assertFalse(left < x1 and right > x0 and top < y1 and bottom > y0, (left, top, right, bottom))
 
+    def test_text_that_is_cut_off_by_the_edge_of_a_window(self):
+        """Only the lower halves of the letters can be seen, which the OCR reads as something else."""
+        self.start()
+        self.screen.front = [((60, 60, 500, 110), (200, 200, 200))]
+        self.windows.insert(0, Window(2, (60, 60, 500, 110), "Another window"))
+        scan = self.screen.scan
+
+        def scan_with_rest(image=None):
+            words = [Word(c, "", BoundingBox((100 + (i + .5) * SIZE) / W, 115 / H, .9 * SIZE / W, 9 / H))
+                     for i, c in enumerate("心出発夊土")]
+            return scan(image) + [Paragraph("心出発夊土", words, BoundingBox(150 / W, 115 / H, 100 / W, 9 / H), False)]
+        self.screen.scan = scan_with_rest
+        for i in range(50):  # longer than CUT_OFF_FOR
+            self.screen.texts[1] = ("装備を強化する", 100, 200 + 20 * (i // 10 % 2))
+            self.look()
+            self.assertLessEqual(self.texts(), {"装備を強化する"})
+
     def test_nothing_old_is_left_in_a_hidden_overlay(self):
         """Windows shows the last picture of a window again when it comes back, so that picture must be empty."""
         self.start()
@@ -370,6 +407,51 @@ class TestCoveredByOtherText(FollowCase):
         self.screen.color = (60, 64, 72)  # the letters can still be read through it
         self.look()
         self.assertEqual(self.texts(), {"装備を強化する"})
+
+    def test_an_older_reading_does_not_bring_a_text_back_while_a_window_fades_in(self):
+        self.start()
+        before = self.worker.frame
+        found = [b for b in (self.worker._block(p, before) for p in self.screen.scan()) if b]
+        self.windows.insert(0, Window(2, (50, 50, 500, 150), "Terminal"))
+        self.screen.color = (60, 64, 72)  # the letters can still be read through it
+        with self.without_reading():
+            self.look()
+        self.assertEqual(self.texts(), {"装備を強化する"})
+        self.worker._merge(found, before, self.worker.moves)  # it was read before the window came, but is ready now
+        self.worker._show()
+        self.assertEqual(self.texts(), {"装備を強化する"})
+
+    def test_a_text_returns_when_the_window_on_it_has_faded_out(self):
+        self.start()
+        look = next(b for b in self.shown if b.original == "設定を変更する").look
+        self.windows.insert(0, Window(2, (50, 50, 500, 150), "Terminal"))
+        self.screen.front = [((50, 50, 500, 150), (200, 200, 200))]
+        with self.without_reading():
+            self.look(5)
+            self.assertEqual(self.texts(), {"装備を強化する"})
+            self.windows.pop(0)
+            self.screen.front = []
+            for shade in (30, 20, 12, 5):  # the letters can be read already, but the window still colors everything
+                self.screen.color = tuple(c + shade for c in DARK)
+                self.look(every=0.03)
+                self.assertEqual(self.texts(), {"装備を強化する"})
+            self.screen.color = DARK
+            self.look(4, every=0.03)
+        after = next(b for b in self.shown if b.original == "設定を変更する").look
+        self.assertEqual(after.background, look.background)
+
+    def test_a_text_over_a_video_returns_without_waiting_for_it(self):
+        self.start()
+        self.windows.insert(0, Window(2, (50, 50, 500, 150), "Terminal"))
+        self.screen.front = [((50, 50, 500, 150), (200, 200, 200))]
+        with self.without_reading():
+            self.look(5)
+            self.windows.pop(0)
+            self.screen.front = []
+            for i in range(8):
+                self.screen.color = tuple(c + 12 * (i % 2) for c in DARK)
+                self.look()
+        self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
 
     def test_a_new_tab_and_a_title_that_changes_a_little_later(self):
         for late in (False, True):
@@ -489,6 +571,33 @@ class TestBackgrounds(FollowCase):
             self.look(8)
         self.assertEqual({b.translated for b in self.shown}, {"T 残り時間18秒です"})
         self.assertEqual(self.asked, [])
+
+    def test_the_cover_follows_its_background_while_a_video_plays_elsewhere(self):
+        self.start()
+        self.screen.behind = np.full((H, W, 3), DARK, np.uint8)
+        self.screen.behind[80:140, 60:500] = (120, 124, 132)  # as after a window that faded away
+        for i in range(8):
+            self.screen.behind[300:] = noise(i)[300:]
+            self.look()
+        look = next(b for b in self.shown if b.original == "設定を変更する").look
+        self.assertLess(max(abs(a - b) for a, b in zip(look.background, (120, 124, 132))), 12)
+
+    def test_a_slip_between_two_equal_readings_does_not_delay_a_translation(self):
+        self.screen = Screen(("設定を変更する", 100, 100))
+        readings = iter(["設定を変更する", "説走を変更する", "設定を変更する"])
+        scan = self.screen.scan
+
+        def scan_with_slip(image=None):
+            self.screen.misread = {"設定を変更する": next(readings, "説走を変更する")}
+            return scan(image)
+        self.screen.scan = scan_with_slip
+        for i in range(60):
+            self.screen.behind = noise(i)
+            self.look()
+            if self.reads == 3:
+                self.look()
+                break
+        self.assertEqual({b.translated for b in self.shown}, {"T 設定を変更する"})
 
     def test_a_number_that_is_only_misread_changes_nothing(self):
         self.screen = Screen(("残り時間19秒です", 100, 100))

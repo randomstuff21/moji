@@ -27,6 +27,30 @@ def is_korean(text: str) -> bool:
     return config.translate_enabled and bool(HANGUL_REGEX.search(text))
 
 
+def join_korean_words(lines: List[Paragraph], aspect: float) -> List[Paragraph]:
+    """Korean has spaces between its words, and Screen AI often takes them for the end of a line. Joins the parts of a
+    row again. `aspect` is the width of the picture divided by its height."""
+    parts = [p for p in lines if not p.is_vertical and is_korean(p.full_text)]
+    if len(parts) < 2:
+        return lines
+    result = [p for p in lines if not any(p is o for o in parts)]
+    joined: List[Paragraph] = []
+    for part in sorted(parts, key=lambda p: p.box.center_x - p.box.width / 2):
+        b = part.box
+        for i, row in enumerate(joined):
+            a, height = row.box, max(row.box.height, b.height)
+            gap = ((b.center_x - b.width / 2) - (a.center_x + a.width / 2)) * aspect
+            if -0.3 * height < gap < 0.7 * height and abs(a.center_y - b.center_y) < 0.35 * height and \
+                    min(a.height, b.height) > 0.65 * height:
+                last = row.words[-1]
+                words = [*row.words[:-1], Word(last.text + ' ', last.separator, last.box), *part.words]
+                joined[i] = Paragraph(f"{row.full_text} {part.full_text}", words, _merge_bounding_boxes([a, b]), False)
+                break
+        else:
+            joined.append(part)
+    return result + sorted(joined, key=lambda p: p.box.center_y)
+
+
 def _merge_bounding_boxes(boxes: List[BoundingBox]) -> BoundingBox:
     """Creates a single BoundingBox that encompasses all provided boxes."""
     if not boxes:

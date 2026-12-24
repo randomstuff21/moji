@@ -94,9 +94,10 @@ def outside(areas, rects) -> tuple:
 
 
 class Watched:
-    """Remembers what one text looked like. `frame` is a BGRA screenshot, `lines` are its lines in pixels."""
+    """Remembers what one text looked like. `frame` is a BGRA screenshot, `lines` are its lines in pixels.
+    `letters` and `color` (RGB) are what look.py found out about the letters."""
 
-    def __init__(self, frame, lines, size, vertical=False, letters=None, letters_at=(0, 0)):
+    def __init__(self, frame, lines, size, vertical=False, letters=None, letters_at=(0, 0), color=None):
         lines = [clip(r, frame) for r in lines]
         lines = [r for r in lines if r[2] - r[0] >= 2 and r[3] - r[1] >= 2]
         self.ok = bool(lines)
@@ -125,7 +126,7 @@ class Watched:
         self.count = count + 1
         self.sizes = np.maximum(np.bincount(self.cells.ravel(), minlength=self.count), 1)
         self.gray = cv2.cvtColor(self.first, cv2.COLOR_BGR2GRAY).astype(np.float32)
-        self._find_letters(letters, letters_at)
+        self._find_letters(letters, letters_at, color)
         widest = max(lines, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
         if vertical:
             widest = (*widest[:3], min(widest[3], widest[1] + LONGEST_SAMPLE))
@@ -134,7 +135,7 @@ class Watched:
         self.sample_at = widest[0] - x, widest[1] - y
         self.sample = self.gray[widest[1] - y:widest[3] - y, widest[0] - x:widest[2] - x].astype(np.uint8)
 
-    def _find_letters(self, letters, at):
+    def _find_letters(self, letters, at, color):
         text = self.cells > 0
         mask = np.zeros(text.shape, bool)
         if letters is not None:  # already worked out by look.py, in its own crop of the screenshot
@@ -149,6 +150,16 @@ class Watched:
         self.letters = mask
         self.letter_count = np.bincount(self.cells[mask], minlength=self.count)
         self.color = np.median(self.first[mask], axis=0) if mask.any() else np.zeros(3)
+        # Subtitles often have a dark line around white letters: about 0.4 of their pixels. Without one it is about 0.
+        # The median of white and black can be gray, which is nowhere in the text
+        self.outlined = False
+        if color is not None and mask.any():
+            color = np.array(color[::-1], float)
+            away = np.abs(self.first[mask] - color).max(axis=1)
+            # look.py may have chosen a color that is easier to read, so make sure that the letters really have it
+            self.outlined = bool((away > 150).mean() > 0.2 and (away <= LETTER_CHANGE).mean() > 0.2)
+            if self.outlined:
+                self.color = color
         n = self.sizes
         self.mean = np.bincount(self.cells.ravel(), self.gray.ravel(), self.count) / n
         self.spread = np.sqrt(np.maximum(
@@ -185,8 +196,9 @@ class Watched:
         return np.sqrt(np.maximum(np.bincount(flat, gray ** 2, self.count) / self.sizes - mean ** 2, 0))
 
     def can_tell(self, frame) -> bool:
-        """False while the background has the color of the letters, as in a bright scene behind white subtitles."""
-        if not _inside(self.rect, frame):
+        """False while the background has the color of the letters, as in a bright scene behind white subtitles.
+        Letters with an outline can be seen on any background."""
+        if self.outlined or not _inside(self.rect, frame):
             return True
         now = cut(frame, self.rect)[self.cells == 0]
         return not now.size or float((np.abs(now.astype(np.int16) - self.color.astype(np.int16)).max(axis=1)

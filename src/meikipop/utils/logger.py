@@ -107,13 +107,19 @@ def start_log_file():
     sys.stdout = sys.stderr = stream
 
 
-def _keep_own_output(stream):
+def keep_own_output():
+    """Call this at the start of every program that loads an OCR engine, before anything is printed."""
+    sys.stdout, sys.stderr = _own_copy(sys.stdout), _own_copy(sys.stderr)
+
+
+def _own_copy(stream):
     """Give Moji's own output a private copy of the console.
 
     OCR providers mute their native library by redirecting the process-wide outputs 1 and 2 for a
     moment. Without a private copy, anything Moji prints meanwhile is lost, and in a real Windows
     console it even raises an error that closes the app."""
     try:
+        stream.flush()
         return open(os.dup(stream.fileno()), "w", encoding=stream.encoding, errors=stream.errors,
                     buffering=1)
     except (AttributeError, OSError, ValueError):  # there is no console, as in a windowed build
@@ -123,8 +129,7 @@ def _keep_own_output(stream):
 def setup_logging():
     from meikipop.config.config import APP_NAME  # not at the top: a broken config.ini must reach the log
 
-    sys.stdout = _keep_own_output(sys.stdout)
-    sys.stderr = _keep_own_output(sys.stderr)
+    keep_own_output()
     to_file = isinstance(sys.stdout, LogFile)
 
     log_formatter = logging.Formatter(

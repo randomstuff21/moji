@@ -7,6 +7,8 @@ import unittest
 from types import SimpleNamespace as N
 from unittest import mock
 
+from PIL import Image
+
 from meikipop.config.config import config
 from meikipop.ocr.interface import BoundingBox, Paragraph, Word
 from meikipop.ocr.ocr import DEFAULT_PROVIDER, FALLBACK_PROVIDER
@@ -14,7 +16,9 @@ from meikipop.ocr.providers.glensv2 import provider as glens
 from meikipop.ocr.providers.meikiocr.provider import MeikiOcrProvider
 from meikipop.ocr.providers.mida_vocr6.provider import MidaVocr6Provider
 from meikipop.ocr.providers.owocr.provider import OwocrWebsocketProvider
-from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted
+from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted, \
+    join_korean_words
+from meikipop.ocr.providers.screenai.chrome_screen_ai_pb2 import VisualAnnotation
 from meikipop.ocr.providers.screenai.provider import ScreenAiOcr
 from meikipop.translate import engines, offline, worker as worker_module
 from meikipop.translate.worker import TranslateWorker, _clean, _has_source_text
@@ -69,6 +73,33 @@ class TestScreenAi(KoreanCase):
     def test_japanese_and_chinese_are_joined_without_spaces(self):
         self.assertEqual(self.read(screen_ai_line("昨日", "は"), screen_ai_line("ごめん", y=40)), ["昨日はごめん"])
         self.assertEqual(self.read(screen_ai_line("体力", "不足"), screen_ai_line("无法出战", y=40)), ["体力不足无法出战"])
+
+    def test_a_word_that_was_read_upside_down_is_read_again(self):
+        """Over a film, 오늘은 is sometimes read as 긍륵어. The box then starts at its bottom right corner."""
+        def answer(*lines):
+            response = VisualAnnotation()
+            for text, x, y, width, angle in lines:
+                line = response.lines.add()
+                word = line.words.add(utf8_string=text)
+                boxes = [line.bounding_box, word.bounding_box]
+                for c in text:
+                    boxes.append(word.symbols.add(utf8_string=c).bounding_box)
+                for box in boxes:
+                    box.x, box.y, box.width, box.height, box.angle = x, y, width, 20, angle
+            return response
+        turned = answer(("긍륵어", 260, 120, 60, 180), ("날씨가", 270, 100, 60, 0), ("다른", 200, 300, 40, 0))
+        for again, expected in ((answer(("오늘은날씨가", 20, 20, 130, 0)), ["오늘은날씨가", "다른"]),
+                                (answer(("긍륵어", 80, 40, 60, 180)), ["긍륵어 날씨가", "다른"]), (None, ["긍륵어 날씨가", "다른"])):
+            response = VisualAnnotation()
+            response.CopyFrom(turned)
+            cutouts = []
+            engine = N(_read=lambda image: cutouts.append(image.size) or again)
+            ScreenAiOcr._read_turned_rows_again(engine, Image.new("RGB", (1000, 500)), response)
+            self.assertEqual(cutouts, [(170, 60)])  # only that row
+            found = ScreenAiOcr._transform(None, response, 1000, 500)
+            self.assertEqual(self.texts(found), expected)
+            self.assertAlmostEqual((found[0].box.center_x - found[0].box.width / 2) * 1000, 200)
+            self.assertAlmostEqual(found[0].box.center_y * 500, 110)
 
     def test_text_without_a_known_language_is_skipped(self):
         self.assertEqual(self.read(screen_ai_line("Settings", "10:02")), [])
@@ -126,6 +157,29 @@ class TestOtherEngines(KoreanCase):
 
 
 class TestJoining(KoreanCase):
+    def parts(self, *parts):
+        """Parts of rows as (text, left, right, middle, height), in a picture that is as wide as it is high."""
+        lines = [Paragraph(t, [Word(c, "", BoundingBox((x0 + x1) / 2, y, .01, h)) for c in t],
+                           BoundingBox((x0 + x1) / 2, y, x1 - x0, h), False) for t, x0, x1, y, h in parts]
+        return [p.full_text for p in join_korean_words(lines, 1.0)]
+
+    def test_a_row_that_was_read_in_parts_is_one_sentence(self):
+        self.assertEqual(self.parts(("가자", .72, .79, .84, .063), ("오늘은", .2, .31, .843, .06), ("날씨가", .33, .69, .846, .07)),
+                         ["오늘은 날씨가 가자"])
+
+    def test_other_texts_are_not_joined(self):
+        self.assertEqual(self.parts(("메뉴", .1, .2, .5, .06), ("설정", .3, .4, .5, .06)), ["메뉴", "설정"])      # too far apart
+        self.assertEqual(self.parts(("메뉴", .1, .2, .5, .06), ("설정", .22, .4, .56, .06)), ["메뉴", "설정"])    # another row
+        self.assertEqual(self.parts(("메뉴", .1, .2, .5, .06), ("설정", .22, .4, .5, .03)), ["메뉴", "설정"])     # another size
+        self.assertEqual(self.parts(("今日", .1, .2, .5, .06), ("天気", .22, .4, .5, .06)), ["今日", "天気"])     # not Korean
+
+    def test_the_letters_still_add_up_to_the_text(self):
+        lines = [Paragraph(t, [Word(c, "", BoundingBox(x, .5, .01, .06)) for c in t], BoundingBox(x, .5, .1, .06), False)
+                 for t, x in (("오늘은", .2), ("날씨가", .32))]
+        joined, = join_korean_words(lines, 1.0)
+        self.assertEqual("".join(w.text for w in joined.words), joined.full_text)
+        self.assertEqual(lines[0].words[-1].text, "은")  # what was given stays as it was
+
     def test_grouping_leaves_the_given_words_alone(self):
         word = Word("가", "", BoundingBox(0.1, 0.1, 0.1, 0.02))
         lines = [Paragraph("가", [word], BoundingBox(0.1, y, 0.1, 0.02), False) for y in (0.1, 0.12)]
