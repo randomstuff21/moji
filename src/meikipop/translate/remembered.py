@@ -74,6 +74,18 @@ class RememberedTranslations:
             "SELECT translation FROM translations WHERE engine = ? AND source = ? AND target = ? AND text = ?", key).fetchone(), None)
         return row[0] if row else ""
 
+    def get_many(self, keys) -> dict:
+        """The ones of a whole menu that are known. One question for all of them: each one lets the PC's other work go
+        first, and that adds up."""
+        found, short = {}, [key for key in dict.fromkeys(keys) if len(key[3]) <= LONGEST]
+        for i in range(0, len(short), 200):
+            part = short[i:i + 200]
+            rows = self._do(lambda db: db.execute(
+                "SELECT engine, source, target, text, translation FROM translations WHERE (engine, source, target, text) IN "
+                f"(VALUES {', '.join(['(?, ?, ?, ?)'] * len(part))})", [v for key in part for v in key]).fetchall(), [])
+            found.update({tuple(row[:4]): row[4] for row in rows})
+        return found
+
     def add(self, found: dict):
         rows = [(*key, translation) for key, translation in found.items()
                 if translation and not translation.startswith("⚠") and len(key[3]) <= LONGEST]

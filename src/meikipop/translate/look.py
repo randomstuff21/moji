@@ -19,9 +19,10 @@ PLAIN_TOLERANCE = 7     # color difference (0-255) that still counts as the same
 PLAIN_SHARE = 0.72      # how much of the surroundings must have that color
 MIN_CONTRAST = 4.5      # below this the original text color would be hard to read
 ALIKE_COLOR = 60        # texts whose colors differ less than this were meant to have the same one
+ALIKE_OVER_PICTURES = 85  # the same over a moving picture or a light, where a color can't be read exactly
 SAME_COLOR = 28         # smaller differences than this are not worth redrawing for
 SAME_BACKGROUND = 7     # the same, for the average difference of a blurred background
-SAME_MOVING = 3         # the same while it moves: small steps look smoother
+SAME_MOVING = 1         # the same while it moves: small steps look smoother
 
 
 @dataclass
@@ -179,25 +180,32 @@ def _letter_colors(crop, inside, around, background, plain):
         own_color = np.abs(centers[i] - (background + t * line)).max() > 45
         if i != fill and own_color and contrast(centers[i], color) > 2.5:
             outline = _color(crop[mask & (labels == i)])
+    if not plain:  # thin letters are partly mixed with what is around them, which would make white look gray
+        away = _difference(crop[chosen], background if outline is None else outline)
+        color = _color(crop[chosen][away >= np.percentile(away, 85)])
     return color, outline, mask
 
 
+def _square(reach):
+    return np.ones((2 * reach + 1, 2 * reach + 1), np.uint8)
+
+
 def _behind(crop, letters, size):
-    """What is behind the letters, guessed from the pixels around them and blurred."""
-    grow = max(1, round(size * 0.07))
-    hidden = cv2.dilate(letters.astype(np.uint8), np.ones((2 * grow + 1, 2 * grow + 1), np.uint8))
-    scale = min(1.0, 8 / size)  # a blurred picture needs few pixels, and small pictures are quick
-    small = (max(2, round(crop.shape[1] * scale)), max(2, round(crop.shape[0] * scale)))
-    weight = cv2.resize((1 - hidden).astype(np.float32), small, interpolation=cv2.INTER_AREA)
-    picture = cv2.resize(crop.astype(np.float32) * (1 - hidden)[..., None].astype(np.float32), small,
-                         interpolation=cv2.INTER_AREA)
-    total, amount = np.zeros_like(picture), np.zeros_like(weight)
-    for sigma, strength in ((0.3, 1.0), (1.0, 0.02), (3.0, 0.0005)):  # far pixels only count where none are near
-        s = max(size * scale * sigma, 0.6)
-        total += strength * cv2.GaussianBlur(picture, (0, 0), s)
-        amount += strength * cv2.GaussianBlur(weight, (0, 0), s)
-    return np.clip(cv2.resize(total / np.maximum(amount, 1e-6)[..., None], (crop.shape[1], crop.shape[0]),
-                              interpolation=cv2.INTER_CUBIC), 0, 255)
+    """What is behind the letters, guessed from the pixels around them and blurred. This runs for every translation at
+    every look while a game moves behind it, so it has to be quick: a blurred picture needs few pixels."""
+    keep = 255 - cv2.dilate(letters.astype(np.uint8) * 255, _square(max(1, round(size * 0.07))))
+    scale = min(1.0, 8 / size)
+    height, width = crop.shape[:2]
+    small = max(2, round(width * scale)), max(2, round(height * scale))
+    picture = np.dstack([cv2.resize(cv2.bitwise_and(crop, crop, mask=keep), small, interpolation=cv2.INTER_AREA),
+                         cv2.resize(keep, small, interpolation=cv2.INTER_AREA)]).astype(np.float32)
+    s = size * scale
+    total = cv2.GaussianBlur(picture, (0, 0), max(0.3 * s, 0.6))
+    tiny = cv2.resize(picture, (max(1, small[0] // 4), max(1, small[1] // 4)), interpolation=cv2.INTER_AREA)
+    far = 0.02 * cv2.GaussianBlur(tiny, (0, 0), max(s / 4, 0.6)) + 0.0005 * cv2.GaussianBlur(tiny, (0, 0), max(0.75 * s, 0.6))
+    total += cv2.resize(far, small, interpolation=cv2.INTER_LINEAR)  # far pixels only count where none are near
+    behind = np.clip(total[..., :3] / np.maximum(total[..., 3:] / 255, 1e-6), 0, 255).astype(np.uint8)
+    return cv2.resize(behind, (width, height), interpolation=cv2.INTER_CUBIC)
 
 
 def _soft_cover(crop, letters, cover, size):
@@ -259,9 +267,9 @@ def follow_background(image, look, letters, at) -> Optional[Look]:
     if np.count_nonzero(mask) < 0.95 * np.count_nonzero(letters) or np.count_nonzero(mask & (alpha < 200)) > 0.05 * np.count_nonzero(mask):
         return None
     behind = _behind(crop, mask, look.size)
-    if float(cv2.absdiff(behind.astype(np.uint8), look.patch[..., :3].copy()).mean()) <= SAME_MOVING:
+    if float(cv2.absdiff(behind, look.patch[..., :3].copy()).mean()) <= SAME_MOVING:
         return look
-    patch = np.dstack([behind.astype(np.uint8), alpha])
+    patch = np.dstack([behind, alpha])
     return replace(look, patch=np.ascontiguousarray(patch), background=tuple(int(v) for v in patch[alpha > 250][:, :3].mean(axis=0)),
                    own_color=look.own_color or look.color)
 
@@ -419,8 +427,10 @@ def _color_distance(a, b):
 def _belong_together(a, b):
     """Two texts that were surely meant to have the same style. In a menu or list, the measured size may differ
     more: it depends on which characters happen to be in the text."""
-    if a.vertical != b.vertical or (a.patch is None) != (b.patch is None) or \
-            _color_distance(a.color, b.color) > ALIKE_COLOR:
+    if a.vertical != b.vertical or (a.patch is None) != (b.patch is None):
+        return False
+    if _color_distance(a.color, b.color) > (ALIKE_COLOR if a.patch is None else ALIKE_OVER_PICTURES) and not (
+            a.patch is not None and min(contrast(l.color, l.background) for l in (a, b)) < 3.5):  # that must be the glow, not the letters
         return False
     x, y, slack = a.box, b.box, max(a.size, b.size) * 0.4
     gap = max(x[1] - y[3], y[1] - x[3], 0)

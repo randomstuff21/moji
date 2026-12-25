@@ -36,6 +36,7 @@ class TestRemembered(unittest.TestCase):
         self.assertEqual(again.get(key("装備")), "Equipment")
         for other in (key("武器"), key("装備", target="de"), key("装備", engine="Offline: best")):
             self.assertEqual(again.get(other), "")
+        self.assertEqual(again.get_many([key("装備"), key("地図"), key("長" * 61)]), {key("装備"): "Equipment"})
 
     def test_only_short_good_translations_and_not_too_many(self):
         self.saved.add({key("長" * 61): "Long", key("失敗"): "⚠ Error", key("空"): "", key("装備"): "Equipment"})

@@ -684,6 +684,28 @@ class TestBackgrounds(FollowCase):
         self.assertFalse(any(asked for reads, asked, _ in steps if reads < 2), steps)
         self.assertTrue(self.shown)
 
+    def test_pieces_and_other_boxes_of_the_same_text_change_nothing(self):
+        """The OCR may read a part of a complicated character once more, or draw a larger box around the same text."""
+        self.start()
+        (kept, place) = next((b, tuple(b.spot.rect)) for b in self.shown if b.original == "設定を変更する")
+        scan = self.screen.scan
+
+        def with_a_piece(image):
+            found = scan(image)
+            box = BoundingBox((100 + 7.05 * SIZE) / W, (100 + .1 * SIZE) / H, .5 * SIZE / W, .5 * SIZE / H)
+            tall = found[0].box
+            found[0] = Paragraph(found[0].full_text, [Word(w.text, "", BoundingBox(w.box.center_x, w.box.center_y - .3 * SIZE / H, w.box.width, 1.7 * SIZE / H))
+                                                      for w in found[0].words], BoundingBox(tall.center_x, tall.center_y, tall.width, 1.7 * SIZE / H), False)
+            return found + [Paragraph("人", [Word("人", "", box)], box, False)]
+        self.screen.scan = with_a_piece
+        for n in range(50):
+            self.screen.behind = noise(n)
+            self.look()
+            self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+        now = next(b for b in self.shown if b.original == kept.original)
+        self.assertEqual(tuple(now.spot.rect), place)
+        self.assertEqual(self.asked, [])
+
     def test_a_text_that_was_misread_first_is_never_shown_wrongly(self):
         readings = iter(["説走を変更する"])
         scan = self.screen.scan
@@ -1040,6 +1062,13 @@ class TestStyle(unittest.TestCase):
         found = looks.match_styles(menu + [yellow])
         self.assertEqual({(f.size, f.color) for f in found[:3]}, {(20, WHITE)})
         self.assertEqual(found[3].color, (255, 210, 60))
+
+    def test_a_glow_that_was_taken_for_the_letters(self):
+        patch = np.zeros((4, 4, 4), np.uint8)
+        menu = [self.look(40 * i, patch=patch) for i in range(1, 4)] + [self.look(160, color=(90, 90, 110), patch=patch)]
+        self.assertEqual({l.color for l in looks.match_styles(menu)}, {WHITE})
+        dimmed = looks.match_styles(menu[:3] + [self.look(160, color=(160, 160, 160), patch=patch)])
+        self.assertEqual(dimmed[3].color, (160, 160, 160))  # what can't be chosen now stays gray
 
     def test_a_heading_stays_larger(self):
         found = looks.match_styles([self.look(40, 34), self.look(90, 20)])

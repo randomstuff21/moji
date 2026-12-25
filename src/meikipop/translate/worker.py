@@ -13,6 +13,7 @@ import itertools
 import logging
 import queue
 import re
+import sys
 import threading
 import time
 import unicodedata
@@ -86,8 +87,8 @@ GROWING = 0.4              # a caption that got no new words for this long is co
 PARTS_EVERY = 0.7          # until then, its translation is updated this often
 AHEAD_EVERY = 0.45         # and translated this often, so that the answer to the last words is there sooner
 AT_ONCE = 3                # translations at the same time, so a new line never waits for the one before it
-COVER_EVERY = 0.12         # how often covers follow a moving background
-COVER_TIME_PER_LOOK = 0.012  # seconds that this may take at each look, so that nothing else has to wait
+COVER_EVERY = 0.03         # how often covers follow a moving background
+COVER_TIME_PER_LOOK = 0.02  # seconds that this may take at each look, so that nothing else has to wait
 STAYS_THERE = 0.3          # seconds that a text which moved a few pixels must stand still before its translation follows
 STILL_FOR = 0.06           # seconds without any change before a text that was covered is shown again
 FADES_FOR = 0.4            # seconds that a closing window may take to fade out
@@ -117,7 +118,7 @@ class Spot:
 _numbers_of_blocks = itertools.count(1)
 
 
-@dataclass
+@dataclass(eq=False)  # each one is only equal to itself. Comparing all the fields, pictures too, takes long
 class TranslatedBlock:
     original: str
     translated: str
@@ -151,6 +152,7 @@ class TranslatedBlock:
     hides: int = 0              # how often it was hidden lately: a restless text has to calm down first
     failed: bool = False        # the translator had no answer
     looked_at: float = 0.0
+    look_read_at: float = 0.0      # when its whole look was read, not only what is behind it
     outdated: bool = False      # its background changed, so the look must be read again
     paragraph: object = field(default=None, repr=False)  # what the OCR gave
     around: object = field(default=None, repr=False)    # pixels of the empty space that the translation uses
@@ -313,9 +315,11 @@ def _same_text(a: str, b: str, ignore_numbers: bool = False) -> bool:
         return False
     if a == b:
         return True
+    allowed = max(1, int(MAX_JITTER * max(len(a), len(b))))
+    if min(len(a), len(b)) < 3 or abs(len(a) - len(b)) > allowed or len(set(a) - set(b)) > allowed:
+        return False  # a menu has a thousand pairs of texts, so most of them must be told apart quickly
     ops = difflib.SequenceMatcher(None, a, b).get_opcodes()
-    changed = sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal")
-    return changed <= max(1, int(MAX_JITTER * max(len(a), len(b)))) and min(len(a), len(b)) >= 3
+    return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal") <= allowed
 
 
 def _only_letters(text: str) -> str:
@@ -352,6 +356,7 @@ class TranslateWorker(threading.Thread):
         self.ocr_processor = ocr_processor
         self.signals = TranslateSignals()
         self.cache = OrderedDict()
+        self.not_saved = set()  # texts that have no translation from an earlier session
         self.recent = deque(maxlen=RECENT_LINES)  # (original, translation) of the latest lines
         self.of_a_screen = set()  # texts that came up together, such as a menu: those are no earlier lines
         self.nearby = {}  # text -> other texts on the screen, the closest first
@@ -383,6 +388,7 @@ class TranslateWorker(threading.Thread):
         self.read_frame = None   # the one that was read last
         self.changed_since = 0.0
         self.last_read_end = 0.0
+        self.read_took = 0.0
         self.restless = None     # how often each part of the screen changes, from 0 to 1
         self.fruitless = 0       # readings in a row that found nothing new
         self.usual_changes = 0.0  # how many dots change suddenly between two looks, on average
@@ -428,6 +434,7 @@ class TranslateWorker(threading.Thread):
 
     def run(self):
         logger.debug("Translate thread started.")
+        sys.setswitchinterval(0.001)  # so that reading and translating never hold up the look at the screen for long
         self.pools = ThreadPoolExecutor(1, "TranslateRead"), ThreadPoolExecutor(AT_ONCE, "TranslateText")
         self.helpers = ThreadPoolExecutor(3, "TranslateLooks")
         while self.shared_state.running:
@@ -448,7 +455,10 @@ class TranslateWorker(threading.Thread):
                 time.sleep(1)
             moving = started - self.appeared_at < 2
             pause = WATCH_EVERY if self.blocks or self.hidden or self.reading or moving else IDLE_EVERY
-            self._pause(max(pause, (time.perf_counter() - started) * 0.5))  # leave time for a slow PC's other work
+            took = time.perf_counter() - started
+            if not self._is_filling() and any(b.look and b.look.patch is not None and len(b.busy_since) >= 3 for b in self.blocks):
+                pause = max(pause - took, 0.01)  # the covers have to keep up with what moves behind them
+            self._pause(max(pause, took * 0.5))  # leave time for a slow PC's other work
         self._close_capture()
         for pool in (*self.pools, self.helpers):
             pool.shutdown(wait=False, cancel_futures=True)
@@ -605,6 +615,7 @@ class TranslateWorker(threading.Thread):
             if kind == "_read":
                 self.reading = False
                 self.last_read_end = time.perf_counter()
+                self.read_took = self.last_read_end - self.read_frame.taken_at if self.read_frame else 0.0
                 if answer is None:
                     self.read_frame = None  # the OCR engine isn't ready: try again
                 else:
@@ -862,10 +873,14 @@ class TranslateWorker(threading.Thread):
         b.busy_since = [t for t in b.busy_since if now - t < 3]
         return len(b.busy_since) >= 3
 
+    def _is_filling(self):
+        """Whether a whole menu is still waiting for translations. That comes before how smoothly covers move."""
+        return len(self.blocks) > 8 and any(not b.translated and not b.failed for b in self.blocks)
+
     def _update_look(self, b, frame, state, now, calm):
         """Keep the cover right when the background changes. The translation itself stays exactly as it is."""
         busy = self._is_busy(b, now)
-        b.outdated |= state == watch.KEPT
+        b.outdated |= state == watch.KEPT or busy  # a film changes slowly in places, and even that shows at a cover's edge
         if busy:
             b.around = None
             if b.clip:
@@ -893,8 +908,9 @@ class TranslateWorker(threading.Thread):
             # Wait until things stand still here: the text itself may be gone at the next look. Elsewhere a video may
             # go on for hours, and a cover that was read through a window that fades out must not stay that long
             return b
-        if busy and b.look and b.look.patch is not None and b.outdated and not b.doubt_since and not b.watched.recolored:
-            if now - b.looked_at < COVER_EVERY or time.perf_counter() > self.covers_until:
+        if busy and b.look and b.look.patch is not None and b.outdated and not b.doubt_since and \
+                (not b.watched.recolored or now - b.look_read_at < 0.5):  # letters in another color: read everything now and then
+            if now - b.looked_at < COVER_EVERY * (8 if self._is_filling() else 1) or time.perf_counter() > self.covers_until:
                 return b
             x, y, *_ = watch.shifted(b.watched.rect, *b.watched.sway)
             new = looks.follow_background(frame.rgb, b.look, b.watched.letters, (x, y))
@@ -904,15 +920,15 @@ class TranslateWorker(threading.Thread):
                     return b
                 self.dirty |= b.shown
                 return replace(b, look=new)
-        if b.look is None or not b.outdated or now - b.looked_at < (0.5 if busy or b.doubt_since else 0):
+        if b.look is None or not b.outdated or now - b.look_read_at < (0.5 if busy or b.doubt_since else 0):
             return b
-        if not b.translated and time.perf_counter() > self.covers_until:
-            return b  # nothing is shown there yet, so this mustn't hold up the others
+        if time.perf_counter() > self.covers_until and (not b.translated or b.doubt_since or b.outgoing or len(self.blocks) > 8):
+            return b  # it mustn't hold up the others, or finding out what a new page says. Its turn comes at the next look
         b.outdated = False
         dx, dy = b.watched.sway
         lines = [looks.union((r, watch.shifted(r, dx, dy))) for r in b.lines] if dx or dy else b.lines
         new = looks.read_look(frame.rgb, lines, b.size, b.vertical, b.look)
-        b.looked_at = now
+        b.looked_at = b.look_read_at = now
         if new is None:
             return b
         new = looks.with_background(b.look, new, b.watched.recolored)
@@ -1046,7 +1062,9 @@ class TranslateWorker(threading.Thread):
                     any(not b.settled and now - b.first_seen < 3 for b in self.blocks)
             elif local and self.read_frame is not None and self.appeared_at > self.read_frame.taken_at:
                 # Something came up on a moving picture: don't wait for the usual time. Less eager in a film with many cuts
-                at_once = now - self.last_read_end >= (READ_AGAIN if self.fruitless < 5 or len(self.appearances) <= 3 else 3 * READ_AGAIN)
+                at_once = now - self.last_read_end >= (
+                    # A new page must not have to wait for a long reading that finds nothing new either
+                    READ_AGAIN if self.fruitless < 5 or len(self.appearances) <= 3 else max(3 * READ_AGAIN, 2 * self.read_took))
             elif self.fruitless >= 5:
                 # Things move, but there is no new text: don't keep the PC busy for nothing. Wait even longer if only
                 # a part that always moves changed, unless it fills the screen: a video may get a subtitle any moment.
@@ -1119,6 +1137,7 @@ class TranslateWorker(threading.Thread):
         if paragraphs is None:
             return None
         paragraphs = [part for p in paragraphs for part in self._by_window(p, frame)]
+        self._look_up([self._key(_clean(p.full_text)) for p in paragraphs])
         self._ask_ahead(paragraphs, frame)
         if self.helpers and len(paragraphs) > 6:  # a menu: a few at the same time
             frame.rgb  # made once, before they all want it
@@ -1171,7 +1190,7 @@ class TranslateWorker(threading.Thread):
         look.letters = None  # no longer needed
         block = TranslatedBlock(
             text, "", b.center_x - b.width / 2, b.center_y - b.height / 2, b.width, b.height,
-            look if blends_in() else None, lines, size, vertical, watched, frame.taken_at, looked_at=frame.taken_at,
+            look if blends_in() else None, lines, size, vertical, watched, frame.taken_at, looked_at=frame.taken_at, look_read_at=frame.taken_at,
             nearby=self._surroundings(frame, watched.rect, size), paragraph=p, first_seen=frame.taken_at,
             caption=self.subtitles)
         block.on_top = self._windows_over(block, frame.windows, frame.area)
@@ -1294,6 +1313,9 @@ class TranslateWorker(threading.Thread):
             wrong_at_first = again and len(sure) == 1 and not sure[0].translated and \
                 _only_letters(f.original) != _only_letters(sure[0].original)
             f.settled |= wrong_at_first
+            if any(b.translated and _only_letters(b.original) == _only_letters(f.original) for b in sure) or \
+                    self._is_a_piece(f, filter(is_sure, self.blocks)):
+                continue  # its letters are still there, only the box around them is a little different this time
             if covered >= 0.7 and not wrong_at_first and not self._has_grown(f, covered, sure, again, now) and \
                     not self._was_misread(f, [b for b in sure if b.uid not in shorter], previous):
                 for b in sure:  # a slip in between doesn't matter when it reads as it did at first
@@ -1337,7 +1359,9 @@ class TranslateWorker(threading.Thread):
             new.append(f)
         if self.helpers and len(new) > 6:
             self.frame.rgb
-            list(self.helpers.map(lambda f: self._refresh_look(f, frame), new))
+            for f in new:
+                f.outdated |= bool(f.look and f.look.patch is not None)  # those are corrected while they are followed
+            list(self.helpers.map(lambda f: self._refresh_look(f, frame), [f for f in new if not f.outdated]))
         else:
             for f in new:
                 self._refresh_look(f, frame)
@@ -1447,6 +1471,13 @@ class TranslateWorker(threading.Thread):
         return twice and self._is_busy(b, frame.taken_at) and not self.subtitles
 
     @staticmethod
+    def _is_a_piece(f, blocks) -> bool:
+        """Whether the OCR only saw a part of a complicated character, such as the \u4eba in \u9451. The piece may stick out a little."""
+        return any(b.translated and len(_compact(f.original)) < min(3, len(_compact(b.original))) and f.size <= 1.2 * b.size and _covered_by(
+            f.lines, [(r[0] - 0.35 * b.size, r[1] - 0.35 * b.size, r[2] + 0.35 * b.size, r[3] + 0.35 * b.size) for r in b.lines]) >= 0.8
+                   for b in blocks)
+
+    @staticmethod
     def _continues(b, f) -> bool:
         """Whether a line of `f` is longer than the line of `b` that it contains, as when it is being typed."""
         i = 1 if b.vertical else 0
@@ -1517,9 +1548,17 @@ class TranslateWorker(threading.Thread):
 
     def _known_translation(self, key) -> str:
         """From this session or an earlier one."""
-        if key not in self.cache and (saved := remembered_translations.get(key)):
-            self.cache[key] = saved
+        if key not in self.cache:
+            self._look_up([key])
         return self.cache.get(key, "")
+
+    def _look_up(self, keys):
+        """Get the translations of earlier sessions, and note which texts have none, so that nobody looks again."""
+        new = [k for k in keys if k not in self.cache and k not in self.not_saved]
+        if new:
+            saved = remembered_translations.get_many(new)
+            self.cache.update(saved)
+            self.not_saved.update(k for k in new if k not in saved)
 
     def forget_translations(self):
         """The user cleared what was saved."""
@@ -1830,6 +1869,7 @@ class TranslateWorker(threading.Thread):
                 return [f"⚠ {e}"] + [""] * (len(texts) - 1)
             found = {k: r for t, r in zip(missing, results) for k in keys if k[3] == t}
             self.cache.update(found)
+            self.not_saved.difference_update(found)
             remembered_translations.add(found)
             while len(self.cache) > CACHE_SIZE:
                 self.cache.popitem(last=False)

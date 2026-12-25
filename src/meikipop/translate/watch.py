@@ -222,16 +222,21 @@ class Watched:
             self.letters, self.letter_count = kept, count
             self.like_letters = self._like_letters(self.first)
 
+    def _in_letter_color(self, picture):
+        low, high = np.ceil(self.color - LETTER_CHANGE), np.floor(self.color + LETTER_CHANGE)
+        return cv2.inRange(np.ascontiguousarray(picture), tuple(map(float, low)), tuple(map(float, high))) > 0
+
     def _like_letters(self, now):
         """Per cell, how much of the space between the letters has the color of the letters."""
-        near = np.abs(now.astype(np.int16) - self.color.astype(np.int16)).max(axis=2) <= LETTER_CHANGE
+        near = self._in_letter_color(now)
         between = np.maximum(self.sizes - self.letter_count, 1)
         return np.bincount(self.cells[near & ~self.letters], minlength=self.count) / between
 
-    def _spread_of(self, now):
+    def _spread_of(self, now, gray=None, mean=None):
         """Per cell, how much the brightness varies: about 0 where there are no characters."""
-        gray, flat = cv2.cvtColor(now, cv2.COLOR_BGR2GRAY).astype(np.float32).ravel(), self.cells.ravel()
-        mean = np.bincount(flat, gray, self.count) / self.sizes
+        flat = self.cells.ravel()
+        gray = (cv2.cvtColor(now, cv2.COLOR_BGR2GRAY).astype(np.float32) if gray is None else gray).ravel()
+        mean = np.bincount(flat, gray, self.count) / self.sizes if mean is None else mean
         return np.sqrt(np.maximum(np.bincount(flat, gray ** 2, self.count) / self.sizes - mean ** 2, 0))
 
     def can_tell(self, frame) -> bool:
@@ -287,7 +292,7 @@ class Watched:
         k = max(3, round(self.size * 0.3))
 
         def strokes(picture):
-            near = (np.abs(picture.astype(np.int16) - self.color.astype(np.int16)).max(axis=2) <= LETTER_CHANGE).astype(np.uint8)
+            near = self._in_letter_color(picture).astype(np.uint8)
             part = near[max(0, y):y + self.letters.shape[0], max(0, x):x + self.letters.shape[1]]
             part[self.cells > 0] = 0
             return np.count_nonzero(near & ~cv2.morphologyEx(near, cv2.MORPH_OPEN, np.ones((k, k), np.uint8)))
@@ -307,7 +312,7 @@ class Watched:
         gray = cv2.cvtColor(now, cv2.COLOR_BGR2GRAY).astype(np.float32)
         flat = cells.ravel()
         mean = np.bincount(flat, gray.ravel(), self.count) / self.sizes
-        spread = self._spread_of(now)
+        spread = self._spread_of(now, gray, mean)
         together = np.bincount(flat, (gray * self.gray).ravel(), self.count) / self.sizes - mean * self.mean
         shape = (np.abs(together) >= 0.85 * spread * self.spread) & (spread >= np.maximum(6, 0.12 * self.spread))
         self.recolored = letters[self.letter_count >= 4][1:].mean() < 0.5 if self.count > 2 else not letters[1:].all()
@@ -363,8 +368,10 @@ class Watched:
             back = cv2.warpAffine(now, np.float32([[1, 0, -dx], [0, 1, -dy]]), (now.shape[1], now.shape[0]),
                                   borderMode=cv2.BORDER_REPLICATE)
             return not self._wrong(back).any()
+        if is_there(*self.sway):  # still where it was at the last look
+            return self.sway
         if self.letters.any():  # by the color of the letters: what glows or moves around them doesn't matter
-            near = (np.abs(now.astype(np.int16) - self.color.astype(np.int16)).max(axis=2) <= LETTER_CHANGE).astype(np.float32)
+            near = self._in_letter_color(now).astype(np.float32)
             found = cv2.matchTemplate(cv2.copyMakeBorder(near, reach, reach, reach, reach, cv2.BORDER_CONSTANT),
                                       self.letters.astype(np.float32), cv2.TM_CCORR)
             _, best, _, at = cv2.minMaxLoc(found)
