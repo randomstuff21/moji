@@ -933,5 +933,275 @@
    "Not cheating, but it should go: WARM_UP in translate/offline.py has a sentence taken word for word from the test menu (新しい季節の戦いが始まりました), and the same file turns the answer 'Une' into 'Unequip', which was made for the fixed line はずす. Neither gained points: that label wasn't faster than others of its length, and はずす is still wrong."
   ],
   "summary": "Moji is far better than at the last review: subtitles and dialogue come quickly, plain pages and panels look original, and the guide, presets, movable bar, window following and peek key are really there. What still gives it away are big animated menus, which show the old page's labels for a second or two and have visible boxes behind the text, and live chats, where new lines often wait more than a second."
+ },
+ {
+  "kind": "measured",
+  "time": "2026-12-25T12:21",
+  "commit": "9a5da31",
+  "code": "4f52da149340",
+  "change": "Third review: the reviewer's own run",
+  "total": 95.5,
+  "categories": {
+   "speed": 23.8,
+   "steady": 20,
+   "accuracy": 14.7,
+   "ease": 14.2,
+   "look": 7.9,
+   "features": 10.0,
+   "reliable": 5
+  },
+  "items": {
+   "two_clicks": {
+    "points": 5.0,
+    "why": "2 of 2 tests pass"
+   },
+   "guide": {
+    "points": 3.0,
+    "why": "9 of 9 tests pass"
+   },
+   "presets": {
+    "points": 4.0,
+    "why": "5 of 5 tests pass"
+   },
+   "bar_drag": {
+    "points": 2.0,
+    "why": "10 of 10 tests pass"
+   },
+   "bar_opacity": {
+    "points": 1.0,
+    "why": "4 of 4 tests pass"
+   },
+   "follow_window": {
+    "points": 2.5,
+    "why": "15 of 15 tests pass"
+   },
+   "peek": {
+    "points": 2.5,
+    "why": "7 of 7 tests pass"
+   },
+   "icon": {
+    "points": 2.0,
+    "why": "11 of 11 tests pass"
+   },
+   "reading": {
+    "points": 4.89,
+    "why": "134 of 137 lines read exactly right"
+   },
+   "translation": {
+    "points": 9.78,
+    "why": "134 of 137 lines translated right"
+   },
+   "speed_region": {
+    "points": 6.33,
+    "why": "19 of 21 in time, median 0.27 s, longest 0.58 s"
+   },
+   "speed_full": {
+    "points": 5.42,
+    "why": "28 of 31 in time, median 0.38 s, longest 0.88 s"
+   },
+   "steady_menu": {
+    "points": 4,
+    "why": "no problem, 108 texts"
+   },
+   "steady_video": {
+    "points": 4,
+    "why": "no problem, 24 texts"
+   },
+   "steady_scroll": {
+    "points": 4,
+    "why": "no problem, 20 texts"
+   },
+   "steady_move": {
+    "points": 4,
+    "why": "no problem, 18 texts"
+   },
+   "steady_cover": {
+    "points": 4,
+    "why": "no problem, 50 texts"
+   },
+   "readable": {
+    "points": 3,
+    "why": "190 translations: 0 with weak contrast, 0 too small, 0 on top of another one"
+   },
+   "speed_load_first": {
+    "points": 4.0,
+    "why": "4 of 4 in time, median 0.82 s, longest 0.84 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_all": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 1.01 s, longest 1.43 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_seen": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 0.11 s, longest 0.15 s. The pretend game ran at 60 pictures per second"
+   },
+   "tests": {
+    "points": 2,
+    "why": "374 tests, all pass"
+   },
+   "crashes": {
+    "points": 1,
+    "why": "Moji starts and logs no error"
+   },
+   "memory": {
+    "points": 2,
+    "why": "60 minutes, 1479 translations: Moji +26 MB, translator +26 MB. From older code: run it again before a review"
+   },
+   "labels": {
+    "points": 2.2,
+    "why": "from the last review: Much plainer than before, and nearly every odd setting has an (i). Still unclear: Text Reader with Chrome Screen AI, Meiki OCR, Mida + VOCR6 and OWOCR (WebSocket), Works With Magpie, Send Smaller Pictures, Popup Content and Popup Appearance (which popup?), Colors of Moji next to Color Theme, Lookup, Switch Lookup / Translate, Graphics memory, qwen2.5:7b."
+   },
+   "matches": {
+    "points": 2.4,
+    "why": "from the last review: Plain pages, panels and subtitles are nearly perfect (fixed/screen-1.png, game-1.png, my_custom.png). Over a moving picture, blurry boxes in old background colors show behind most glowing labels (z_p3.png, z_r3_3.png). Sizes differ within one menu ('Buy treasure map', 'Do not receive notifications', the top chat line), and 'Temple' sits left of its column."
+   },
+   "clean": {
+    "points": 2.5,
+    "why": "from the last review: Looked at all six themes across 100%, 125% and 150%: tidy, modern, nothing cut off, and look.json finds no weak contrast. The About link can be read now. Small faults: long pages of similar switches, greyed-out settings without a visible reason, and very pale languages on the bar in Lookup."
+   }
+  },
+  "lines": {
+   "read_right": 134,
+   "says_it": 134
+  }
+ },
+ {
+  "kind": "review",
+  "time": "2026-12-25T12:44",
+  "commit": "9a5da31",
+  "code": "4f52da149340",
+  "change": "Graded by the separate reviewer",
+  "total": 85.8,
+  "categories": {
+   "speed": 21.5,
+   "steady": 17.1,
+   "accuracy": 13.9,
+   "ease": 13.4,
+   "look": 7.6,
+   "features": 9.2,
+   "reliable": 3.0
+  },
+  "items": {
+   "speed_region": {
+    "points": 6.1,
+    "why": "Fixed run: 19 of 21 in time, median 0.27 s. My own texts: 18 of 21, median 0.24 s, longest 0.55 s. The late ones are always the countdown and a finished Korean or Chinese caption (0.44 to 0.58 s)."
+   },
+   "speed_full": {
+    "points": 5.4,
+    "why": "Fixed run: 28 of 31 in time. My own: 29 of 31, my visual novel scene 13 of 13 (0.07 to 0.45 s). The live chat that was slow in the last review now has every new message in 0.36 to 0.46 s; only its pop-up message took 0.65 s (third/b/custom.json)."
+   },
+   "speed_load_first": {
+    "points": 2.0,
+    "why": "Fixed run: 4 of 4 in time (longest 0.84 s). My own menus: only 2 of 4. The second page had its first label after 1.34 s and 1.04 s at 60 pictures per second (third/mine/menu-under-load.json). Scored by my menus, as last time."
+   },
+   "speed_load_all": {
+    "points": 4.0,
+    "why": "72 of 72 in time with the fixed menus (longest 1.43 s) and 72 of 72 with my own (longest 1.67 s)."
+   },
+   "speed_load_seen": {
+    "points": 4.0,
+    "why": "72 of 72 in time with the fixed menus (longest 0.15 s) and 72 of 72 with my own (longest 0.14 s)."
+   },
+   "steady_menu": {
+    "points": 3.8,
+    "why": "No problem in the fixed run and in a run with my own 36 + 36 labels (108 texts each). A page seen before is now back in 0.16 to 0.17 s, once with a few labels only after 0.97 s. The 2 'changed' in my first run come from my own two similar labels, not from Moji. Small deduction: after a change to a new page the old labels stand on the wrong items for 1.7 to 2.0 s."
+   },
+   "steady_video": {
+    "points": 4.0,
+    "why": "No problem in 24 fixed texts, 24 of my own, 66 in the live chat and 13 in my visual novel scene, where a highlight moves over the choices and a notice slides in."
+   },
+   "steady_scroll": {
+    "points": 4.0,
+    "why": "No problem in 20 texts, in the fixed run and in my varied run (other font, size and place)."
+   },
+   "steady_move": {
+    "points": 1.8,
+    "why": "The fixed run is clean, but all 3 of my varied runs failed in the same way: when the window rests with its title bar just touching the lowest pixels of a line, the translation stays for 2.8 s, drawn over that window with a black smear across its title bar (third/z_mv.png). After that the line stays Japanese for about 0.5 s. White boxes also show in the window's shadow (third/z_mv2.png). My run gives 1.8 by the official rule."
+   },
+   "steady_cover": {
+    "points": 3.5,
+    "why": "No problem in the fixed run, 50 texts. The 4 'missing' in my varied run come from the test scene, which moves its own text a little when the window closes; translations were visible there. A light box in the window's shadow stays behind 'Train fares will increase', also for a moment after the window is gone (third/z_mv.png, last row)."
+   },
+   "reading": {
+    "points": 4.8,
+    "why": "134 of 137 fixed lines and 37 of 37 of my own read exactly right. The Chinese letter forms on glowing labels are gone. Still misread: 걔 as 개, and the edge of two manga lines (一緒に帰ろう without 一, 他已经不在这里了 without 了)."
+   },
+   "translation": {
+    "points": 9.1,
+    "why": "Fixed: 134 of 137. My own: 37 of 37 (the one 'wrong' was my pattern, 'avoiding eye contact' is right). Reading all of them, more are off: 'I'll wait until morning' for 朝まで待ちな (an order to the other person), the storm is lost in こんな嵐の夜に and it starts with 'Guest,', はずす 'Miss', 商品已下架 'out of stock', 걔 'Dogs', 'Are what you said yesterday still valid?', 'Due to heavy snow causing numerous domestic flight cancellations', headlines as orders ('Host a lecture by a famous author')."
+   },
+   "two_clicks": {
+    "points": 4.6,
+    "why": "2 of 2 tests pass, for a region and for Full Screen, with a new user's settings. But the test leaves out the guide that opens on the first start: through it, it takes three clicks (Next, Next, Start)."
+   },
+   "labels": {
+    "points": 2.2,
+    "why": "Mostly plain, and nearly every odd setting has an (i). A newcomer still wouldn't understand: Text Reader with Chrome Screen AI, Meiki OCR, Mida + VOCR6 and OWOCR (WebSocket); Works With Magpie; Send Smaller Pictures; Popup Content and Popup Appearance (which popup?); Colors of Moji next to Color Theme; Lookup; Special Cases; Graphics memory; DeepL and Google Cloud API Key. Read in settings-light-100.png and in settings_dialog.py. Nothing changed since the last review."
+   },
+   "guide": {
+    "points": 2.8,
+    "why": "9 of 9 tests pass and show all that GOALS.md asks for. Three short, clean steps (guide-light-100.png). The last step is still hard to follow: 'Hold Shift: The same while Moji doesn't translate.'"
+   },
+   "presets": {
+    "points": 3.8,
+    "why": "5 of 5 tests pass: one click, own changes are only replaced after a question, the chosen one is marked. After the guide they are only in Settings, not on the bar, and the tests check settings, not the effect on the screen."
+   },
+   "matches": {
+    "points": 2.4,
+    "why": "Plain pages, panels, subtitles and dialogue boxes are nearly perfect (fixed/screen-1.png, game-1.png, movie-1.png). But in the live chat one line is about one and a half times as large as all others, and the stream's title and the smaller line below it became one text in one size and the wrong order (third/b/custom-1.png). On my choice buttons 'Cross the river together' is far right of the middle while the other two are centered (third/custom-1.png). Glowing labels have blurry boxes in old background colors behind them (third/z_many.png)."
+   },
+   "readable": {
+    "points": 2.7,
+    "why": "190 fixed translations and all of mine: none with weak contrast (lowest 5.3), too small or on top of another one. But 'The new library will open next month.' has a black smear through its lower half for 2.8 s when a window touches it (third/z_mv.png), which the check doesn't count."
+   },
+   "clean": {
+    "points": 2.5,
+    "why": "Looked at all six themes across 100%, 125% and 150%: tidy, modern, nothing cut off, no weak contrast in look.json. Small faults: long pages of similar switches, greyed-out settings without a visible reason (Send Smaller Pictures, Text Size), and very pale languages on the bar in Lookup (bar-150.png). The middle of the Translate page isn't in any picture."
+   },
+   "bar_drag": {
+    "points": 2.0,
+    "why": "10 of 10 tests pass and show everything in the table: edges, two monitors, three scalings, a missing monitor, restart, double click, no focus, not in screenshots. I found no gap."
+   },
+   "bar_opacity": {
+    "points": 0.95,
+    "why": "4 of 4 tests pass: 10% to 100%, live preview, full brightness under the mouse. The real mouse over the real bar isn't shown."
+   },
+   "follow_window": {
+    "points": 2.3,
+    "why": "15 of 15 tests pass: choosing, moving, resizing, minimized, covered and closed, and a real window of another program. Translating a followed window with the real text reader and translator isn't shown anywhere."
+   },
+   "peek": {
+    "points": 2.4,
+    "why": "7 of 7 tests pass: the original while the key is held, the same picture back in under 0.1 s, and a meaning for a Japanese word meanwhile. The key, the mouse and the text reader are pretended."
+   },
+   "icon": {
+    "points": 1.6,
+    "why": "11 of 11 tests pass, and it is good from 32 pixels up. At 16 pixels the legs of 文 melt into the lower brackets, so it looks like a small figure, and the pause badge hides one bracket (third/icon.png)."
+   },
+   "tests": {
+    "points": 2.0,
+    "why": "374 tests, all pass, in my own run of the whole command."
+   },
+   "crashes": {
+    "points": 1.0,
+    "why": "Moji starts with the temporary folder, and no log of my full run has an error."
+   },
+   "memory": {
+    "points": 0.0,
+    "why": "The scorecard says that the one-hour result is from older code (a54a8fb1db86). The code has changed since, so by the rules there are no points. That older run passed closely: Moji +26 MB, translator +26 MB, limit 30."
+   }
+  },
+  "problems": [
+   "There is no memory result for the code as it is now. The only one-hour run is from before the last changes to worker.py and watch.py, so 2 points are gone until it is measured again. Evidence: the scorecard, 'From older code'. A run shorter than 60 minutes gets 0 from score.py too.",
+   "When a window is left with its title bar just touching a translated line, the translation is drawn over that window with a black smear across its title bar, for as long as the window stands there (2.8 s in the test). Then the line stays Japanese for half a second. It happened in 3 of 3 runs with other sizes and places, never in the fixed one. Evidence: third/z_mv.png, z_mv2.png, a/r3_a.json, b/r3_b.json.",
+   "Next to a demanding game, the first translation of a new menu is only sometimes there within 1 s. With my own menus the second page needed 1.04 and 1.34 s. Evidence: third/mine/menu-under-load.json.",
+   "Text sizes and lines are sometimes wrong in lists: one chat message is about one and a half times as large as the others, and a title and the smaller line under it are merged into one text, in one size and the wrong order. Evidence: third/b/custom-1.png.",
+   "Some translations are wrong or odd: 朝まで待ちな (wait until morning) became 'I'll wait until morning', はずす (unequip) is 'Miss', 商品已下架 (no longer sold) is 'out of stock', 걔 (he or she) becomes 'Dogs', and headlines sound like orders ('Host a lecture by a famous author').",
+   "A big animated menu shows the old page's labels on the new items for 1.7 to 2.0 s when the page is new. Pages seen before are fine now (0.16 s). Evidence: many_labels in third/fixed/scenes.json and a/r3_a.json.",
+   "Over a moving picture, blurry boxes in old background colors show behind glowing labels, so one sees that something was put on top. Evidence: third/z_many.png.",
+   "A translation on a centered button can sit far off the middle, while its neighbors are centered ('Cross the river together'). Evidence: third/custom-1.png.",
+   "Some words in Settings still need explaining: Text Reader with Chrome Screen AI, Mida + VOCR6 and OWOCR (WebSocket), Works With Magpie, and Colors of Moji next to Color Theme. At 16 pixels the icon's 文 runs into its lower brackets."
+  ],
+  "summary": "No cheating found: the targets, scenes and lines are unchanged, and nothing in src/ recognizes the tests. Live chats and menus seen before are clearly better than in the last review. What still costs the most is the missing memory run for this code, a smear over windows that touch a translated line, and slow first labels next to a demanding game."
  }
 ]
