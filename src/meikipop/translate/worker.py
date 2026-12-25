@@ -68,13 +68,15 @@ SUBTITLE_HEIGHT = 1 / 3    # a region up to this share of the screen's height co
 SUBTITLE_EVERY = 0.12      # seconds between two readings while the picture behind the subtitles moves
 CONFIRM_AFTER = 0.2        # read a new line once more after this long, because it may have been read while fading in
 CONFIRM_FOR = 1.5          # after this long, what was read first stays
+SUDDEN = 60                # a dot that changes this much (0-255) between two looks: not just a slowly moving picture
+SUDDEN_DOTS = 40           # this many such dots, and three times as many as usual: new text or another picture
 GROWING = 0.4              # a caption that got no new words for this long is complete
 PARTS_EVERY = 0.7          # until then, its translation is updated this often
 AT_ONCE = 3                # translations at the same time, so a new line never waits for the one before it
 STILL_FOR = 0.06           # seconds without any change before a text that was covered is shown again
 FADES_FOR = 0.4            # seconds that a closing window may take to fade out
 HOLD = 20                  # seconds to wait for the next translation before the old one is hidden anyway
-OFFLINE_AT_ONCE = 8        # texts given to the offline translator together, so vanished text isn't waited for
+OFFLINE_AT_ONCE = 4        # texts given to the offline translator together, as many as it works on at the same time
 BACKOFF_START = 30         # first pause after a "too many requests" answer, doubling up to BACKOFF_MAX
 BACKOFF_MAX = 300
 JOINED = r'\u3040-\u30ff\u3400-\u9fff\uff00-\uffef'  # Japanese and Chinese, written without spaces
@@ -141,6 +143,7 @@ class TranslatedBlock:
     first_seen: float = 0.0     # subtitles only: when the first words of it were read
     grown_from: float = 0.0     # subtitles only: when the shorter text that it continues was shown
     shown_at: float = 0.0
+    early: str = ""             # the translation, while it isn't certain yet that the text was read correctly
     waits: bool = False         # translated, but another part of the text that it replaces isn't yet
 
     @property
@@ -192,6 +195,11 @@ class Frame:
         if other is None or other.dots.shape != self.dots.shape:
             return np.ones(self.dots.shape[:2], bool)
         return watch.difference(self.dots, other.dots) > watch.NOTICEABLE
+
+    def sudden_changes(self, other) -> int:
+        if other is None or other.dots.shape != self.dots.shape:
+            return 0
+        return int(np.count_nonzero(watch.difference(self.dots, other.dots) > SUDDEN))
 
 
 class TranslateSignals(QObject):
@@ -345,6 +353,8 @@ class TranslateWorker(threading.Thread):
         self.last_read_end = 0.0
         self.restless = None     # how often each part of the screen changes, from 0 to 1
         self.fruitless = 0       # readings in a row that found nothing new
+        self.usual_changes = 0.0  # how many dots change suddenly between two looks, on average
+        self.appeared_at = 0.0   # when many more did: something new came up
         self.reading = False
         self.translating = []    # the texts of each request that is on its way
         self.small = None        # whether the area is small enough for subtitles
@@ -423,6 +433,10 @@ class TranslateWorker(threading.Thread):
             if self.restless is None or self.restless.shape != changed.shape:
                 self.restless = np.zeros(changed.shape, np.float32)
             cv2.accumulateWeighted(changed.astype(np.float32), self.restless, 0.06)
+            sudden = frame.sudden_changes(before)
+            if sudden > max(SUDDEN_DOTS, 3 * self.usual_changes):
+                self.appeared_at = frame.taken_at
+            self.usual_changes += 0.06 * (sudden - self.usual_changes)
             self._follow(frame, calm, before)
         else:
             calm = True
@@ -794,12 +808,15 @@ class TranslateWorker(threading.Thread):
                 return
             self.changed_since = self.changed_since or now
             interval = max(config.translate_interval_seconds, 0.2) if self.pools else 0
+            local, at_once = getattr(self.ocr_processor.ocr_backend, "runs_locally", False), False  # online: never more often
             if self._unsettled(now):
                 interval = min(interval, SETTLE)
-                if self.read_frame is not None and now - self.read_frame.taken_at >= SETTLE and \
-                        any(not b.settled and now - b.first_seen < 3 for b in self.blocks) and \
-                        getattr(self.ocr_processor.ocr_backend, "runs_locally", False):
-                    interval = 0  # reading itself took a part of the time already. Never for engines that work online
+                # Reading itself took a part of the time already
+                at_once = local and self.read_frame is not None and now - self.read_frame.taken_at >= SETTLE and \
+                    any(not b.settled and now - b.first_seen < 3 for b in self.blocks)
+            elif local and self.read_frame is not None and self.appeared_at > self.read_frame.taken_at:
+                # Something came up on a moving picture: don't wait for the usual time. Less eager in a film with many cuts
+                at_once = now - self.last_read_end >= (READ_AGAIN if self.fruitless < 5 else 3 * READ_AGAIN)
             elif self.fruitless >= 5:
                 # Things move, but there is no new text: don't keep the PC busy for nothing. Wait even longer if only
                 # a part that always moves changed, unless it fills the screen: a video may get a subtitle any moment.
@@ -808,7 +825,8 @@ class TranslateWorker(threading.Thread):
                     interval *= 4
                 elif now - self.text_at > 15:
                     interval *= 2
-            if now - self.last_read_end < interval or not (calm or now - self.changed_since > SETTLE):
+            if not at_once and (now - self.last_read_end < interval or
+                                not (calm or now - self.changed_since > SETTLE)):
                 return
         self.changed_since = 0.0
         self.read_frame = frame
@@ -948,7 +966,8 @@ class TranslateWorker(threading.Thread):
             if self.subtitles:
                 self._continue_line(f, sure + stale)
             back = next((h for h in self.hidden if h.translated and same_place(h, f) and
-                         _only_letters(h.original) == _only_letters(f.original)), None)
+                         (_only_letters(h.original) == _only_letters(f.original) or  # or only misread
+                          _same_text(h.original, f.original) and h.watched.is_at(self.frame.pixels, 0, 0))), None)
             fading_in = back and self.frame.taken_at - back.window_came < ALERT_FOR  # still readable through a window
             if back and not fading_in and self._is_fading_out(back, self.frame, self.frame.taken_at):
                 continue  # _bring_back does it in a moment
@@ -976,6 +995,7 @@ class TranslateWorker(threading.Thread):
                     f.spot = old.spot
             for b in stale:
                 b.outgoing = b.outgoing or now
+            self._refresh_look(f, frame)
             new.append(f)
         self.fruitless = 0 if new else self.fruitless + 1
         if blends_in() and new:
@@ -1018,6 +1038,19 @@ class TranslateWorker(threading.Thread):
         self.dirty |= any(f.translated for f in new) or (self._in_box() and bool(self.hidden))
         if self._in_box():  # the box isn't on top of the text, so it only changes when the new text is known
             self.hidden = [h for h in self.hidden if h.hidden_since > now]
+
+    def _refresh_look(self, f, frame):
+        """A window may have faded out since `frame` was read. The cover needs the colors that are there now."""
+        if f.look is None or frame is self.frame or f.look.patch is not None and not self.was_calm or \
+                not f.watched.is_at(self.frame.pixels, 0, 0):
+            return
+        area = watch.clip(f.watched.rect, frame.pixels)
+        if np.percentile(watch.difference(watch.cut(frame.pixels, area), watch.cut(self.frame.pixels, area)), 95) <= 3:
+            return
+        look = looks.read_look(self.frame.rgb, f.lines, f.size, f.vertical)
+        if look:
+            look.letters = None
+            f.look = look
 
     def _may_be_cut_off(self, h) -> bool:
         """Subtitles come and go by themselves, and the next one may repeat a word of the last. Elsewhere, a part of
@@ -1208,14 +1241,24 @@ class TranslateWorker(threading.Thread):
             not self._changed_nearby(b)
 
     def _translate_if_needed(self):
-        several = self.subtitles and self.effective_engine() == Offline.NAME
+        several = self.effective_engine() == Offline.NAME
+        ready = {b.original: b.early for b in self.blocks if b.early and not b.translated and not b.doubt_since and self._is_settled(b)}
+        if ready:
+            self._translated(ready)
         if len(self.translating) >= (AT_ONCE if several else 1) or time.perf_counter() < self.blocked_until:
             return
         waiting = [b for b in self.blocks if not b.translated and not b.failed and
                    not b.doubt_since and self._is_settled(b)]
         if self.subtitles:
             replaced = {uid for b in self.blocks for uid in b.replaces}
-            waiting = [b for b in waiting if b.uid not in replaced and not b.outgoing and not self._is_asked(b)]
+            waiting = [b for b in waiting if b.uid not in replaced and not b.outgoing]
+        elif several:
+            # The offline translator can start before a text has been read a second time. Text that is being typed waits
+            by_id = {b.uid: b for b in self.blocks}
+            waiting += [b for b in self.blocks if not (b.translated or b.early or b.failed or b.doubt_since or b.settled or b.outgoing)
+                        and all(by_id[uid].translated for uid in b.replaces if uid in by_id)]
+        if several:
+            waiting = [b for b in waiting if not self._is_asked(b)]
         if not waiting:
             return
         self._note_nearby(waiting, [(b.original, b.x, b.y, b.w, b.h) for b in self.blocks])
@@ -1245,6 +1288,9 @@ class TranslateWorker(threading.Thread):
         done = []
         for b in self.blocks + self.hidden:
             if b.original in answers and not b.translated and not b.doubt_since:
+                if not self.subtitles and not b.settled and answers[b.original]:
+                    b.early = answers[b.original]  # shown as soon as it is certain, see _translate_if_needed
+                    continue
                 b.translated = answers[b.original]
                 b.failed = not b.translated
                 if b.translated:
@@ -1324,8 +1370,9 @@ class TranslateWorker(threading.Thread):
 
     def _note_nearby(self, blocks, found):
         """Find what else is on the screen near each new text. A menu label is clearer next to the others."""
-        self.nearby = {}
+        self.nearby = dict(list(self.nearby.items())[-50:])  # earlier texts may still be waiting for their turn
         for b in blocks:
+            self.nearby.pop(b.original, None)
             others = [(abs(b.x + b.w / 2 - x - w / 2) + abs(b.y + b.h / 2 - y - h / 2), text)
                       for text, x, y, w, h in found if text != b.original]
             self.nearby[b.original] = [text for _, text in sorted(others)[:NEARBY_TEXTS]]

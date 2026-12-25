@@ -17,6 +17,9 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - Tried for subtitles and left out, because one line only takes 60 to 110 ms to translate: showing the translation while it is written (saves about 60 ms, but the text would move) and fewer earlier lines as context (saves about 1 ms, and none at all made translations wrong).
 - Nothing slow may run in the watching thread, or old translations stay visible longer. Unit tests without threads call `_tick`, which then does everything itself.
 - A reading that started before a window came up may finish after it. It must not bring the covered text back while that window is still fading in (`fading_in` in `_merge`).
+- Text over a moving picture has to be read the same way twice before it is shown. The offline translator starts after the first reading (`early`), so its work costs no extra time. Online translators only get text that is certain.
+- On a moving picture, Moji reads at once when far more dots than usual change suddenly (`appeared_at`): that is a new menu or subtitle. Otherwise it keeps to the usual time between readings. Online OCR engines always do.
+- The offline translator gets up to 3 batches of 4 texts at a time (`OFFLINE_AT_ONCE`). More than 4 at the same time (`PARALLEL`) was hardly faster and needs more graphics memory.
 - A closing window fades out. A covered text only comes back when the colors around it stand still, or its cover would take on the colors of the window for a moment (`_is_fading_out`). It never waits longer than 0.4 s, because a video may be behind it.
 - A window can also cut through the letters. What sticks out above or below its edge reads as nonsense, so it isn't translated (`_is_cut_through`).
 - The cover is corrected as soon as things stand still around that text (`_update_look`). It must not wait for the whole screen: a video elsewhere may never stop.

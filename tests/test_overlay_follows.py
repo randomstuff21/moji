@@ -440,6 +440,39 @@ class TestCoveredByOtherText(FollowCase):
         after = next(b for b in self.shown if b.original == "設定を変更する").look
         self.assertEqual(after.background, look.background)
 
+    def test_a_late_reading_from_a_fading_window_does_not_color_the_cover(self):
+        key = "設定を変更する"
+        for misread in (key, "設定を変重する", "設定を変更するロ", "設定を変更するロロロ"):
+            for arrives in range(5):
+                with self.subTest(misread=misread, arrives=arrives):
+                    self.worker.reset()
+                    self.windows = [Window(1, (0, 0, W, H), "Page one - Browser")]
+                    self.screen = Screen((key, 100, 100), ("装備を強化する", 100, 200))
+                    self.look(6)
+                    good = next(b for b in self.shown if b.original == key).look.background
+                    self.windows.insert(0, Window(2, (50, 50, 500, 150), "Terminal"))
+                    self.screen.front = [((50, 50, 500, 150), (200, 200, 200))]
+                    with mock.patch.object(self.worker, "_read_if_needed"):  # only the late reading arrives
+                        self.look(5)
+                        self.windows.pop(0)
+                        self.screen.front, self.screen.color = [], tuple(c + 50 for c in DARK)
+                        self.look(every=0.03)
+                        fading = self.worker.frame
+                        self.screen.misread = {key: misread}
+                        found = [b for b in (self.worker._block(p, fading) for p in self.screen.scan()) if b]
+                        self.screen.color = DARK
+                        self.look(arrives, every=0.03)
+                        if arrives == 0:
+                            self.look(every=0.03)
+                        self.worker._merge(found, fading, self.worker.moves)
+                        for _ in range(8):
+                            self.worker._translate_if_needed()
+                            self.worker._take_answers()
+                            self.worker._show()
+                            for b in self.shown:
+                                self.assertEqual(b.look.background, good, b.original)
+                            self.look(every=0.03)
+
     def test_a_text_over_a_video_returns_without_waiting_for_it(self):
         self.start()
         self.windows.insert(0, Window(2, (50, 50, 500, 150), "Terminal"))
@@ -598,6 +631,61 @@ class TestBackgrounds(FollowCase):
                 self.look()
                 break
         self.assertEqual({b.translated for b in self.shown}, {"T 設定を変更する"})
+
+    def over_a_video(self, engine, looks=40):
+        """What was asked and what was shown at the end of each look, until the first text is shown."""
+        steps = []
+        with mock.patch.object(self.worker, "effective_engine", lambda: engine):
+            for i in range(looks):
+                self.screen.behind = noise(i)
+                self.look()
+                steps.append((self.reads, len(self.asked), len(self.shown)))
+                if self.shown:
+                    break
+        return steps
+
+    def test_the_offline_translator_starts_before_a_text_is_certain(self):
+        steps = self.over_a_video(worker_module.Offline.NAME)
+        self.assertTrue(any(reads == 1 and asked and not shown for reads, asked, shown in steps), steps)
+        self.assertEqual(steps[-1][0], 2)  # shown only after the second reading
+        self.assertEqual(len(self.asked), len(set(self.asked)))  # and never asked twice
+
+    def test_an_online_translator_only_gets_text_that_is_certain(self):
+        steps = self.over_a_video("DeepL (your API key)")
+        self.assertFalse(any(asked for reads, asked, _ in steps if reads < 2), steps)
+        self.assertTrue(self.shown)
+
+    def test_a_text_that_was_misread_first_is_never_shown_wrongly(self):
+        readings = iter(["説走を変更する"])
+        scan = self.screen.scan
+
+        def scan_with_slip(image=None):
+            self.screen.misread = {"設定を変更する": next(readings, "設定を変更する")}
+            return scan(image)
+        self.screen.scan = scan_with_slip
+        self.over_a_video(worker_module.Offline.NAME)
+        self.assertNotIn("T 説走を変更する", {b.translated for b in self.shown})
+
+    def test_new_text_over_a_video_is_read_at_once(self):
+        """Not only at the usual time, but only when the OCR runs on this PC."""
+        for local in (True, False):
+            with self.subTest(local=local):
+                self.worker.reset()
+                self.worker.ocr_processor.ocr_backend.runs_locally = local
+                self.screen = Screen()
+                for i in range(80):
+                    before = self.reads
+                    self.screen.behind = noise(i) // 3  # moves, but gently
+                    self.look()
+                    if i > 40 and self.reads > before:
+                        break
+                else:
+                    self.fail("the video was never read")
+                before, self.screen.texts = self.reads, [("設定を変更する", 100, 100), ("装備を強化する", 100, 200)]
+                for i in range(4):
+                    self.screen.behind = noise(100 + i) // 3
+                    self.look(every=0.11)
+                self.assertEqual(self.reads > before, local)
 
     def test_a_number_that_is_only_misread_changes_nothing(self):
         self.screen = Screen(("残り時間19秒です", 100, 100))
