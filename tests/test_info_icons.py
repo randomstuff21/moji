@@ -218,6 +218,16 @@ class TestControlBarSwitch(SettingsCase):
         self.assertEqual(self.save(True, True), (True, True))  # it was on already: stays as it was
         self.assertEqual(self.save(True, False), (False, True))
 
+class TestNames(SettingsCase):
+    def test_other_names_on_screen_but_the_same_ones_in_the_settings_file(self):
+        combo = self.dialog.theme_combo
+        self.assertEqual([combo.itemData(i) for i in range(combo.count())], list(settings_dialog.THEMES))
+        self.assertLessEqual(set(settings_dialog.THEME_LABELS), set(settings_dialog.THEMES))
+        self.assertEqual((config.theme_name, combo.currentData()), ("Nazeka", "Nazeka"))
+        self.assertEqual(settings_dialog.LAYOUTS[self.dialog.layout_combo.currentText()], config.popup_layout)
+        self.dialog._mark_as_custom()
+        self.assertEqual(combo.currentData(), "Custom")
+
 
 if __name__ == "__main__":
     unittest.main()

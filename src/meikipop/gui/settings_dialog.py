@@ -79,7 +79,10 @@ THEMES = {
 }
 
 ROW_HEIGHT = 32
-LAYOUTS = {"Yomitan Style": "yomitan", "Classic (Compact)": "classic"}
+LAYOUTS = {"Large Word on Top (Recommended)": "yomitan", "Everything in a Few Lines": "classic"}
+# What the themes are called on screen. Their real names are saved in people's settings, so those never change.
+THEME_LABELS = {"Nazeka": "Soft Dark", "Celestial Indigo": "Dark Purple", "Neutral Slate": "Gray", "Academic": "Paper",
+                "OLED Black": "Black", "Sepia": "Warm Paper", "Custom": "My Own Colors"}
 
 
 # Clear, plain-English wording. Code keeps its original label names; these replace them on screen. Nobody should have to
@@ -97,18 +100,18 @@ LABELS = {
     "Only Scan on Mouse Move": "Only When the Mouse Moves",
     "Scan Interval (Cooldown)": "Pause Between Readings",
     "Show Popup without Hotkey": "Show Popup Without a Key",
-    "Google Lens Compression": "Smaller Uploads",
-    "Max Lookup Length": "Longest Word",
-    "Magpie Compatibility": "I Use Magpie",
+    "Google Lens Compression": "Send Smaller Pictures",
+    "Max Lookup Length": "Longest Word to Find",
+    "Magpie Compatibility": "Works With Magpie",
     "Enable Local AI Engine": "Use My Own AI App",
-    "Local AI Address": "Its Address",
-    "Local AI Model": "Its Model",
+    "Local AI Address": "Address of the App",
+    "Local AI Model": "AI Model in the App",
     # Popup content
     "Show All Glosses": "Show All Meanings",
-    "Show Deconjugation": "Show Word Form",
+    "Show Deconjugation": "Explain Word Endings",
     "Show Part of Speech": "Show Word Type",
     "Show Tags": "Show Usage Notes",
-    "Show Frequency": "Show How Common",
+    "Show Frequency": "Show How Common It Is",
     "Show Kanji Entries": "Show Kanji Meanings",
     "Show Examples": "Show Example Words",
     "Show Components": "Show Kanji Parts",
@@ -133,9 +136,9 @@ LABELS = {
     "Check Every": "Look for New Text Every",
     "Toggle Hotkey": "Translate On or Off",
     "Select Region Hotkey": "Draw a New Region",
-    "Switch Mode Shortcut": "Go to the Next Mode",
+    "Switch Mode Shortcut": "Switch Lookup / Translate",
     "Control Bar Shortcut": "Hide or Show the Bar",
-    "Always Show Current Mode": "Always Show the Mode",
+    "Always Show Current Mode": "Always Show What Is On",
 }
 GROUP_TITLES = {
     "Moji": "How Moji Looks",
@@ -170,22 +173,23 @@ HELP = {
                       "• Above or Below the Text: never covers the line you're reading. Recommended for games "
                       "and visual novels.\n"
                       "• Below, Beside or Diagonal to Cursor: goes along with the mouse.",
-    "Smaller Uploads": "Only for Google Lens. Sends smaller pictures. Faster with a slow internet connection, but a little less accurate.",
-    "Longest Word": "How many letters after the mouse Moji looks at to find a word. Higher finds longer expressions. "
+    "Small Popup": "Writes the meanings one after another, so the popup covers less. When off, each one gets its own line.",
+    "Send Smaller Pictures": "Only for Google Lens. Sends smaller pictures. Faster with a slow internet connection, but a little less accurate.",
+    "Longest Word to Find": "How many letters after the mouse Moji looks at to find a word. Higher finds longer expressions. "
                     "25 is enough for nearly everything.",
-    "I Use Magpie": "Magpie is a program that makes small game windows larger. Turn this on if you use it, so the popup "
-                    "appears in the right place.",
+    "Works With Magpie": "Magpie is a program that makes small game windows larger. If you use it, keep this on, so the popup "
+                         "appears in the right place.",
     "Keep Reading the Screen": "Reads the screen all the time, so a meaning appears instantly. This uses more of your PC's power.\n\n"
                                "When off, Moji only reads while you hold the key. Better for games.",
     "Only When the Mouse Moves": "Needs Keep Reading the Screen. Saves power by not reading while the mouse stands still. New text is "
                                  "then noticed when you move the mouse again.",
     "Pause Between Readings": "Needs Keep Reading the Screen. Shorter reacts faster, longer uses less power.",
     "Show Popup Without a Key": "Needs Keep Reading the Screen. Pointing at a word is enough, without holding a key.",
-    "Show All Meanings": "Lists every meaning instead of only the main ones. Only for the Classic layout.",
-    "Show Word Form": "Explains the form of a word, such as 食べました: the polite past of 食べる.",
+    "Show All Meanings": "Lists every meaning instead of only the main ones. Only for the layout Everything in a Few Lines.",
+    "Explain Word Endings": "Explains the form of a word, such as 食べました: the polite past of 食べる.",
     "Show Word Type": "Shows whether it is a noun, a verb and so on.",
     "Show Usage Notes": "Shows notes such as slang, polite, or only used in writing.",
-    "Show How Common": "Shows how often a word is used. 1 is the most common word.",
+    "Show How Common It Is": "Shows how often a word is used. 1 is the most common word.",
     "Translator": "All of them are free.\n\n"
                   "• Google Translate: very good, but it stops working for a while after a lot of text. Only for a Region.\n"
                   "• Microsoft Translator: about as good, also for the full screen. Your text is sent to Microsoft.\n"
@@ -197,9 +201,9 @@ HELP = {
     "Use My Own AI App": "Adds “My Own AI App” to the list of translators. It uses an AI in another program on this PC "
                          "(Ollama or LM Studio). It is free, but you have to install that program and an AI model yourself, "
                          "and need a strong graphics card.",
-    "Its Address": "Where Moji finds the other program.\n"
-                   "Ollama: http://localhost:11434/v1\nLM Studio: http://localhost:1234/v1",
-    "Its Model": "The name of the model as the other program shows it, such as qwen2.5:7b. Qwen models are good "
+    "Address of the App": "Where Moji finds the other program.\n"
+                          "Ollama: http://localhost:11434/v1\nLM Studio: http://localhost:1234/v1",
+    "AI Model in the App": "The name of the model as the other program shows it, such as qwen2.5:7b. Qwen models are good "
                  "with Japanese, Chinese and Korean.",
     "Part of the Screen": "• Region: only a box that you draw. Best for subtitles and dialogue.\n"
                           "• Full Screen: everything on that screen.\n"
@@ -216,11 +220,11 @@ HELP = {
                                "subtitles is always checked as fast as possible.",
     "Hold to See the Original": "While you hold this key, the translations step aside and you see the original text. Point at a "
                                 "Japanese word to see its meaning. Let go, and the translations are back.",
-    "Go to the Next Mode": "From looking up words to translating a region, then to translating the full screen, and back again.",
+    "Switch Lookup / Translate": "From looking up words to translating a region, then to translating the full screen, and back again.",
     "Hide or Show the Bar": "Hides the bar on your screen, or brings it back. While it is hidden, a small "
                             "tab stays at the edge, and clicking that brings it back too.\n\n"
                             "Does nothing while Show the Bar is off.",
-    "Always Show the Mode": "Moji shows in the top-right corner what it does now, for a moment after each change. This keeps it there. "
+    "Always Show What Is On": "Moji shows in the top-right corner what it does now, for a moment after each change. This keeps it there. "
                             "It is never in screenshots or recordings.",
 }
 
@@ -427,6 +431,7 @@ class SettingsDialog(QDialog):
 
         self.max_lookup_spin = QSpinBox()
         self.max_lookup_spin.setRange(5, 100)
+        self.max_lookup_spin.setSuffix(" letters")
         self.max_lookup_spin.setValue(config.max_lookup_length)
         adv_layout.addRow("Max Lookup Length:", self.max_lookup_spin)
 
@@ -576,16 +581,17 @@ class SettingsDialog(QDialog):
         self.form_layouts.append(theme_layout)
 
         self.theme_combo = QComboBox()
-        self.theme_combo.addItems(THEMES.keys())
-        self.theme_combo.setCurrentText(config.theme_name if config.theme_name in THEMES else "Custom")
-        self.theme_combo.currentTextChanged.connect(self._apply_theme)
+        for name in THEMES:
+            self.theme_combo.addItem(THEME_LABELS.get(name, name), name)
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(config.theme_name if config.theme_name in THEMES else "Custom"))
+        self.theme_combo.currentIndexChanged.connect(lambda _: self._apply_theme(self.theme_combo.currentData()))
         self._set_expanding(self.theme_combo)
         theme_layout.addRow("Preset:", self.theme_combo)
 
         self.layout_combo = QComboBox()
         self.layout_combo.addItems(LAYOUTS.keys())
         self.layout_combo.setCurrentText(
-            next((k for k, v in LAYOUTS.items() if v == config.popup_layout), "Yomitan Style"))
+            next((k for k, v in LAYOUTS.items() if v == config.popup_layout), next(iter(LAYOUTS))))
         self._set_expanding(self.layout_combo)
         theme_layout.addRow("Popup Layout:", self.layout_combo)
 
@@ -1081,8 +1087,7 @@ class SettingsDialog(QDialog):
         self.lookup.clear_cache()
 
     def _mark_as_custom(self):
-        if self.theme_combo.currentText() != "Custom":
-            self.theme_combo.setCurrentText("Custom")
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData("Custom"))
 
     def _apply_theme(self, theme_name):
         if theme_name in THEMES and theme_name != "Custom":
@@ -1164,7 +1169,7 @@ class SettingsDialog(QDialog):
 
         selected_friendly_name = self.popup_position_combo.currentText()
         config.popup_position_mode = self.popup_mode_map.get(selected_friendly_name, "flip_vertically")
-        config.theme_name = self.theme_combo.currentText()
+        config.theme_name = self.theme_combo.currentData()
         config.popup_layout = LAYOUTS.get(self.layout_combo.currentText(), "yomitan")
         config.background_opacity = self.opacity_slider.value()
         config.font_family = self.font_family_combo.currentFont().family()
