@@ -704,7 +704,12 @@ class TranslateWorker(threading.Thread):
             if b.settled and b.nearby and b.watched is not None and not b.translated.startswith("⚠"):
                 key = b.original, tuple(round(v / 4) for v in b.watched.rect)
                 # Its own copy: the text itself may move along with a window, and what is remembered must not
-                self.remembered[key] = r = replace(b, watched=b.watched.packed(), around=None, returning=(), paragraph=None)
+                old, new = self.remembered.get(key), b.watched
+                same = old and old.watched.first is new.first and old.watched.letters is new.letters and old.watched.rect == new.rect
+                if same:
+                    old.watched.strokes_before = None, 0  # it may still hold an older picture
+                self.remembered[key] = r = replace(
+                    b, watched=old.watched if same else new.packed(), around=None, returning=(), paragraph=None)
                 self.remembered.move_to_end(key)
                 pictures = r.nearby[1], r.watched.first, r.watched.cells, r.watched.letters, r.look and r.look.patch, r.look and r.look.letters
                 self.remembered_bytes[key] = sum(p.nbytes for p in pictures if p is not None)

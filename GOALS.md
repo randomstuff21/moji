@@ -9,44 +9,44 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 <!-- scorecard: written by python -m tests.goals -->
 **The reviewer's grade (this is the one that counts): 90.6 of 100**, 2026-12-25, commit `dce306f`
 
-**Measured last: 93.0 of 100**, 2026-12-25, commit `dce306f`
+**Measured last: 90.1 of 100**, 2026-12-25, commit `9ef0327`
 
 | Goal | Points | Measured | Reviewer | Evidence |
 |---|---|---|---|---|
-| **Speed** | **25** | **23.3** | **22.9** |  |
-| New subtitles and dialogue in a region in under 0.4 s | 7 | 5.7 | 5.7 | 17 of 21 in time, median 0.28 s, longest 0.56 s |
-| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 5.6 | 5.2 | 29 of 31 in time, median 0.39 s, longest 0.76 s. Reviewer: Fixed run: 29 of 31 in time, median 0.39 s, longest 0.76 s. Late: the two lines of a window that opens. My own texts: 27 of 31 in time, median 0.42 s, longest 0.81 s. |
-| Under heavy graphics load: a menu's first translation in 1 s | 4 | 4.0 | 4.0 | 4 of 4 in time, median 0.83 s, longest 0.84 s. The pretend game ran at 60 pictures per second |
-| Under heavy graphics load: the whole menu in 2 s | 4 | 4.0 | 4.0 | 72 of 72 in time, median 1.14 s, longest 1.53 s. The pretend game ran at 60 pictures per second |
-| Under heavy graphics load: a menu seen before in 0.3 s | 4 | 4.0 | 4.0 | 72 of 72 in time, median 0.11 s, longest 0.13 s. The pretend game ran at 60 pictures per second |
+| **Speed** | **25** | **22.4** | **22.9** |  |
+| New subtitles and dialogue in a region in under 0.4 s | 7 | 6.3 | 5.7 | 19 of 21 in time, median 0.27 s, longest 0.57 s |
+| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 5.0 | 5.2 | 26 of 31 in time, median 0.40 s, longest 0.69 s |
+| Under heavy graphics load: a menu's first translation in 1 s | 4 | 3.0 | 4.0 | 3 of 4 in time, median 0.87 s, longest 1.23 s. The pretend game ran at 60 pictures per second |
+| Under heavy graphics load: the whole menu in 2 s | 4 | 4.0 | 4.0 | 72 of 72 in time, median 1.20 s, longest 1.51 s. The pretend game ran at 60 pictures per second |
+| Under heavy graphics load: a menu seen before in 0.3 s | 4 | 4.0 | 4.0 | 72 of 72 in time, median 0.13 s, longest 0.14 s. The pretend game ran at 60 pictures per second |
 | **Steadiness** | **20** | **20** | **19.3** |  |
-| Animated menu with 36 labels: nothing flickers, disappears or stays behind | 4 | 4.0 | 3.8 | no problem, 108 texts. Reviewer: No flicker, change, leftover or missing text in the fixed run or with my own 36 + 36 labels (108 texts each). Small deduction: on a new page the old labels stay until 1.2 s (median) to 1.7 s, so for a moment they stand on the wrong items. |
+| Animated menu with 36 labels: nothing flickers, disappears or stays behind | 4 | 4.0 | 3.8 | no problem, 108 texts |
 | Video and subtitles: the same | 4 | 4.0 | 4.0 | no problem, 24 texts |
 | Scrolling: the same | 4 | 4.0 | 4.0 | no problem, 20 texts |
-| A window that is moved: the same | 4 | 4.0 | 3.9 | no problem, 18 texts. Reviewer: No problem in 18 fixed texts, nor in my varied run (number 83). The smear over a window that only touches a line did not come up. Only one variation was tried, and the longest wait there was 0.89 s. |
-| A window on top, and other tabs: the same | 4 | 4.0 | 3.6 | no problem, 50 texts. Reviewer: No problem in 50 fixed texts. My varied run reports 4 missing texts, but that is the test scene: it puts its own text back without the varied offset, and the translations were visible (fourth/cov.png). A white box in the shadow of the window stays behind 'Train fares will increase' while the window is open (same picture). |
-| **Accuracy** | **15** | **14.7** | **14** |  |
-| Text is read exactly right (137 fixed lines) | 5 | 4.9 | 4.8 | 134 of 137 lines read exactly right. Reviewer: 134 of 137 fixed lines and 32 of 32 of my own lines were read exactly right. Misread: the Korean word for 'he/she' as 'dog', and the edge of two manga lines. |
-| Translations say the right thing (the same lines) | 10 | 9.8 | 9.2 | 134 of 137 lines translated right. Reviewer: Fixed: 134 of 137. My own: 32 of 32 by the word check, but I read them all: 'Let's hear your excuses from the police' (meant: at the station), 'Excuse me, Mr. President' (meant: with respect, I disagree) and 'You've shortened my life' are off. In the fixed lines: 'Miss' for unequip, 'out of stock' for delisted, 'Dogs have no sense of social cues', 'Are what you said yesterday still valid?', 'Due to heavy snow causing numerous domestic flight cancellations'. On the screen, headlines sound like orders: 'Host a lecture by a famous author'. |
-| **Ease of use** | **15** | **14.2** | **13.8** |  |
-| A new user starts translating in two clicks | 5 | 5.0 | 4.6 | 2 of 2 tests pass. Reviewer: 2 of 2 tests pass with a new user's settings, for a region and for Full Screen. They leave out the guide that opens on the first start: through it, it takes three clicks (Next, Next, Start), or Skip first. |
+| A window that is moved: the same | 4 | 4.0 | 3.9 | no problem, 18 texts |
+| A window on top, and other tabs: the same | 4 | 4.0 | 3.6 | no problem, 50 texts |
+| **Accuracy** | **15** | **9.7** | **14** |  |
+| Text is read exactly right (137 fixed lines) | 5 | 4.9 | 4.8 | 134 of 137 lines read exactly right |
+| Translations say the right thing (the same lines) | 10 | 4.8 | 9.2 | 133 of 137 lines translated right. WORSE than the 134 at the start |
+| **Ease of use** | **15** | **14.5** | **13.8** |  |
+| A new user starts translating in two clicks | 5 | 5.0 | 4.6 | 2 of 2 tests pass |
 | A newcomer understands every label | 3 |  | 2.5 | Read every page in settings-light-100.png and the lists in settings_dialog.py. Nearly all is plain and has an (i). Still not clear to a newcomer: Text Reader with 'Chrome Screen AI', 'Meiki OCR', 'Mida + VOCR6', 'OWOCR'; 'I Use the Program Magpie', which is on although the user never said so; 'Special Cases'; 'Lookup' on the bar; 'Look Up Without Waiting' next to 'Keep Reading the Screen'; 'DeepL API Key' and 'Google Cloud API Key'; 'Only When the Mouse Moves' (what?). |
-| A short first-time guide | 3 | 3.0 | 2.9 | 9 of 9 tests pass. Reviewer: 9 of 9 tests pass and show all that GOALS.md asks for. Three short, clean steps (guide-light-150.png). The last step is clear now. It does not say that a download of several GB may come before the first offline translation. |
-| Presets for Game, Subtitles, Manga and Reading | 4 | 4.0 | 3.8 | 5 of 5 tests pass. Reviewer: 5 of 5 tests pass: one click, own changes are only replaced after a question, the chosen one is marked. After the guide they are only in Settings, not on the bar, and the tests check settings, not the effect on the screen. |
-| **Look** | **10** | **7.9** | **8.4** |  |
+| A short first-time guide | 3 | 3.0 | 2.9 | 9 of 9 tests pass |
+| Presets for Game, Subtitles, Manga and Reading | 4 | 4.0 | 3.8 | 5 of 5 tests pass |
+| **Look** | **10** | **8.5** | **8.4** |  |
 | Translations match the screen around them | 4 |  | 2.9 | Pages, panels, subtitles and dialogue are nearly perfect (screen-1.png, game-1.png, moving_window-1.png), and the banner, table and ticker of my own scene too (fourth/mine/custom-1.png). Faults there: 'Save' sits about 30 pixels left of the middle of its button while 'Back' and 'Next step' are centered, and 'Soy sauce' is indented under 'Onion'. Over a moving picture, blurry light boxes show behind most glowing labels, and labels in one row stand at different heights ('Continue', 'Achievements', 'Special Summon' in fixed/many_labels-1.png). In menu-1.png the last line is clearly smaller than its neighbors. |
-| Translations are always readable | 3 | 3.0 | 2.9 | 190 translations: 0 with weak contrast, 0 too small, 0 on top of another one. Reviewer: 190 fixed translations: 0 with weak contrast, 0 too small, 0 on top of another one. I could read everything in my own pictures as well. The last label of the menu is squeezed to a clearly smaller size (menu-1.png). |
+| Translations are always readable | 3 | 3.0 | 2.9 | 187 translations: 0 with weak contrast, 0 too small, 0 on top of another one |
 | Settings and bar are clean and modern in every theme at 100%, 125% and 150% | 3 |  | 2.6 | Looked at all six themes across 100%, 125% and 150%: tidy, modern, nothing cut off, no weak contrast in look.json. The bar's languages are easier to read now. Small faults: 'Recommended' stands twice next to Text Reader, Text Size is greyed out without a visible reason, long pages of similar switches, and the middle of the Translate page isn't in any picture. |
 | **Features** | **10** | **10** | **9.2** |  |
 | The bar can be dragged anywhere and remembers its place | 2 | 2.0 | 2.0 | 10 of 10 tests pass |
-| Bar opacity from 10% to 100% | 1 | 1.0 | 0.9 | 4 of 4 tests pass. Reviewer: 4 of 4 tests pass: 10% to 100%, live preview, full brightness under the mouse. The mouse is pretended. |
-| Follow one window | 2.5 | 2.5 | 2.3 | 15 of 15 tests pass. Reviewer: 15 of 15 tests pass: choosing, moving, resizing, minimized, covered and closed, and a real window of another program. A followed window with the real text reader and translator isn't shown anywhere. |
-| Hold a key to see the original and look up Japanese words | 2.5 | 2.5 | 2.4 | 7 of 7 tests pass. Reviewer: 7 of 7 tests pass: the original while the key is held, the same picture back in under 0.1 s, and a word's meaning meanwhile. The key, the mouse and the text reader are pretended. |
-| New icon: 文 in four corner brackets, clear at 16 pixels | 2 | 2.0 | 1.6 | 11 of 11 tests pass. Reviewer: 11 of 11 tests pass, and it is good from 32 pixels up. At 16 pixels the legs of the character melt into the lower brackets, so it looks like a small figure, and the pause badge hides one bracket (fourth/icon.png). |
-| **Reliability** | **5** | **3** | **3** |  |
-| All tests pass | 2 | 2.0 | 2.0 | 378 tests, all pass |
+| Bar opacity from 10% to 100% | 1 | 1.0 | 0.9 | 4 of 4 tests pass |
+| Follow one window | 2.5 | 2.5 | 2.3 | 15 of 15 tests pass |
+| Hold a key to see the original and look up Japanese words | 2.5 | 2.5 | 2.4 | 7 of 7 tests pass |
+| New icon: 文 in four corner brackets, clear at 16 pixels | 2 | 2.0 | 1.6 | 11 of 11 tests pass |
+| **Reliability** | **5** | **5** | **3** |  |
+| All tests pass | 2 | 2.0 | 2.0 | 380 tests, all pass |
 | Moji starts, and nothing crashes or logs an error | 1 | 1.0 | 1.0 | Moji starts and logs no error |
-| Memory stays steady | 2 | 0.0 | 0.0 | 10 minutes, 404 translations: Moji +82 MB, translator +3 MB |
+| Memory stays steady | 2 | 2.0 | 0.0 | 15 minutes, 528 translations: Moji +13 MB, translator +9 MB |
 
 **The biggest problems that the reviewer found**
 
