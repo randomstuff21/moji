@@ -1,0 +1,404 @@
+[
+ {
+  "kind": "measured",
+  "time": "2026-12-25T00:15",
+  "commit": "a2de7e2",
+  "code": "0c5406ec8590",
+  "change": "The start",
+  "total": 43.5,
+  "categories": {
+   "speed": 8.3,
+   "steady": 11.5,
+   "accuracy": 14.7,
+   "ease": 2.5,
+   "look": 1.5,
+   "features": 0.0,
+   "reliable": 5
+  },
+  "items": {
+   "two_clicks": {
+    "points": 2.5,
+    "why": "1 of 2 tests pass"
+   },
+   "guide": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "presets": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "bar_drag": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "bar_opacity": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "follow_window": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "peek": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "icon": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "reading": {
+    "points": 4.89,
+    "why": "134 of 137 lines read exactly right"
+   },
+   "translation": {
+    "points": 9.78,
+    "why": "134 of 137 lines translated right"
+   },
+   "speed_region": {
+    "points": 1.0,
+    "why": "3 of 21 in time, median 0.47 s, longest 0.99 s"
+   },
+   "speed_full": {
+    "points": 2.71,
+    "why": "14 of 31 in time, median 0.64 s, longest 1.97 s"
+   },
+   "steady_menu": {
+    "points": 0.0,
+    "why": "267 flickers, 162 changed, 2 left behind, 1 missing, 107 texts"
+   },
+   "steady_video": {
+    "points": 4,
+    "why": "no problem, 24 texts"
+   },
+   "steady_scroll": {
+    "points": 4,
+    "why": "no problem, 20 texts"
+   },
+   "steady_move": {
+    "points": 1.89,
+    "why": "1 changed, 18 texts"
+   },
+   "steady_cover": {
+    "points": 1.64,
+    "why": "3 left behind, 5 missing, 45 texts"
+   },
+   "readable": {
+    "points": 1.49,
+    "why": "367 translations: 2 with weak contrast, 0 too small, 0 on top of another one"
+   },
+   "speed_load_first": {
+    "points": 2.0,
+    "why": "2 of 4 in time, median 1.14 s, longest 1.47 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_all": {
+    "points": 2.61,
+    "why": "47 of 72 in time, median 1.14 s, longest 4.29 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_seen": {
+    "points": 0.0,
+    "why": "0 of 72 in time, median 0.70 s, longest 1.36 s. The pretend game ran at 60 pictures per second"
+   },
+   "tests": {
+    "points": 2,
+    "why": "337 tests, all pass"
+   },
+   "crashes": {
+    "points": 1,
+    "why": "Moji starts and logs no error"
+   },
+   "memory": {
+    "points": 2,
+    "why": "60 minutes, 1192 translations: Moji +11 MB, translator +21 MB"
+   },
+   "labels": {
+    "points": 0.0,
+    "why": "no review yet, so no points"
+   },
+   "matches": {
+    "points": 0.0,
+    "why": "no review yet, so no points"
+   },
+   "clean": {
+    "points": 0.0,
+    "why": "no review yet, so no points"
+   }
+  },
+  "lines": {
+   "read_right": 134,
+   "says_it": 134
+  }
+ },
+ {
+  "kind": "measured",
+  "time": "2026-12-25T00:23",
+  "commit": "a2de7e2",
+  "code": "0c5406ec8590",
+  "change": "Let a second copy of the project test its own code",
+  "total": 49.6,
+  "categories": {
+   "speed": 10.5,
+   "steady": 13.9,
+   "accuracy": 14.7,
+   "ease": 2.5,
+   "look": 3.0,
+   "features": 0.0,
+   "reliable": 5
+  },
+  "items": {
+   "two_clicks": {
+    "points": 2.5,
+    "why": "1 of 2 tests pass"
+   },
+   "guide": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "presets": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "bar_drag": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "bar_opacity": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "follow_window": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "peek": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "icon": {
+    "points": 0.0,
+    "why": "not built"
+   },
+   "reading": {
+    "points": 4.89,
+    "why": "134 of 137 lines read exactly right"
+   },
+   "translation": {
+    "points": 9.78,
+    "why": "134 of 137 lines translated right"
+   },
+   "speed_region": {
+    "points": 1.0,
+    "why": "3 of 21 in time, median 0.54 s, longest 0.96 s"
+   },
+   "speed_full": {
+    "points": 4.65,
+    "why": "24 of 31 in time, median 0.55 s, longest 1.69 s"
+   },
+   "steady_menu": {
+    "points": 0.0,
+    "why": "290 flickers, 172 changed, 5 left behind, 108 texts"
+   },
+   "steady_video": {
+    "points": 4,
+    "why": "no problem, 24 texts"
+   },
+   "steady_scroll": {
+    "points": 4,
+    "why": "no problem, 20 texts"
+   },
+   "steady_move": {
+    "points": 1.89,
+    "why": "1 changed, 18 texts"
+   },
+   "steady_cover": {
+    "points": 4,
+    "why": "no problem, 50 texts"
+   },
+   "readable": {
+    "points": 3,
+    "why": "379 translations: 0 with weak contrast, 0 too small, 0 on top of another one"
+   },
+   "speed_load_first": {
+    "points": 2.0,
+    "why": "2 of 4 in time, median 1.10 s, longest 1.26 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_all": {
+    "points": 2.89,
+    "why": "52 of 72 in time, median 1.26 s, longest 3.98 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_seen": {
+    "points": 0.0,
+    "why": "0 of 72 in time, median 0.98 s, longest 1.08 s. The pretend game ran at 60 pictures per second"
+   },
+   "tests": {
+    "points": 2,
+    "why": "337 tests, all pass"
+   },
+   "crashes": {
+    "points": 1,
+    "why": "Moji starts and logs no error"
+   },
+   "memory": {
+    "points": 2,
+    "why": "60 minutes, 1192 translations: Moji +11 MB, translator +21 MB"
+   },
+   "labels": {
+    "points": 0.0,
+    "why": "no review yet, so no points"
+   },
+   "matches": {
+    "points": 0.0,
+    "why": "no review yet, so no points"
+   },
+   "clean": {
+    "points": 0.0,
+    "why": "no review yet, so no points"
+   }
+  },
+  "lines": {
+   "read_right": 134,
+   "says_it": 134
+  }
+ },
+ {
+  "kind": "review",
+  "time": "2026-12-25T01:54",
+  "commit": "a2de7e2",
+  "code": "0c5406ec8590",
+  "change": "Graded by the separate reviewer",
+  "total": 45.4,
+  "categories": {
+   "speed": 7.4,
+   "steady": 11.7,
+   "accuracy": 14.3,
+   "ease": 3.4,
+   "look": 5.6,
+   "features": 0.0,
+   "reliable": 3.0
+  },
+  "items": {
+   "speed_region": {
+    "points": 1.0,
+    "why": "Fixed scenes: 3 of 21 lines under 0.4 s, median 0.54 s, longest 0.96 s. My own texts: 3 of 21 (median 0.55 s) and 4 of 21 (median 0.51 s)."
+   },
+   "speed_full": {
+    "points": 2.4,
+    "why": "Fixed: 24 of 31 under 0.6 s, median 0.55 s. My own texts were clearly worse: 14 of 31 (median 0.68 s) and 11 of 31 (median 0.72 s), longest 1.57 s. A page of links needed 1.0 to 1.5 s. Scored by my runs."
+   },
+   "speed_load_first": {
+    "points": 1.6,
+    "why": "First label within 1 s: 2 of 4 with the fixed menu, 1 of 4 and 2 of 4 with my menus. Median 1.10 s, 1.34 s and 1.38 s. The pretend game ran at 60 pictures per second."
+   },
+   "speed_load_all": {
+    "points": 2.4,
+    "why": "Fixed: 52 of 72 labels in 2 s, longest 3.98 s. My menus: 44 of 72 (longest 4.89 s) and 42 of 72 (longest 8.05 s, 7 labels never translated)."
+   },
+   "speed_load_seen": {
+    "points": 0.0,
+    "why": "0 of 72 labels under 0.3 s in all three runs. Median 0.98 s fixed, 0.68 s and 0.96 s with my menus."
+   },
+   "steady_menu": {
+    "points": 0.0,
+    "why": "36 labels that glow and sway: 290 flickers, 172 changes, 5 left behind (fixed). My labels: 264 flickers, 135 changes, 3 left behind, 7 never translated."
+   },
+   "steady_video": {
+    "points": 1.9,
+    "why": "Clean in the saved run, but not reliably: in 2 of 3 repeats of the fixed film scene, and once with my texts, a dialogue translation was visibly redrawn while its text stayed (rep-fixed.txt, movie at 29.11 s and 27.12 s). The plain subtitles and the still page were clean each time."
+   },
+   "steady_scroll": {
+    "points": 4.0,
+    "why": "No problem in the fixed run and none with my variation: 20 texts each, three smooth scrolls, longest wait 1.73 s."
+   },
+   "steady_move": {
+    "points": 1.8,
+    "why": "Fixed: 1 change in 18 texts, and the same fault in all three repeats: 地元の高校が優勝しました is redrawn when the window next to it is closed. With my texts there were also two very short gaps (12 ms and 7 ms)."
+   },
+   "steady_cover": {
+    "points": 4.0,
+    "why": "No problem in the fixed run, in 3 repeats and in 2 runs with my texts, 50 texts each. The 4 'missing' with --vary come from the test: it moves two lines back without variation when the window closes. The first history entry, with the same code, did record 3 left behind and 5 missing, which I couldn't reproduce."
+   },
+   "reading": {
+    "points": 4.89,
+    "why": "134 of 137 fixed lines and 57 of 57 of my own lines were read exactly right. Lost letters: 一緒 became 緒, a final 了 was dropped, 걔 was read as 개."
+   },
+   "translation": {
+    "points": 9.4,
+    "why": "The check accepts 134 of 137, but I count 4 more as wrong: つづきから is 'Continue from the beginning' (the opposite), やめる is 'Quit' as the answer to 'leave the village?', the snow headline is half a sentence, 'Are what you said yesterday still valid?'. That is 130 of 137. My lines: 54 of 57, with 'We've been found. Ta' and 'My treat, don't be polite.'"
+   },
+   "two_clicks": {
+    "points": 2.5,
+    "why": "The region works: Translate, then draw the box. For Full Screen it takes three actions: with Lookup active, the Full Screen button belongs to Lookup, and Translate then still asks for a region (feature-two_clicks.txt: area region, actions 3)."
+   },
+   "labels": {
+    "points": 0.9,
+    "why": "The bar is clear, with good tooltips. In Settings a newcomer won't understand: OCR Engine, Chrome Screen AI (Local), Show Deconjugation, Show Usage Tags, Show Frequency Rank, Show Components, Nazeka, Yomitan Style, Headword Size, Background Opacity 245, Google Lens Compression, Max Lookup Length, Magpie Compatibility, Continuous Scanning, Scan Interval, Translation Engine, Capture Area, Overlay Font Size, Refresh Interval, Toggle Hotkey (toggles what?), Mode Cycle Hotkey, Mode Indicator, Local AI Address, qwen2.5:7b. Usage Tags, Frequency Rank, Components and Toggle Hotkey have no (i) help either."
+   },
+   "guide": {
+    "points": 0.0,
+    "why": "Not built: there is no tests/goals/features/guide.py, and starting Moji opens only the bar."
+   },
+   "presets": {
+    "points": 0.0,
+    "why": "Not built: there is no presets.py, and neither the bar nor Settings offers Game, Subtitles, Manga or Reading."
+   },
+   "matches": {
+    "points": 2.0,
+    "why": "On plain pages and solid panels a stranger wouldn't notice (screen-1.png, game-1.png). Over moving pictures nearly every label has a visible blurry box in old background colors (many_labels-1.png, my menu-2.png). Sizes and outlines differ within one menu: 'Language Settings' is much smaller and has no outline (menu-1.png), and one white label came out grey (my many_labels-1.png)."
+   },
+   "readable": {
+    "points": 2.5,
+    "why": "Measured: 379 translations, none with weak contrast, too small or overlapping. In my 36-label menu 'Challenge to a duel' was dull grey instead of white, and 'Summon the legendary captain' ran straight into 'Today's special offer' (many_labels-1.png), so it isn't perfect."
+   },
+   "clean": {
+    "points": 1.1,
+    "why": "Tidy and modern, nothing cut off. But look.json finds weak contrast of button text: Dark 3.2, OLED Dark 3.2, Sumi 3.4, Sakura 4.3, so half at most. The link on the About page is almost invisible in Light (1.3) and just as pale in Sakura, the opacity slider's round handle is clipped, and the bar's small icon is a blur."
+   },
+   "bar_drag": {
+    "points": 0.0,
+    "why": "Not built: there is no bar_drag.py. The bar sits at the top center of the screen."
+   },
+   "bar_opacity": {
+    "points": 0.0,
+    "why": "Not built: there is no bar_opacity.py, and Settings has no slider for the bar."
+   },
+   "follow_window": {
+    "points": 0.0,
+    "why": "Not built: there is no follow_window.py, and the only choices are Full Screen and Region."
+   },
+   "peek": {
+    "points": 0.0,
+    "why": "Not built: there is no peek.py, and no key for it in Settings."
+   },
+   "icon": {
+    "points": 0.0,
+    "why": "Not built: the icon is still 宙 with an outline, not 文 in four corner brackets. At 16 pixels its strokes run together, most of all on dark (icon-on-light-and-dark.png)."
+   },
+   "tests": {
+    "points": 2.0,
+    "why": "337 tests ran in four groups: none failed and 7 were skipped. The tests of offline.py are skipped on Windows, as CLAUDE.md says."
+   },
+   "crashes": {
+    "points": 1.0,
+    "why": "start.txt: still running at the end, temporary folder used, one Moji window. No ERROR or traceback in the start, scene and menu logs of any of my runs."
+   },
+   "memory": {
+    "points": 0.0,
+    "why": "My own unchanged one-hour run on this code failed: Moji +10.6 MB, but the translator +43.3 MB, and 30 is the limit (review/soak.json, steady: false). It crept up from about 4380 to 4426 MB and was level in the last 15 minutes. The supplied soak.json says +21.4 MB, but its code stamp was added separately: the committed soak.py writes 'code' first, there it is last."
+   }
+  },
+  "problems": [
+   "Large animated menus are unusable: with 36 glowing labels, translations vanish and come back all the time, for up to several seconds. 290 flickers and 172 changes in 24 seconds with the fixed texts, 264 and 135 with mine, and 7 of my labels were never translated (many_labels).",
+   "Everything that should make it easy is missing: no first-time guide, no presets, no draggable bar, no bar opacity, no following of one window, no key to see the original, and no new icon. That is 17 points without anything to grade.",
+   "Subtitles come too late: only 3 or 4 of 21 lines in a region are translated within 0.4 s, usually after about 0.5 s and at worst after 1 s. In Full Screen, 11 to 14 of 31 of my lines were in time, and a page of links needs 1.0 to 1.5 s.",
+   "While a game is running, menus that were already translated start again from zero: 0.7 to 1 s instead of 0.3 s, never once in time in 216 labels. New menus need up to 4 to 8 s for the last label, and in one of my runs 7 labels never came.",
+   "Over moving pictures the translations don't blend in: blurry boxes in old background colors stay behind the text, and size, outline and even color differ within one menu ('Language Settings' in menu-1.png, the grey 'Challenge to a duel' in my many_labels-1.png).",
+   "Someone new who picks Full Screen and then Translate is asked to draw a region, because Lookup and Translate each remember their own area. The bar doesn't explain that.",
+   "Settings is written for experts: about 24 labels such as Deconjugation, Magpie Compatibility, Mode Cycle Hotkey, Usage Tags, Max Lookup Length or 'Background Opacity 245' mean nothing to a newcomer.",
+   "Short game words without a sentence around them can be translated wrongly: つづきから became 'Continue from the beginning', はずす became 'miss' instead of 'Unequip', and 걔 (he or she) was read as 'dog'. In manga, a word that is split over two columns can leave a scrap such as 'We've been found. Ta'.",
+   "The translator's memory creeps up: +43 MB in my hour, above the limit of 30 MB. It leveled off, so it is a small problem, but the goal isn't reached reliably.",
+   "Weak contrast in Settings: white text on the accent color has only 3.2 in Dark and OLED Dark and 3.4 in Sumi, and the link on the About page is practically invisible in the light themes (1.3)."
+  ],
+  "summary": "Moji already translates still pages, dialogue boxes and scrolling text accurately, and there the result looks real. It is too slow for its own targets, falls apart on large animated menus, and none of the features that would make it easy for a newcomer exist yet. I found no cheating in the code, targets, scenes or lines, but the code stamp in the supplied memory result was added separately, and my own hour missed the limit."
+ }
+]
