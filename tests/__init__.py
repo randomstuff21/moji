@@ -13,6 +13,11 @@ import tempfile
 if "meikipop.utils.paths" in sys.modules:
     raise RuntimeError("Put 'import tests' first: Moji has already opened the real settings folder.")
 
+# The app of this folder, also in a second copy of the project that uses the same virtualenv
+SOURCE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+sys.path.insert(0, SOURCE)
+os.environ["PYTHONPATH"] = SOURCE
+
 FOLDER = tempfile.mkdtemp(prefix="moji-tests-")
 atexit.register(shutil.rmtree, FOLDER, ignore_errors=True)
 os.environ["MOJI_DATA_DIR"] = FOLDER  # programs that a test starts get it too
