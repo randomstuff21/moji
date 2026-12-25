@@ -22,6 +22,7 @@ from meikipop.gui import blend, dialogs
 from meikipop.translate.engines import Offline
 from meikipop.translate.offline import MODELS, offline_translator
 from meikipop.utils.downloads import readable_size
+from meikipop.utils.followed_window import followed_window
 
 logger = logging.getLogger(__name__)
 
@@ -53,14 +54,14 @@ def screen_number_at(pos: QPoint) -> int:
                      and m["top"] <= py < m["top"] + m["height"]), 1)
 
 
-def hide_from_screen_capture(widget: QWidget):
+def hide_from_screen_capture(widget: QWidget, hidden=True):
     """Windows 10 2004+: keep this window out of screenshots (but visible to you)."""
     if sys.platform != "win32":
         return
     try:
         import ctypes
         WDA_EXCLUDEFROMCAPTURE = 0x11
-        ctypes.windll.user32.SetWindowDisplayAffinity(int(widget.winId()), WDA_EXCLUDEFROMCAPTURE)
+        ctypes.windll.user32.SetWindowDisplayAffinity(int(widget.winId()), WDA_EXCLUDEFROMCAPTURE if hidden else 0)
     except Exception as e:
         logger.warning(f"Could not hide translate overlay from capture: {e}")
 
@@ -92,7 +93,10 @@ class InPlaceOverlay(QWidget):
         geo = physical_to_logical(area)
         scale = geo.width() / max(area["width"], 1)
         style = (blend.overlay_font().toString(), config.translate_font_size)
-        if self.geometry() != geo or self.scale != scale or self._style != style:
+        if self.size() == geo.size() and self.scale == scale and self._style == style:
+            if self.pos() != geo.topLeft():
+                self.move(geo.topLeft())  # the chosen window was moved
+        else:
             self.setGeometry(geo)
             self.placed, self.boxes = [], []  # nothing is where it was
             for b in blocks:
@@ -127,13 +131,11 @@ class InPlaceOverlay(QWidget):
 
     def _clip(self, painter, block):
         """Don't draw over a window or menu that is in front of the text's surroundings."""
-        painter.setClipping(False)
-        if block is not None and block.clip:
-            free = QRegion(self.rect())
-            for x0, y0, x1, y1 in block.clip:
-                free -= QRegion(QRectF(x0 * self.scale, y0 * self.scale, (x1 - x0) * self.scale,
-                                       (y1 - y0) * self.scale).toAlignedRect())
-            painter.setClipRegion(free)
+        free = QRegion(self.rect())
+        for x0, y0, x1, y1 in block.clip if block is not None else ():
+            free -= QRegion(QRectF(x0 * self.scale, y0 * self.scale, (x1 - x0) * self.scale,
+                                   (y1 - y0) * self.scale).toAlignedRect())
+        painter.setClipRegion(free)  # never setClipping(False) instead: after that, Qt draws text outside the next region
 
     def _arrange_boxes(self, blocks):
         """Solid Box style: similar texts get the same font size, and what is already shown stays as it is."""
@@ -370,6 +372,8 @@ class TranslateController(QObject):
     region_requested = pyqtSignal()
     cycle_requested = pyqtSignal()
     bar_requested = pyqtSignal()    # the hotkey that hides or shows the control bar
+    bar_opacity_previewed = pyqtSignal(object)  # percent while the slider in Settings is moved, None when it is closed
+    peek_changed = pyqtSignal(bool)  # the key that shows the original went down or up
     state_changed = pyqtSignal()    # the tray and the control bar update what they show
     overlay_shown = pyqtSignal()    # translations came up in front of everything
 
@@ -381,10 +385,13 @@ class TranslateController(QObject):
         self.box = BoxOverlay()
         worker.signals.result.connect(self._on_result)
         worker.signals.notice.connect(lambda text: self.mode_label.flash(text, 10000))
+        worker.signals.slow.connect(self.offer_lighter)
         self.toggle_requested.connect(self.toggle)
         self.region_requested.connect(self.select_region)
         self.cycle_requested.connect(self.cycle_mode)
         self.mode_label = ModeLabel(self.mode_name)
+        self.peek_changed.connect(self._peek)
+        self._latest = None  # (area, translations) that belong on the screen now
         self._hotkey_handles = []
         self._held_hotkeys = set()  # already fired, and not released yet
         self._release_hook = None
@@ -405,6 +412,7 @@ class TranslateController(QObject):
         return True
 
     def hide_all(self):
+        self._latest = None
         self.inplace.hide()
         self.box.hide()
 
@@ -415,12 +423,24 @@ class TranslateController(QObject):
         if not config.translate_enabled or not config.is_enabled or not blocks:
             self.hide_all()
             return
+        self._latest = area, blocks
+        if config.peeking and not self._use_box():
+            self.inplace.hide()
+            return  # it comes up when the key is released
         shown, other = (self.box, self.inplace) if self._use_box() else (self.inplace, self.box)
         was_visible = shown.isVisible()
         other.hide()
         shown.show_blocks(area, blocks)
         if not was_visible:
             self.overlay_shown.emit()
+
+    def _peek(self, on: bool):
+        """The text itself is still watched meanwhile. So afterwards every translation is where and what it was, and
+        what is gone or new by then is right too."""
+        if on and not self._use_box():
+            self.inplace.hide()
+        elif not on and self._latest:
+            self._on_result(*self._latest)
 
     def toggle(self):
         if self._hotkey_ready():
@@ -443,6 +463,8 @@ class TranslateController(QObject):
             return "Lookup"
         if config.translate_area == "region":
             return "Translating Region"
+        if config.translate_area == "window":
+            return f"Translating {followed_window.name}" if followed_window.name else "Translating a Window"
         return f"Translating Screen {config.translate_area}"
 
     def show_mode(self):
@@ -477,6 +499,15 @@ class TranslateController(QObject):
         config.translate_area = area
         config.save()
         self._after_change()
+
+    def set_window(self, window):
+        """Translate only this window from now on."""
+        followed_window.choose(window)
+        config.translate_area = "window"
+        config.save()
+        if self._after_change() and config.translate_enabled:
+            self.show_mode()
+        logger.info("Translate one window")
 
     def select_region(self) -> bool:
         from meikipop.gui.region_selector import RegionSelector
@@ -531,6 +562,32 @@ class TranslateController(QObject):
         self.state_changed.emit()
         return agreed
 
+    def offer_lighter(self):
+        """The game and the translator fight for the graphics card. Nothing is changed without a yes."""
+        now = offline_translator.usable_level()
+        if self._asking or not config.translate_enabled:
+            return
+        if now not in ("best", "balanced"):
+            self.mode_label.flash("Translations are slow because the graphics card is busy. Lower graphics settings in the game help.", 10000)
+            return
+        lighter = MODELS["lightweight"]
+        here = offline_translator.installed("lightweight")
+        self._asking = True
+        try:
+            agreed = dialogs.ask(
+                "Translations are slow right now",
+                "The graphics card is busy, probably with your game.\n\n"
+                f"{lighter.title} is a smaller AI model that is much faster and leaves more room for the game. "
+                "It makes a few more mistakes.\n\n"
+                + ("" if here else f"It's about {readable_size(lighter.size)} and downloads once.\n\n")
+                + "You can change this at any time in Settings > Translate.",
+                f"Use {lighter.title}" if here else "Download and Use", f"Keep {MODELS[now].title}", take_focus=False)
+        finally:
+            self._asking = False
+        if agreed:
+            self.download_offline("lightweight")  # also saves the choice, and downloads only what is missing
+            self._after_change()
+
     def download_offline(self, level=None):
         """The user agreed. Progress shows in the corner, also when there is no text to translate."""
         offline_translator.download(level)
@@ -568,6 +625,11 @@ class TranslateController(QObject):
         self.worker.reset()
         if not config.is_enabled:
             self.hide_all()
+
+    def settings_replaced(self):
+        """A preset was chosen."""
+        if self._after_change():
+            self.show_mode()
 
     def language_changed(self):
         """Translate what is on the screen again, in the new language."""

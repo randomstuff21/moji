@@ -21,6 +21,7 @@ MIN_CONTRAST = 4.5      # below this the original text color would be hard to re
 ALIKE_COLOR = 60        # texts whose colors differ less than this were meant to have the same one
 SAME_COLOR = 28         # smaller differences than this are not worth redrawing for
 SAME_BACKGROUND = 7     # the same, for the average difference of a blurred background
+SAME_MOVING = 3         # the same while it moves: small steps look smoother
 
 
 @dataclass
@@ -181,7 +182,7 @@ def _letter_colors(crop, inside, around, background, plain):
     return color, outline, mask
 
 
-def _soft_cover(crop, letters, cover, size):
+def _behind(crop, letters, size):
     """What is behind the letters, guessed from the pixels around them and blurred."""
     grow = max(1, round(size * 0.07))
     hidden = cv2.dilate(letters.astype(np.uint8), np.ones((2 * grow + 1, 2 * grow + 1), np.uint8))
@@ -195,13 +196,74 @@ def _soft_cover(crop, letters, cover, size):
         s = max(size * scale * sigma, 0.6)
         total += strength * cv2.GaussianBlur(picture, (0, 0), s)
         amount += strength * cv2.GaussianBlur(weight, (0, 0), s)
-    behind = cv2.resize(total / np.maximum(amount, 1e-6)[..., None], (crop.shape[1], crop.shape[0]),
-                        interpolation=cv2.INTER_CUBIC)
+    return np.clip(cv2.resize(total / np.maximum(amount, 1e-6)[..., None], (crop.shape[1], crop.shape[0]),
+                              interpolation=cv2.INTER_CUBIC), 0, 255)
+
+
+def _soft_cover(crop, letters, cover, size):
+    behind = _behind(crop, letters, size)
     soft = max(2, round(size * 0.18))
     wide = cv2.dilate(cover.astype(np.uint8), np.ones((2 * soft + 1, 2 * soft + 1), np.uint8)).astype(np.float32)
     edge = cv2.GaussianBlur(wide, (0, 0), soft / 2)
     alpha = np.where(cover, 1.0, edge)
-    return np.dstack([np.clip(behind, 0, 255), alpha * 255]).astype(np.uint8)
+    return np.dstack([behind, alpha * 255]).astype(np.uint8)
+
+
+def _missed_letters(crop, lines, color, outline, size):
+    """The OCR sometimes misses a character over a moving picture, at an end of a line or in the middle. It would stick out from
+    under the cover. Returns a mask of such letters and the rects that have to be covered too. `lines` lie in the crop."""
+    letters, rects = np.zeros(crop.shape[:2], bool), []
+    k = max(3, round(size * 0.3))
+    for n, (a, b, c, d) in enumerate(lines):
+        others = [r for i, r in enumerate(lines) if i != n and min(r[3], d) - max(r[1], b) > 0.5 * min(r[3] - r[1], d - b)]
+        for start, end, step in ((c, min([r[0] for r in others if r[0] >= c - 2] + [c + 3 * size, crop.shape[1]]), 1),
+                                 (max([r[2] for r in others if r[2] <= a + 2] + [a - 3 * size, 0]), a, -1)):
+            start, end, top, bottom = int(start), int(end), max(0, b - k // 2), min(crop.shape[0], d + k // 2)
+            if end - start < 3:
+                continue
+            part = crop[top:bottom, start:end]
+            near = (_difference(part, color) <= 45).astype(np.uint8)
+            thin = near & ~cv2.morphologyEx(near, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))  # not a bright sky or wall
+            dark = cv2.dilate((_difference(part, outline) <= 60).astype(np.uint8), np.ones((5, 5), np.uint8))
+            columns = np.flatnonzero((thin & dark).sum(axis=0) >= 2)  # strokes right beside the color of the outline
+            if step < 0:
+                columns = (end - start - 1) - columns[::-1]
+            reach = 0  # goes on while there is no larger gap than between two characters
+            for x in columns:
+                if x - reach > 0.6 * size:
+                    break
+                reach = int(x) + 1
+            if reach < 0.08 * size:
+                continue
+            x0, x1 = (start, start + reach) if step > 0 else (end - reach, end)
+            rects.append((x0, top, x1, bottom))
+            strokes = np.zeros(crop.shape[:2], np.uint8)
+            strokes[top:bottom, x0:x1] = thin[:, x0 - start:x1 - start]
+            letters |= cv2.dilate(strokes, np.ones((2 * (k // 3) + 1,) * 2, np.uint8)).astype(bool)
+    return letters, rects
+
+
+def follow_background(image, look, letters, at) -> Optional[Look]:
+    """A new cover for the same text while a film or a game moves behind it. Much quicker than read_look, so it can keep
+    up. `letters` is a mask of the letters, `at` is where it lies. None: the letters stick out of the cover, so the
+    whole look has to be read again. Returns `look` itself if the background is still about the same."""
+    height, width = look.patch.shape[:2]
+    x, y = look.patch_at
+    crop, mask = image[y:y + height, x:x + width], np.zeros((height, width), bool)
+    dx, dy = at[0] - x, at[1] - y
+    part = letters[max(0, -dy):max(0, height - dy), max(0, -dx):max(0, width - dx)]
+    if crop.shape[:2] != mask.shape or not part.size:
+        return None
+    mask[max(0, dy):max(0, dy) + part.shape[0], max(0, dx):max(0, dx) + part.shape[1]] = part
+    alpha = look.patch[..., 3]
+    if np.count_nonzero(mask) < 0.95 * np.count_nonzero(letters) or np.count_nonzero(mask & (alpha < 200)) > 0.05 * np.count_nonzero(mask):
+        return None
+    behind = _behind(crop, mask, look.size)
+    if float(cv2.absdiff(behind.astype(np.uint8), look.patch[..., :3].copy()).mean()) <= SAME_MOVING:
+        return look
+    patch = np.dstack([behind.astype(np.uint8), alpha])
+    return replace(look, patch=np.ascontiguousarray(patch), background=tuple(int(v) for v in patch[alpha > 250][:, :3].mean(axis=0)),
+                   own_color=look.own_color or look.color)
 
 
 def _whole_letters(crop, lines, background, size):
@@ -281,8 +343,9 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
     pad = cover_pad(size)
     box = union(lines)
     margin = max(4, round(size * 0.7)) + pad
-    left, top = max(0, box[0] - margin), max(0, box[1] - margin)
-    crop = image[top:box[3] + margin, left:box[2] + margin]
+    beside = margin if vertical else max(margin, round(size * 1.7))  # a character may be missing there, see _missed_letters
+    left, top = max(0, box[0] - beside), max(0, box[1] - margin)
+    crop = image[top:box[3] + margin, left:box[2] + beside]
     inside, cover, near = (np.zeros(crop.shape[:2], bool) for _ in range(3))
     reach = pad + max(2, round(size * 0.25))
     for a, b, c, d in lines:
@@ -310,6 +373,11 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
     color, outline, letters = _letter_colors(crop, inside, around, np.asarray(background, float), plain)
     if color is None:
         color = black_or_white(background)
+    elif not plain and outline is not None and not vertical:
+        missed, places = _missed_letters(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], color, outline, size)
+        letters |= missed
+        for a, b, c, d in places:
+            cover[max(0, b - pad):d + pad, max(0, a - pad):c + pad] = True
     look = Look(lines, size, color, background, vertical=vertical, outline=outline, found=found,
                 room=_room(image, box, background, plain, size, pad), letters=letters, letters_at=(left, top))
     if plain:

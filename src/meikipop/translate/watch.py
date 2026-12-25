@@ -19,7 +19,9 @@ GONE = "gone"          # covered, moved or replaced
 
 NOTICEABLE = 16        # color difference (0-255) that counts as a change
 LETTER_CHANGE = 40     # letters may differ this much, because video compression and soft edges are never exact
+SLIP = 0.08         # share of a character that may differ while it still counts as exactly the same
 STEP = 3               # text may wobble by this many pixels without counting as moved
+SWAY = 0.35            # labels in games float up and down a little: by this share of their size, they stay the same text
 LONGEST_SAMPLE = 320   # pixels of a line that are searched for when text has moved
 
 
@@ -59,11 +61,27 @@ def area_changed(before, now) -> bool:
     return bool(tiles.max() > 0.25 * 255) or float(changed.mean()) > 0.04 * 255
 
 
+def _is_shadow(before, now, changed) -> bool:
+    """Whether all that changed is the soft shadow of a window nearby: a little darker or brighter, and without any edge."""
+    a, b = before.astype(np.int16), now.astype(np.int16)
+    light, dark = np.maximum(a.max(axis=2), 1), np.maximum(b.max(axis=2), 1)
+    share = dark / light
+    same_color = np.abs(b - a * share[..., None]).max(axis=2) <= NOTICEABLE
+    if (same_color & (share > 0.6) & (share < 1.7))[changed].mean() < 0.98:
+        return False
+    # The edge of a window is a whole row or column, unlike the letters, which get darker too
+    d = (b - a).max(axis=2)
+    return max(np.abs(np.diff(d, axis=0)).mean(axis=1).max(initial=0), np.abs(np.diff(d, axis=1)).mean(axis=0).max(initial=0)) <= NOTICEABLE / 2
+
+
 def changed_areas(before, now, at) -> tuple:
     """Where in an area something appeared, as rects in screenshot pixels. `at` is the rect of the area."""
     if before.shape != now.shape or not before.size:
         return ()
-    changed = (difference(before, now) > NOTICEABLE).astype(np.uint8) * 255
+    changed = difference(before, now) > NOTICEABLE
+    if not changed.any() or _is_shadow(before, now, changed):
+        return ()
+    changed = changed.astype(np.uint8) * 255
     h, w = changed.shape
     rows, columns = max(1, round(h / 8)), max(1, round(w / 8))
     tiles = cv2.resize(changed, (columns, rows), interpolation=cv2.INTER_AREA) > 0.25 * 255
@@ -76,6 +94,14 @@ def changed_areas(before, now, at) -> tuple:
                    at[0] + int(np.ceil(b * w / columns)), at[1] + int(np.ceil((row + 1) * h / rows)))
                   for a, b in zip(edges[::2], edges[1::2])]
     return tuple(found)
+
+
+def are_strokes(before, now, areas, at) -> bool:
+    """Whether what appeared in these areas is text on the same background as before, and not a window or a menu."""
+    mask = np.zeros(now.shape[:2], bool)
+    for x0, y0, x1, y1 in areas:
+        mask[max(0, y0 - at[1]):y1 - at[1], max(0, x0 - at[0]):x1 - at[0]] = True
+    return bool(mask.any()) and float((difference(before, now)[mask] > NOTICEABLE).mean()) < 0.7
 
 
 def outside(areas, rects) -> tuple:
@@ -104,12 +130,13 @@ class Watched:
         self.size = size
         if not lines:
             return
-        margin = max(STEP + 1, round(size * 0.35))
+        margin = max(STEP + 1, round(size * SWAY))
         box = (min(r[0] for r in lines), min(r[1] for r in lines), max(r[2] for r in lines), max(r[3] for r in lines))
         self.rect = clip((box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin), frame)
         x, y = self.rect[:2]
         self.first = cut(frame, self.rect).copy()  # the letters are always compared with how they were read
         self.last = self.first
+        self.sway = 0, 0        # how far the letters are from there now, if they only move a little
         self.recolored = False  # whether the letters have another color now than when they were read
         shape = self.first.shape[:2]
         self.cells = np.zeros(shape, np.int32)     # 0 is around the text
@@ -123,6 +150,7 @@ class Watched:
                     self.cells[start:end, x0 - x:x1 - x] = count
                 else:
                     self.cells[y0 - y:y1 - y, start:end] = count
+        self.lines, self.vertical = [shifted(r, -x, -y) for r in lines], vertical
         self.count = count + 1
         self.sizes = np.maximum(np.bincount(self.cells.ravel(), minlength=self.count), 1)
         self.gray = cv2.cvtColor(self.first, cv2.COLOR_BGR2GRAY).astype(np.float32)
@@ -160,6 +188,12 @@ class Watched:
             self.outlined = bool((away > 150).mean() > 0.2 and (away <= LETTER_CHANGE).mean() > 0.2)
             if self.outlined:
                 self.color = color
+            # A glow or a colorful picture around the letters easily gets into the mask. Only the letters stay the same
+            own = mask & (np.abs(self.first - color).max(axis=2) <= LETTER_CHANGE)
+            count = np.bincount(self.cells[own], minlength=self.count)[1:]
+            typical = np.median(count)
+            if typical >= 12 and (count[self.letter_count[1:] >= 4] >= 0.2 * typical).all():
+                self.letters, self.letter_count, self.color = own, np.bincount(self.cells[own], minlength=self.count), color
         n = self.sizes
         self.mean = np.bincount(self.cells.ravel(), self.gray.ravel(), self.count) / n
         self.spread = np.sqrt(np.maximum(
@@ -235,6 +269,26 @@ class Watched:
             (self._spread_of(now)[1:3] >= 0.5 * self.spread[1:3]).any()
         return bool(started and (around > NOTICEABLE).mean() < 0.15)
 
+    def is_complete(self, before, now, rect) -> bool:
+        """Whether the text looks finished since it was read: its letters have the same color as then, so it isn't
+        fading in, and no strokes in that color were added beside it. `before` and `now` show the wider area `rect`."""
+        if before.shape != now.shape or not self.letters.any() or self.recolored or self.last.shape[:2] != self.letters.shape:
+            return False
+        x, y = self.rect[0] + self.sway[0] - rect[0], self.rect[1] + self.sway[1] - rect[1]
+        inside = now[max(0, y):y + self.letters.shape[0], max(0, x):x + self.letters.shape[1]]
+        if inside.shape[:2] != self.letters.shape or \
+                np.abs(np.median(inside[self.letters], axis=0) - np.median(self.first[self.letters], axis=0)).max() > NOTICEABLE:
+            return False
+        k = max(3, round(self.size * 0.3))
+
+        def strokes(picture):
+            near = (np.abs(picture.astype(np.int16) - self.color.astype(np.int16)).max(axis=2) <= LETTER_CHANGE).astype(np.uint8)
+            part = near[max(0, y):y + self.letters.shape[0], max(0, x):x + self.letters.shape[1]]
+            part[self.cells > 0] = 0
+            return np.count_nonzero(near & ~cv2.morphologyEx(near, cv2.MORPH_OPEN, np.ones((k, k), np.uint8)))
+        usual = self.letter_count[1:].sum() / max((self.letter_count[1:] >= 4).sum(), 1)
+        return strokes(now) - strokes(before) < 0.15 * usual
+
     def _wrong(self, now):
         """Which cells no longer show the same characters."""
         cells = self.cells
@@ -268,10 +322,12 @@ class Watched:
             return SAME
         wrong = self._wrong(now)
         if not wrong.any():
-            self.last = now.copy()
+            self.last, self.sway = now.copy(), (0, 0)
             return KEPT
-        if self._wobbled(now):
-            return SAME
+        sway = self._swayed(now)
+        if sway:
+            self.last, self.sway = now.copy(), sway
+            return KEPT
         useful = max((self.letter_count[1:] >= 4).sum(), 1)
         around = (difference(now, self.first) > NOTICEABLE) & (self.cells == 0)
         if wrong.sum() <= max(1, useful * 0.5) < useful and around.sum() <= 0.02 * self.sizes[0] and \
@@ -290,20 +346,32 @@ class Watched:
         share = np.bincount(self.cells[changed], minlength=self.count)[useful] / self.letter_count[useful]
         return bool(share.max() > 0.08 and np.median(share) < 0.05)
 
-    def _wobbled(self, now):
-        """The same text, a pixel or so away."""
+    def _swayed(self, now):
+        """How far the same text is from where it was, if that is only a little. Otherwise None."""
+        reach = max(STEP, round(self.size * SWAY) - 1)
+
+        def is_there(dx, dy):
+            if not (dx or dy):
+                return False
+            back = cv2.warpAffine(now, np.float32([[1, 0, -dx], [0, 1, -dy]]), (now.shape[1], now.shape[0]),
+                                  borderMode=cv2.BORDER_REPLICATE)
+            return not self._wrong(back).any()
+        if self.letters.any():  # by the color of the letters: what glows or moves around them doesn't matter
+            near = (np.abs(now.astype(np.int16) - self.color.astype(np.int16)).max(axis=2) <= LETTER_CHANGE).astype(np.float32)
+            found = cv2.matchTemplate(cv2.copyMakeBorder(near, reach, reach, reach, reach, cv2.BORDER_CONSTANT),
+                                      self.letters.astype(np.float32), cv2.TM_CCORR)
+            _, best, _, at = cv2.minMaxLoc(found)
+            shift = at[0] - reach, at[1] - reach
+            if best >= 0.5 * self.letters.sum() and is_there(*shift):
+                return shift
         gray = cv2.cvtColor(now, cv2.COLOR_BGR2GRAY)
         x, y = self.sample_at
         h, w = self.sample.shape
-        x0, y0 = max(0, x - STEP), max(0, y - STEP)
-        near = gray[y0:y + h + STEP, x0:x + w + STEP]
+        x0, y0 = max(0, x - reach), max(0, y - reach)
+        near = gray[y0:y + h + reach, x0:x + w + reach]
         _, best, _, at = cv2.minMaxLoc(cv2.matchTemplate(near, self.sample, cv2.TM_CCOEFF_NORMED))
-        dx, dy = at[0] + x0 - x, at[1] + y0 - y
-        if best < 0.8 or not (dx or dy):
-            return False
-        back = cv2.warpAffine(now, np.float32([[1, 0, -dx], [0, 1, -dy]]), (now.shape[1], now.shape[0]),
-                              borderMode=cv2.BORDER_REPLICATE)
-        return not self._wrong(back).any()
+        shift = at[0] + x0 - x, at[1] + y0 - y
+        return shift if best >= 0.8 and is_there(*shift) else None
 
     def scrolled(self, frame, before):
         """Whether what is in the text's place now was somewhere above, below or beside it a moment ago, and if so
@@ -326,13 +394,60 @@ class Watched:
         return None
 
     def is_at(self, frame, dx, dy) -> bool:
-        """Whether the whole text is visible this far from where it was."""
+        """Whether the whole text is visible this far from where it was, or almost there while it sways."""
         rect = shifted(self.rect, dx, dy)
-        return _inside(rect, frame) and not self._wrong(cut(frame, rect)).any()
+        if not _inside(rect, frame):
+            return False
+        now = cut(frame, rect)
+        if self._wrong(now).any():
+            return self._swayed(now) is not None
+        return self.recolored or not self._is_cut(now)
+
+    def _is_cut(self, now) -> bool:
+        """Whether the edge of a window still covers the upper or lower quarter of the letters. That is too little for
+        _wrong, which has to accept pictures that move behind the letters."""
+        near = np.abs(now.astype(np.int16) - self.color.astype(np.int16)).max(axis=2) <= LETTER_CHANGE
+        changed = difference(now, self.first) > LETTER_CHANGE
+        for x0, y0, x1, y1 in self.lines:
+            for first in (True, False):
+                a, b = (x0, x1) if self.vertical else (y0, y1)
+                rows = np.flatnonzero(self.letters[y0:y1, x0:x1].any(axis=0 if self.vertical else 1))
+                if len(rows) < 8:
+                    continue
+                a, b = a + rows[0], a + rows[-1] + 1
+                part = max(2, round((b - a) / 4))
+                a, b = (a, a + part) if first else (b - part, b)
+                area = np.s_[y0:y1, a:b] if self.vertical else np.s_[a:b, x0:x1]
+                letters = self.letters[area]
+                if letters.sum() < 12 or letters.all():
+                    continue
+                if changed[area][letters].mean() > 0.7 or \
+                        near[area][~letters].mean() > 0.8 and changed[area][~letters].mean() > 0.6:
+                    return True
+        return False
+
+    def is_exactly(self, frame, before, rect) -> bool:
+        """Whether this very text is there again: every letter the same, and no stroke more, neither in it nor beside
+        it. Much stricter than is_at, because nobody reads it again before its translation is shown. `before` is what
+        the wider area `rect` looked like."""
+        if not _inside(rect, frame) or not self.letters.any():
+            return False
+        now = cut(frame, self.rect)
+        useful = self.letter_count >= 4
+        useful[0] = False
+        changed = (difference(now, self.first) > LETTER_CHANGE) & self.letters
+        if not useful.any() or (np.bincount(self.cells[changed], minlength=self.count)[useful] > SLIP * self.letter_count[useful]).any():
+            return False
+        if (self._like_letters(now) > self.like_letters + SLIP)[useful].any():
+            return False
+        sway, recolored, self.sway, self.recolored = self.sway, self.recolored, (0, 0), False
+        complete = self.is_complete(before, cut(frame, rect), rect)
+        self.sway, self.recolored = sway, recolored
+        return complete
 
     def move(self, frame, dx, dy):
         self.rect = shifted(self.rect, dx, dy)
-        self.last = cut(frame, self.rect).copy()
+        self.last, self.sway = cut(frame, self.rect).copy(), (0, 0)
 
     def find(self, gray, half=None):
         """Look for the text elsewhere. Returns how far it moved, or None. `gray` is the whole screenshot, and

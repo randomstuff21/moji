@@ -107,6 +107,19 @@ class TestReadLook(unittest.TestCase):
         self.assertTrue((covered[..., 3] == 255).all())
         self.assertLess(covered[..., :3].max(), 200)  # nothing is left of the white letters
 
+    def test_soft_cover_also_hides_a_letter_that_the_ocr_missed(self):
+        for missed, parts in ((7, [(0, 7)]), (0, [(1, 8)]), (4, [(0, 4), (5, 8)])):
+            with self.subTest(missed=missed):
+                image = busy_screen(missed)
+                write(image, 100, 100, 8, size=30, outline=(0, 0, 0))
+                found = read(image, *((100 + 30 * a, 100, 100 + 30 * b, 130) for a, b in parts), size=30)
+                x, y = found.patch_at
+                letter = found.patch[100 - y:130 - y, 102 + 30 * missed - x:128 + 30 * missed - x]
+                self.assertTrue((letter[..., 3] == 255).all())
+                self.assertLess(letter[..., :3].max(), 200)
+                beyond = found.patch[:, :max(0, 80 - x)], found.patch[:, 360 - x:]  # nothing more than the text
+                self.assertEqual(sum(int(p[..., 3].sum()) for p in beyond), 0)
+
     def test_translation_is_readable_when_the_letter_color_is_unclear(self):
         found = read(screen((128, 128, 128)), (100, 100, 200, 120))
         self.assertGreater(looks.contrast(found.color, found.background), looks.MIN_CONTRAST)

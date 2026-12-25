@@ -288,7 +288,10 @@ class TestCovered(FollowCase):
         painter.fillRect(0, 0, W, H, QColor("red"))
         painter.end()
         self.assertEqual([picture.pixelColor(x, 110).alpha() for x in (200, 300, 500)], [255, 0, 0])
-        self.overlay.grab()
+        self.overlay.show_blocks({"left": 0, "top": 0, "width": W, "height": H}, self.shown)
+        picture = self.overlay.grab().toImage()
+        drawn = [x for x in range(280, 580) for y in range(80, 140, 2) if picture.pixelColor(x, y) != picture.pixelColor(590, 60)]
+        self.assertEqual(drawn, [])
         self.assertLess(max(x0 for x0, _, _, _ in after.clip), 600)
         self.assertLess(abs(min(x0 for x0, _, _, _ in after.clip) - 260), 10)
         self.screen.front = []
@@ -326,6 +329,32 @@ class TestCovered(FollowCase):
             self.screen.texts[1] = ("装備を強化する", 100, 200 + 20 * (i // 10 % 2))
             self.look()
             self.assertLessEqual(self.texts(), {"装備を強化する"})
+
+    def test_a_line_of_the_page_with_one_of_a_window_that_fades_out(self):
+        """For a moment both can be read, and the OCR takes them for one paragraph."""
+        self.start()
+        self.screen.front = [((60, 60, 500, 170), (90, 60, 60))]
+        self.windows.insert(0, Window(2, (60, 60, 500, 170), "Another window"))
+        self.look(6)
+        self.assertEqual(self.texts(), {"装備を強化する"})
+        self.windows.pop(0)
+        scan = self.screen.scan
+
+        def scan_both(image=None):
+            words = [Word(c, "", BoundingBox((100 + (i + .5) * SIZE) / W, (y + SIZE / 2) / H, .9 * SIZE / W, .9 * SIZE / H))
+                     for text, y in (("設定を変更する", 100), ("窓を閉じる", 130)) for i, c in enumerate(text)]
+            return scan(image) + [Paragraph("設定を変更する窓を閉じる", words, BoundingBox(170 / W, 125 / H, 140 / W, 50 / H), False)]
+        self.screen.scan = scan_both
+        for _ in range(4):  # it fades out
+            self.screen.front = [((100, 104, 170, 110), (90, 60, 60)), ((100, 130, 200, 150), (200, 200, 200))]
+            self.look(every=0.07)
+            self.assertNotIn("設定を変更する窓を閉じる", {b.original for b in self.worker.blocks})
+        self.screen.front, self.screen.scan = [], scan
+        for _ in range(8):
+            self.look()
+            self.assertLessEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+        self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+        self.assertNotIn("設定を変更する窓を閉じる", self.asked)
 
     def test_nothing_old_is_left_in_a_hidden_overlay(self):
         """Windows shows the last picture of a window again when it comes back, so that picture must be empty."""
@@ -710,6 +739,123 @@ class TestBackgrounds(FollowCase):
         self.assertEqual((seen[-1], self.asked), (["T 残り時間18秒です"], []))
 
 
+class TestSwaying(FollowCase):
+    """Menus in games are never quite still: labels float and glow while something moves behind them."""
+
+    def test_labels_that_float_up_and_down_keep_their_translation(self):
+        self.start()
+        texts = list(self.screen.texts)
+        for i in range(60):
+            self.screen.behind = noise(i) // 3
+            self.screen.texts = [(t, x, y + round(5 * np.sin(i * 0.9 + x + y))) for t, x, y in texts]
+            self.look()
+            self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"}, f"look {i}")
+        self.assertEqual(self.asked, [])
+
+    def test_a_label_that_stops_a_few_pixels_away_takes_its_translation_along(self):
+        self.start()
+        self.screen.texts = [(t, x, y + 5) for t, x, y in self.screen.texts]
+        for _ in range(8):
+            self.look()
+            self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+        for b in self.shown:
+            _, x, y = next(t for t in self.screen.texts if t[0] == b.original)
+            self.assertLess(max(abs(b.look.box[0] - x), abs(b.look.box[1] - y)), 3)
+        self.assertEqual(self.asked, [])
+
+    def test_the_cover_keeps_up_with_what_moves_behind_the_text(self):
+        self.screen.behind = np.full((H, W, 3), (40, 40, 60), np.uint8)
+        self.start()
+        for i in range(40):  # it slowly gets brighter, but the letters stay readable
+            self.screen.behind = np.full((H, W, 3), (40 + 2 * i, 40, 60), np.uint8) + (noise(i) // 16)
+            self.look()
+        for b in self.shown:
+            there = self.screen.behind[85:95, 90:260].reshape(-1, 3).mean(axis=0)
+            self.assertLess(np.abs(np.subtract(b.look.background, there)).max(), 14)
+        self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+
+
+class TestReadings(FollowCase):
+    def test_text_in_a_window_is_never_joined_with_the_page_behind_it(self):
+        page, front = Window(1, (0, 0, W, H), "Page"), Window(2, (300, 50, 700, 400), "Window")
+        self.windows = [front, page]
+        self.screen = Screen(("設定を変更する装備を強化する", 160, 100))  # the OCR takes both for one line
+        self.look(8)
+        self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+
+    def test_a_letter_of_another_language_is_only_a_drawing(self):
+        self.screen = Screen(("수", 100, 100), ("設定を変更する", 100, 200))
+        self.look(8)
+        self.assertEqual(self.texts(), {"設定を変更する"})
+        for source, text, expected in (("auto", "수", True), ("ko", "수", True), ("zh", "수", False), ("ja", "武器", True),
+                                       ("ko", "武器", True), ("zh", "武器", True), ("ja", "10:02", False)):
+            with self.subTest(source=source, text=text):
+                self.assertEqual(worker_module._has_source_text(text, source), expected)
+
+
+class TestSeenBefore(FollowCase):
+    """A menu that is opened again shows its translations without waiting for the OCR or the translator."""
+    FIRST = ("設定を変更する", 100, 100), ("装備を強化する", 100, 200)
+    SECOND = ("仲間を呼ぶ", 100, 100), ("道具を使う", 100, 200)
+
+    def setUp(self):
+        super().setUp()
+        self.start()
+        self.screen.texts = list(self.SECOND)
+        self.look(12)
+        self.assertEqual(self.texts(), {"仲間を呼ぶ", "道具を使う"})
+        self.reads, self.asked = 0, []
+
+    def test_it_is_there_at_the_first_look(self):
+        for texts in (self.FIRST, self.SECOND, self.FIRST):
+            self.screen.texts = list(texts)
+            self.look()
+            self.assertEqual(self.texts(), {t for t, _, _ in texts})
+            self.look(10)
+            self.assertEqual(self.texts(), {t for t, _, _ in texts})
+        self.assertEqual(self.asked, [])
+
+    def test_also_much_later_and_over_a_moving_picture(self):
+        self.screen.texts = []
+        self.look(3)
+        self.assertEqual(self.texts(), set())
+        self.now += 100
+        self.screen.texts = list(self.FIRST)
+        self.look()
+        self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+        for i in range(8):
+            self.screen.behind = noise(i) // 2
+            self.screen.texts = list((self.FIRST, self.SECOND)[i % 2])
+            self.look()
+            self.assertEqual(self.texts(), {t for t, _, _ in self.screen.texts})
+
+    def test_a_text_that_was_dragged_elsewhere_is_only_there(self):
+        for x in (100, 180, 250, 250, 250, 250):
+            self.screen.texts = [(t, x, y) for t, _, y in self.SECOND]
+            self.look()
+        self.assertTrue(all(abs(b.watched.rect[0] - min(r[0] for r in b.lines)) < 25
+                            for b in self.worker.remembered.values()))
+        for _ in range(20):
+            self.look()
+            self.assertEqual(len(self.shown), len({b.original for b in self.shown}))
+            for b in self.shown:
+                self.assertTrue(all(r[0] >= 240 for r in b.lines), b.lines)
+        self.assertEqual(self.texts(), {"仲間を呼ぶ", "道具を使う"})
+
+    def test_only_if_every_letter_is_the_same(self):
+        self.screen.texts = [("設定を変更した", 100, 100), ("装備を強化するか", 100, 200)]  # another end, and one letter more
+        self.look()
+        self.assertFalse(self.texts() & {"設定を変更する", "装備を強化する"})
+        self.look(12)
+        self.assertEqual(self.texts(), {"設定を変更した", "装備を強化するか"})
+
+    def test_not_in_another_language(self):
+        self.worker.reset()
+        self.screen.texts = list(self.FIRST)
+        self.look(8)
+        self.assertEqual(set(self.asked), {"設定を変更する", "装備を強化する"})
+
+
 class TestNoFlicker(FollowCase):
     """The rule: decide by the text, not by the background, and never show a gap between two translations."""
 
@@ -948,10 +1094,51 @@ class TestCovers(unittest.TestCase):
 
 
 class TestWatched(unittest.TestCase):
+    def test_the_edge_of_a_window_over_a_part_of_every_letter(self):
+        """As dark as the letters themselves, or bright. Without it, the text is there again."""
+        screen = Screen()
+        screen.texts = [("新しい図書館が開館", 100, 100)]
+        pixels = screen.picture()
+        size = SIZE
+        text = watch.Watched(pixels, [(100, 100, 100 + 9 * size, 100 + size)], size)
+        self.assertTrue(text.is_at(pixels, 0, 0))
+        rows = np.flatnonzero((np.abs(pixels[100:100 + size, 100:100 + 9 * size, :3].astype(int) - pixels[2, 2, :3]) > 60).any(axis=(1, 2)))
+        top, bottom = 100 + rows[0], 100 + rows[-1] + 1
+        for color in (tuple(int(v) for v in text.color), (150, 60, 200)):
+            for a, b in ((60, top + round((bottom - top) * .3)), (bottom - round((bottom - top) * .3), 160)):
+                covered = pixels.copy()
+                covered[a:b, 60:500, :3] = color
+                self.assertFalse(text.is_at(covered, 0, 0), (color, a, b))
+
     def test_no_letters_and_the_edges_of_the_screen(self):
         flat = np.full((60, 80, 4), 90, np.uint8)
         self.assertEqual(watch.Watched(flat, [(0, 0, 80, 60)], 20).compare(flat), watch.SAME)
         self.assertFalse(watch.Watched(flat, [(90, 0, 99, 20)], 20).ok)
+
+    def test_new_words_of_a_caption_are_not_a_window(self):
+        screen = Screen()
+        screen.texts = [("今日は", 100, 100)]
+        before = screen.picture()[:, :, :3]
+        screen.texts = [("今日はいい天気", 100, 100)]
+        words = screen.picture()[:, :, :3]
+        area = (90, 90, 500, 140)
+        old, new = (watch.cut(p, area) for p in (before, words))
+        self.assertTrue(watch.are_strokes(old, new, watch.changed_areas(old, new, area), area))
+        menu = before.copy()
+        menu[60:200, 250:400] = (120, 60, 60)
+        menu = watch.cut(menu, area)
+        self.assertFalse(watch.are_strokes(old, menu, watch.changed_areas(old, menu, area), area))
+
+    def test_the_soft_shadow_of_a_window_nearby_covers_nothing(self):
+        before = np.full((60, 400, 3), 250, np.uint8)
+        shadow = (before * np.linspace(0.7, 1, 60)[:, None, None]).astype(np.uint8)
+        self.assertEqual(watch.changed_areas(before, shadow, (0, 0, 400, 60)), ())
+        self.assertEqual(watch.changed_areas(shadow, before, (0, 0, 400, 60)), ())
+        window = before.copy()
+        window[:30] = 200  # a gray one, with an edge
+        self.assertTrue(watch.changed_areas(before, window, (0, 0, 400, 60)))
+        window[:] = (90, 60, 30)
+        self.assertTrue(watch.changed_areas(before, window, (0, 0, 400, 60)))
 
     def test_a_blinking_text_cursor_nearby_is_ignored(self):
         before = np.full((40, 200, 3), 255, np.uint8)

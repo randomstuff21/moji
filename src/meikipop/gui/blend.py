@@ -221,6 +221,8 @@ def paint_cover(painter, item: Placed, scale: float):
         painter.setBrush(QColor(*look.background))
         for rect in look.covers:
             painter.drawRect(_rect(rect, scale))
+        if getattr(item.block, "caption", False):  # the next words of a live caption may come up behind it
+            painter.drawRect(item.rect.adjusted(-3, -1, 3, 1))
     if not item.fits:
         color = QColor(*look.background)
         color.setAlpha(255 if look.patch is None else 215)
