@@ -42,6 +42,7 @@ venv/Scripts/moji                                     # run the app
 
 venv/Scripts/python -m unittest discover -s tests     # all tests
 venv/Scripts/python -m unittest tests.test_translate  # one file
+venv/Scripts/python -m tests.goals                    # measures everything and prints the scorecard, 8 minutes
 ```
 
 - Tests use plain `unittest`. There is no pytest or linter.
@@ -71,6 +72,8 @@ Users see "Moji" (`APP_NAME` and `APP_VERSION` in `config/config.py`). The Pytho
 | Building the exe, GitHub's automatic tests, `translate/offline.py`, a release | `docs/BUILD_AND_RELEASE.md` |
 | The monthly dictionary update (the JMdict licence requires it) | the `update-dictionary` skill |
 | Checking translations on the screen | the `verify` skill |
+| The goals, the score and how it is measured | `GOALS.md` |
+| Working toward 9 out of 10 without the user | the `improve` skill |
 
 When you change how something works, update its file.
 
