@@ -227,6 +227,9 @@ def main():
         sys.exit("This only works on Windows.")
     OUTPUT.mkdir(parents=True, exist_ok=True)
     VERIFY.mkdir(parents=True, exist_ok=True)
+    if not args.page and not args.undone and not args.add_review:
+        for name in ("start", "scenes", "scenes-again", "menu-under-load", "load"):
+            (OUTPUT / f"{name}.txt").unlink(missing_ok=True)  # an error in the log of an earlier run says nothing about this one
     entries = score.load_history()
     now, commit, code = datetime.now().isoformat(timespec="minutes"), git("rev-parse", "--short", "HEAD"), score.code_of_moji()
     if args.page:
