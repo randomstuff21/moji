@@ -70,7 +70,9 @@ READ_AGAIN = 0.1           # when a shown text may have changed, read the screen
 CUT_OFF_FOR = 3.0          # seconds that the visible rest of a half covered text isn't translated by itself
 MOVES_FOR = 0.15           # seconds without moving until a window is no longer being dragged
 COVER_TIME = 1.0           # letters that change this soon after another window or tab came up are covered by it
-REMEMBERED_TEXTS = 200     # texts of earlier menus whose looks are kept in memory, about 0.1 MB each
+NUDGE = 2                  # pixels that the picture is moved for a second opinion on a number
+REMEMBERED_TEXTS = 200     # texts of earlier menus whose looks are kept in memory, at most
+REMEMBERED_SIZE = 6        # and they take no more memory than this many screenshots, because large texts need a lot
 RECALL_FOR = 1.0           # seconds after something came up in which they are compared with the screen
 RECALL_TIME = 0.012        # seconds for that at each look
 RECALL_TOGETHER = 4        # texts over a moving picture that look nearly the same count only if there are this many
@@ -202,6 +204,7 @@ class Frame:
         self._made = {}
         self.known = ()  # (text, lines) of what is on the screen already, so _block needn't look at it closely
         self.texts = ()  # the same without places, with what is hidden or not settled yet
+        self.nudge = 0  # how many pixels to the left the OCR gets to see it
 
     def _once(self, name, make):
         if name not in self._made:
@@ -401,6 +404,7 @@ class TranslateWorker(threading.Thread):
         self.cut_at = 0.0        # when nearly everything changed at once: a menu, or another scene of a film
         self.reading = False
         self.reads_again = False  # at once, because the last reading was not good enough
+        self.nudges = False      # the next picture is moved a little, because the OCR reads the same one the same way
         self.translating = []    # the texts of each request that is on its way
         self.ahead = []          # the texts that were sent before anything else was worked out, see _ask_ahead
         self.ahead_answers = {}  # their translations
@@ -414,6 +418,7 @@ class TranslateWorker(threading.Thread):
         self.moves = 0
         self.in_place_since = float("inf")  # since when a picture shows everything in the place that it moved to last
         self.remembered = OrderedDict()  # (text, place) -> what was shown there earlier
+        self.remembered_bytes = {}  # the same keys -> how much memory each takes
         self.engine_kept_at = 0.0
         self.told_slow = False
         self.engine_known = None, 0.0, ""
@@ -699,10 +704,13 @@ class TranslateWorker(threading.Thread):
             if b.settled and b.nearby and b.watched is not None and not b.translated.startswith("⚠"):
                 key = b.original, tuple(round(v / 4) for v in b.watched.rect)
                 # Its own copy: the text itself may move along with a window, and what is remembered must not
-                self.remembered[key] = replace(b, watched=copy.copy(b.watched))
+                self.remembered[key] = r = replace(b, watched=b.watched.packed(), around=None, returning=(), paragraph=None)
                 self.remembered.move_to_end(key)
-        while len(self.remembered) > REMEMBERED_TEXTS:
-            self.remembered.popitem(last=False)
+                pictures = r.nearby[1], r.watched.first, r.watched.cells, r.watched.letters, r.look and r.look.patch, r.look and r.look.letters
+                self.remembered_bytes[key] = sum(p.nbytes for p in pictures if p is not None)
+        most = REMEMBERED_SIZE * self.frame.pixels.nbytes if self.frame else 0
+        while len(self.remembered) > REMEMBERED_TEXTS or self.remembered and sum(self.remembered_bytes.values()) > most:
+            del self.remembered_bytes[self.remembered.popitem(last=False)[0]]
 
     def _recall(self, frame, now, going) -> list:
         """A text that was translated before is there again, in the same place and exactly as it was: then its translation
@@ -735,7 +743,7 @@ class TranslateWorker(threading.Thread):
                         failed=False, settled=True, confirmed=True, spot=replace(b.spot), on_top=(), on_top_changed=0.0, window_came=0.0,
                         hidden_since=0.0, returning=(), around=None, clip=(), nearby=self._surroundings(frame, b.watched.rect, b.size),
                         outdated=True)  # the letters are the same, and _update_look corrects what is behind them
-            b.watched = copy.copy(b.watched)  # the old one may still belong to a hidden text
+            b.watched = b.watched.unpacked()  # its own copy
             b.watched.move(frame.pixels, 0, 0)
             (found if exactly else alike).append(b)
         else:
@@ -1127,6 +1135,7 @@ class TranslateWorker(threading.Thread):
     def _start_reading(self, frame):
         self.changed_since, self.reads_again = 0.0, False
         self.read_frame, self.reading = frame, True
+        frame.nudge, self.nudges = NUDGE if self.nudges else 0, False
         self._note_known(frame)
         self._start(0, self._read, frame, self.moves)
 
@@ -1169,10 +1178,16 @@ class TranslateWorker(threading.Thread):
         img = Image.frombytes("RGB", frame.shot.size, frame.shot.bgra, "raw", "BGRX")
         for rect in self._in_front(frame):  # not a part of the chosen window, so nobody gets to read it
             img.paste((128, 128, 128), rect)
+        if frame.nudge:
+            img.paste(img.crop((frame.nudge, 0, *img.size)), (0, 0))
         with self.ocr_processor.ocr_lock:
             backend = self.ocr_processor.ocr_backend
             began = time.perf_counter()
             paragraphs = backend.scan(img) if backend else None
+        if frame.nudge and paragraphs:
+            def back(o):
+                return replace(o, box=replace(o.box, center_x=o.box.center_x + frame.nudge / img.width))
+            paragraphs = [replace(back(p), words=[back(w) for w in p.words or []]) for p in paragraphs]
         timings.note("Reading the screen", time.perf_counter() - began)
         if paragraphs is None:
             return None
@@ -1343,6 +1358,9 @@ class TranslateWorker(threading.Thread):
                 stale, sure = [b for b in stale if same_place(b, f)], []
             seen.update(b.uid for b in stale)
             unsure = [b for b in stale if not b.outgoing]
+            if len(unsure) == 1 and self._may_be_a_wrong_number(unsure[0], f, previous):
+                self.reads_again = self.nudges = True
+                continue
             same = next((b for b in unsure if len(unsure) == 1 and self._reads_the_same(b, f)), None)
             if same:
                 same.settled |= _only_letters(f.original) == _only_letters(same.original)  # the same way twice
@@ -1517,6 +1535,16 @@ class TranslateWorker(threading.Thread):
                 return True
             self.reads_again = True
         return twice and self._is_busy(b, frame.taken_at) and not self.subtitles
+
+    @staticmethod
+    def _may_be_a_wrong_number(b, f, previous) -> bool:
+        """A digit changed, but several are different in what was read: 82 became 31. The OCR may have misread one, so the
+        old number stays until the next reading, right after this one. That one gets a picture that is moved a little:
+        the OCR would read the same picture the same way."""
+        old, new = _compact(b.original), _compact(f.original)
+        return bool(b.translated) and len(old) == len(new) and _numbers(b.original) != _numbers(f.original) and \
+            re.sub(r"\d", "0", old) == re.sub(r"\d", "0", new) and sum(x != y for x, y in zip(old, new)) > 1 and \
+            any(_compact(text) == old and _covered_by(f.lines, lines) > 0.5 for text, lines in previous)
 
     @staticmethod
     def _is_a_piece(f, blocks) -> bool:

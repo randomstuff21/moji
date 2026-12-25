@@ -7,6 +7,8 @@ text, and move along when the text moves. It has to be quick: it runs many times
 Text is compared cell by cell (about one character each). So a window that covers a few characters is noticed,
 while a video playing behind the letters, or a menu item that lights up, is not mistaken for new text.
 """
+import copy
+
 import cv2
 import numpy as np
 
@@ -500,6 +502,20 @@ class Watched:
         if np.count_nonzero(letters) < 4 or now.shape[:2] != letters.shape:
             return False
         return moving or float((difference(self.first[b - y0:d - y0, a - x0:c - x0], now) > NOTICEABLE).mean()) > 0.7
+
+    def packed(self):
+        """A smaller copy, to remember what the text looked like. Only is_exactly and is_back work with it."""
+        small = copy.copy(self)
+        small.last, small.gray, small.strokes_before = self.first, None, (None, 0)
+        small.cells = self.cells.astype(np.min_scalar_type(self.count))
+        return small
+
+    def unpacked(self):
+        """A copy of a packed one that can do everything again."""
+        whole = copy.copy(self)
+        whole.cells = self.cells.astype(np.int32)
+        whole.gray = cv2.cvtColor(self.first, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        return whole
 
     def move(self, frame, dx, dy):
         self.rect = shifted(self.rect, dx, dy)

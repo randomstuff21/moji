@@ -5,6 +5,7 @@ import tests  # first: a temporary settings folder, and hands off the mouse
 import threading
 import time
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace as N
 from unittest import mock
 
@@ -820,6 +821,43 @@ class TestBackgrounds(FollowCase):
         self.assertEqual((seen[-1], self.asked), (["T 残り時間18秒です"], []))
 
 
+    def test_a_digit_that_did_not_change_is_misread(self):
+        """82 became 81, but the OCR reads 31, every time it gets this very picture."""
+        self.screen = Screen(("残り時間82秒です", 100, 100))
+        self.start()
+        scan, wrong = self.screen.scan, []
+
+        def scan_with_slip(image=None):
+            moved = not np.array_equal(np.asarray(image), self.screen.picture())
+            self.screen.misread = {} if moved else {"残り時間81秒です": "残り時間31秒です"}
+            wrong.append(not moved)
+            found = scan(image)
+
+            def shifted(o):
+                return replace(o, box=replace(o.box, center_x=o.box.center_x - worker_module.NUDGE / W))
+            return [replace(shifted(p), words=[shifted(w) for w in p.words]) for p in found] if moved else found
+        self.screen.scan = scan_with_slip
+        self.screen.texts = [("残り時間81秒です", 100, 100)]
+        seen = []
+        for _ in range(10):
+            self.look()
+            seen.append([b.translated for b in self.shown])
+        self.assertEqual(wrong[:2], [True, False])  # it was misread, and then it got another picture
+        self.assertAlmostEqual(self.worker.blocks[0].x * W, 100, delta=0.6)  # and its place is still right
+        self.assertTrue(all(s in (["T 残り時間82秒です"], ["T 残り時間81秒です"]) for s in seen), seen)
+        self.assertEqual(seen[-1], ["T 残り時間81秒です"])
+
+    def test_several_digits_that_really_change(self):
+        """Also when they change so fast that the OCR never reads the same number twice."""
+        self.screen = Screen(("残り時間80秒です", 100, 100))
+        self.start()
+        for number in (79, 58, 46, 37, 25):
+            self.screen.texts = [(f"残り時間{number}秒です", 100, 100)]
+            self.look(4)
+            self.assertEqual([b.translated for b in self.shown], [f"T 残り時間{number}秒です"])
+        self.assertEqual(self.asked, [])
+
+
 class TestSwaying(FollowCase):
     """Menus in games are never quite still: labels float and glow while something moves behind them."""
 
@@ -909,6 +947,21 @@ class TestSeenBefore(FollowCase):
             self.screen.texts = list((self.FIRST, self.SECOND)[i % 2])
             self.look()
             self.assertEqual(self.texts(), {t for t, _, _ in self.screen.texts})
+
+    def test_what_is_remembered_takes_little_memory(self):
+        """It has a limit in megabytes, because one large text needs as much as many small ones."""
+        self.assertEqual(self.worker.remembered.keys(), self.worker.remembered_bytes.keys())
+        for b in self.worker.remembered.values():
+            self.assertEqual((b.watched.gray, b.around, b.paragraph), (None, None, None))
+            self.assertIs(b.watched.last, b.watched.first)
+        largest = max(self.worker.remembered_bytes.values())
+        with mock.patch.object(worker_module, "REMEMBERED_SIZE", 1.5 * largest / (W * H * 4)):
+            for i in range(6):
+                self.screen.texts = list((self.FIRST, self.SECOND)[i % 2])
+                self.look(10)
+                self.assertEqual(self.texts(), {t for t, _, _ in self.screen.texts})
+                self.assertLessEqual(sum(self.worker.remembered_bytes.values()), 1.5 * largest)
+                self.assertEqual(self.worker.remembered.keys(), self.worker.remembered_bytes.keys())
 
     def test_a_text_that_was_dragged_elsewhere_is_only_there(self):
         for x in (100, 180, 250, 250, 250, 250):
