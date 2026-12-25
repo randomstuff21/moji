@@ -386,6 +386,11 @@ class Check:
         config.translate_enabled = False
         self.controller._after_change()
         self.pump(0.4)
+        self.worker.cache.clear()  # nothing may be known from an earlier scene or run, or a new menu would be quick for free
+        for memory in ("remembered", "styles"):
+            getattr(self.worker, memory, {}).clear()
+        if saved := getattr(worker_module, "remembered_translations", None):
+            saved.clear()
         self.order(f"prepare {scene}")
         ready = self.wait_for("area")
         area, windows = ready["area"], set(ready["windows"])
