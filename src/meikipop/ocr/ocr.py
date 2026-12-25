@@ -108,7 +108,7 @@ class OcrProcessor(threading.Thread):
             self._scan_again()
         except Exception as e:
             logger.error(f"Failed to instantiate provider '{provider_name}': {e}", exc_info=True)
-            self.signals.status.emit(f"{display_name(provider_name)} couldn't start. Your OCR engine wasn't changed.",
+            self.signals.status.emit(f"{display_name(provider_name)} couldn't start. Moji keeps using the one it had.",
                                      False)
             if was_loading:
                 self.start_loading()

@@ -7,6 +7,7 @@ from PIL import Image
 
 from meikipop.config.config import config, IS_WAYLAND
 from meikipop.gui.region_selector import RegionSelector
+from meikipop.utils.followed_window import followed_window
 
 if IS_WAYLAND:
     from . import wayland_mss_shim
@@ -30,9 +31,13 @@ class ScreenManager(threading.Thread):
         self.last_ocr_put_time = 0.0
         self.last_screenshot = None
         self.last_mouse_pos = None
+        self.was_peeking = False
         self.input_loop = input_loop
         if config.scan_region == "region":
             self.set_scan_region()
+        elif config.scan_region == "window":
+            self.set_scan_screen(1)  # until the window is chosen, and for its monitor's size
+            self.scan_area = "window"
         else:
             try:
                 screen_idx = int(config.scan_region)
@@ -56,9 +61,17 @@ class ScreenManager(threading.Thread):
                 self.shared_state.screenshot_trigger_event.wait()
                 self.shared_state.screenshot_trigger_event.clear()
                 if not self.shared_state.running: break
-                if config.translate_enabled:
+                if config.peeking != self.was_peeking:
+                    self.was_peeking = config.peeking
+                    self.force_screenshot_trigger()  # it may be another part of the screen now
+                if config.lookups_paused:
                     continue  # hover lookups are paused while translate mode is on
                 logger.debug("Screenshot: Triggered!")
+                if not self.area_now():  # the chosen window is minimized or closed
+                    self.last_screenshot = None
+                    self.shared_state.hit_scan_queue.put(None)
+                    self._sleep_and_handle_loop_exit(0.3)
+                    continue
 
                 # prevent multiple ocr runs during auto_scan_interval_seconds
                 seconds_since_last_ocr = time.perf_counter() - self.last_ocr_put_time
@@ -99,7 +112,7 @@ class ScreenManager(threading.Thread):
 
     def take_screenshot(self):
         with mss.mss() as sct:
-            sct_img = sct.grab(self.monitor)
+            sct_img = sct.grab(self.area_now())
             return sct_img
 
     def set_scan_region(self):
@@ -129,6 +142,8 @@ class ScreenManager(threading.Thread):
         if area == "region":
             if not self.set_scan_region():
                 return False
+        elif area == "window":
+            self.scan_area = area
         elif area != self.scan_area:
             self.set_scan_screen(int(area))
         if config.scan_region != area:
@@ -136,10 +151,20 @@ class ScreenManager(threading.Thread):
             config.save()
         return True
 
+    def area_now(self):
+        """Where words are looked up. While someone looks at the original of a translation, that is what is translated."""
+        if config.peeking:
+            from meikipop.translate.worker import get_translate_area
+            return get_translate_area() or self.monitor
+        if self.scan_area == "window":
+            return followed_window.area()
+        return self.monitor
+
     def get_scan_geometry(self):
-        if not self.monitor:
+        area = self.area_now()
+        if not area:
             return 0, 0, 0, 0
-        return self.monitor["left"], self.monitor["top"], self.monitor["width"], self.monitor["height"]
+        return area["left"], area["top"], area["width"], area["height"]
 
     def force_screenshot_trigger(self):
         self.last_screenshot = None

@@ -90,7 +90,7 @@ class Lookup(threading.Thread):
             try:
                 hit_result = self.shared_state.lookup_queue.get()
                 if not self.shared_state.running: break
-                if config.translate_enabled:
+                if config.lookups_paused:
                     continue
                 logger.debug("Lookup: Triggered")
 

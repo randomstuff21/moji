@@ -22,6 +22,11 @@ else:
 
 logger = logging.getLogger(__name__)
 
+# Keys that show the original text while they are held down, and their numbers in Windows
+PEEK_KEYS = {"Right Ctrl": ("right ctrl", 0xA3), "Ctrl": ("ctrl", 0x11), "Alt": ("alt", 0x12), "Shift": ("shift", 0x10),
+             "Off": ("", None)}
+
+
 class LinuxX11KeyboardController:
     def __init__(self, hotkey_str):
         self.hotkey_str = hotkey_str.lower()
@@ -135,6 +140,26 @@ class MacOSKeyboardController:
             logger.warning(f"Error checking hotkey state: {e}")
             return False
 
+class PeekKey:
+    """Whether the key that shows the original is held down."""
+
+    def __init__(self):
+        self._name = self._controller = None
+
+    def is_held(self) -> bool:
+        name = config.peek_key
+        if not name:
+            return False
+        if not IS_LINUX and not IS_MACOS:
+            import ctypes  # the keyboard library can't tell the two Ctrl keys apart
+            number = next((n for key, n in PEEK_KEYS.values() if key == name), None)
+            return number is not None and bool(ctypes.windll.user32.GetAsyncKeyState(number) & 0x8000)
+        if name != self._name:
+            key = name.split()[-1]
+            self._name, self._controller = name, LinuxX11KeyboardController(key) if IS_LINUX else MacOSKeyboardController(key)
+        return self._controller.is_hotkey_pressed()
+
+
 class InputLoop(threading.Thread):
     _mouse_controller = None
 
@@ -151,6 +176,22 @@ class InputLoop(threading.Thread):
             self.keyboard_controller = WindowsKeyboardController(self.hotkey_str)
 
         self.started_auto_mode = False
+        self.peek_key = PeekKey()
+        self.on_peek = lambda peeking: None  # called in this thread
+
+    def _check_peek(self):
+        """Holding a key shows the original text, and its words can be looked up."""
+        try:
+            peeking = config.is_enabled and config.translate_enabled and self.peek_key.is_held()
+        except Exception:
+            peeking = False
+        if peeking == config.peeking:
+            return
+        config.peeking = peeking
+        self.shared_state.hit_scan_queue.put(None)  # what was read before may be from another part of the screen
+        self.on_peek(peeking)
+        if peeking:
+            self.shared_state.screenshot_trigger_event.set()
 
     def run(self):
         logger.debug("Input thread started.")
@@ -158,6 +199,7 @@ class InputLoop(threading.Thread):
         hotkey_was_pressed = False
 
         while self.shared_state.running:
+            self._check_peek()
             if not config.is_enabled:
                 time.sleep(0.1)
                 continue
@@ -199,7 +241,7 @@ class InputLoop(threading.Thread):
         logger.debug("Input thread stopped.")
 
     def is_virtual_hotkey_down(self):
-        return self.keyboard_controller.is_hotkey_pressed() or (
+        return config.peeking or self.keyboard_controller.is_hotkey_pressed() or (
                 config.auto_scan_mode and config.auto_scan_mode_lookups_without_hotkey)
 
     def reapply_settings(self):

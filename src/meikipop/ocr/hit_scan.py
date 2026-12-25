@@ -37,7 +37,7 @@ class HitScanner(threading.Thread):
         logger.debug("HitScanner thread stopped.")
 
     def _wants_closer_look(self):
-        if not config.is_enabled or config.translate_enabled or not self.input_loop.is_virtual_hotkey_down():
+        if not config.is_enabled or config.lookups_paused or not self.input_loop.is_virtual_hotkey_down():
             return False
         # A moving mouse or a new screenshot ends the wait early and gets handled first.
         return not self.shared_state.hit_scan_queue.wait(REST_SECONDS)
