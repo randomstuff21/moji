@@ -29,7 +29,7 @@ Everything that must survive is in files, so you can start here at any time: `GO
 
 ## The review
 
-Ask for one when the measured score has risen by about 10 points since the last review, when a goal that only the reviewer can judge was worked on, and when nothing measurable is left to improve. If the app's code has changed since the last memory run, first run `-m tests.goals --hour`. Commit before the review.
+Ask for one when the measured score has risen by about 10 points since the last review, when a goal that only the reviewer can judge was worked on, and when nothing measurable is left to improve. If the app's code has changed since the last memory run, first run `-m tests.goals --memory`. Commit before the review.
 
 - Start a **new** agent each time (`moji-reviewer`, or a general one that is told to follow `.claude/agents/moji-reviewer.md`). Give it only this: "Grade Moji. Follow .claude/agents/moji-reviewer.md." Don't tell it what you changed, what score you expect or what is hard. Never continue an earlier reviewer.
 - Don't touch the PC's screen or run anything heavy until it is done.

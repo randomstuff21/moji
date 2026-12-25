@@ -456,7 +456,9 @@ def match_styles(new, existing=()):
     new ones follow them. Returns the new looks, in the same order."""
     result, groups = list(new), []
     for i in sorted(range(len(new)), key=lambda i: -len(new[i].lines) * new[i].size):
-        leader = next((e for e in existing if _belong_together(new[i], e)), None)
+        # Rather one in the same column, then the one that is most like it: beside a chat there may be a larger title
+        leader = min((e for e in existing if _belong_together(new[i], e)), default=None, key=lambda e: (
+            abs(e.box[0] - new[i].box[0]) > 0.4 * new[i].size, max(e.size, new[i].size) / min(e.size, new[i].size)))
         if leader:
             result[i] = with_style(new[i], leader.size, leader.color)
             continue
@@ -526,13 +528,15 @@ def set_alignment(looks, width):
             votes["left"] += abs(o[0] - x0) <= slack
             votes["right"] += abs(o[2] - x1) <= slack
             votes["center"] += abs((o[0] + o[2]) - (x0 + x1)) / 2 <= slack / 2
-        best = max(votes, key=votes.get)
-        if votes[best] and best != "right" or votes["right"] > 1:
-            look.align = best
-            continue
-        # Alone: the same space on both sides, such as in a button or a subtitle, means centered
+        # The same space on both sides, such as in a button or a subtitle, means centered
         before, after = x0 - look.room[0], look.room[2] - x1
         in_button = look.patch is None and 0 < look.room[0] and look.room[2] < width and \
             abs(before - after) <= 2 * slack and before < 12 * look.size
+        best = max(votes, key=votes.get)
+        if best == "left" and in_button and votes["center"] == votes["left"]:
+            best = "center"  # labels of about the same length in buttons below each other
+        if votes[best] and best != "right" or votes["right"] > 1:
+            look.align = best
+            continue
         in_area = abs((x0 + x1) - width) <= width * 0.03
         look.align = "center" if in_button or in_area else "left"

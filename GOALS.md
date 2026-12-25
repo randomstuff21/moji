@@ -69,7 +69,7 @@ In a normal PowerShell window, from this folder:
 venv\Scripts\python -m tests.goals
 ```
 
-It takes about 8 minutes. A test window opens on the second screen. Nothing may cover it, and nothing else heavy should run (no game, no video editing). It never uses the mouse, the keyboard or the real settings. `--hour` adds the one-hour memory run. `--help` shows the rest.
+It takes about 8 minutes. A test window opens on the second screen. Nothing may cover it, and nothing else heavy should run (no game, no video editing). It never uses the mouse, the keyboard or the real settings. `--memory` adds the memory run of 10 minutes, `--hour` one of an hour. `--help` shows the rest.
 
 - The points come from `tests/goals/score.py`, and the history is in `tests/goals/history.json`.
 - The translator is always the real Balanced model, on the PC with the RTX 4070 SUPER. Scores from another PC can't be compared.
@@ -96,7 +96,7 @@ Five situations with 4 points each: an animated menu with 36 labels, video with 
 
 137 fixed lines (`lines.py`) from games, stories, subtitles, websites and manga are drawn as pictures, read by the real OCR and translated.
 
-- Reading (5): the text was read exactly right.
+- Reading (5): the text was read exactly right. Spaces and punctuation don't count.
 - Translation (10): the parts of the meaning that matter are there. The check looks for words, so the reviewer also reads the translations.
 - Fewer right lines than in the first measurement halves the points.
 
@@ -134,7 +134,7 @@ Each has a test file in `tests/goals/features/`. Without the file it isn't built
 
 - All tests pass (2).
 - The whole app starts, and nothing in the measurement logs an error (1).
-- One hour of translating without a break (2): after 10 minutes of warm-up, neither Moji nor the translator grows by more than 30 MB, and it is still translating at the end. The result must come from the code that is reviewed.
+- Translating without a break (2): 10 minutes, the user's choice of 25 December 2026 (an hour before that). After 5 minutes of warm-up, neither Moji nor the translator grows by more than 30 MB, and it is still translating at the end. The result must come from the code that is reviewed.
 
 ## More that the user decided
 

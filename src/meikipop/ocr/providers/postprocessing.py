@@ -69,6 +69,16 @@ def _merge_bounding_boxes(boxes: List[BoundingBox]) -> BoundingBox:
     return BoundingBox(center_x, center_y, width, height)
 
 
+def _is_heading(a: Paragraph, b: Paragraph) -> bool:
+    """Whether one of two horizontal lines is clearly larger, such as a title above a description. The height alone doesn't tell:
+    it depends on the characters. Their width has to say the same."""
+    texts = [re.sub(r"[\W_]", "", p.full_text) for p in (a, b)]
+    if min(map(len, texts)) < 6 or any(re.search(r"[0-9A-Za-z]", t) for t in texts):
+        return False
+    taller, wider = a.box.height / b.box.height, a.box.width / len(a.full_text.strip()) / (b.box.width / len(b.full_text.strip()))
+    return min(taller, wider) > 1.2 or max(taller, wider) < 1 / 1.2
+
+
 def _are_lines_adjacent(line1: Paragraph, line2: Paragraph) -> bool:
     """
     Determines if two lines are close enough to be considered part of the same paragraph.
@@ -97,7 +107,7 @@ def _are_lines_adjacent(line1: Paragraph, line2: Paragraph) -> bool:
 
         # Check vertical distance. Allow up to 1.9x the height for line spacing.
         vertical_distance_ok = abs(b1.center_y - b2.center_y) < 1.9 * max(b1.height, b2.height)
-        return has_enough_overlap and vertical_distance_ok
+        return has_enough_overlap and vertical_distance_ok and not _is_heading(line1, line2)
 
 
 def _merge_lines_into_paragraph(lines: List[Paragraph]) -> Paragraph:

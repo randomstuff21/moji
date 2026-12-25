@@ -17,6 +17,7 @@ STEADY = {"steady_menu": ("many_labels",), "steady_video": ("still", "subtitles"
           "steady_move": ("moving_window",), "steady_cover": ("covered",)}
 SCENES = tuple(dict.fromkeys((*REGION_SCENES, *FULL_SCENES, *(s for group in STEADY.values() for s in group))))
 SMALLEST_TEXT, CONTRAST = 12, 4.5
+SOAK_MINUTES = 10  # it was 60 until the user chose a shorter run on 25 December 2026. The limit in MB is the same
 UNSURE = "not measured"  # an item with this has no result, which is not the same as 0 points
 
 
@@ -56,7 +57,7 @@ ITEMS = {
     "icon": Goal("features", 2, "New icon: 文 in four corner brackets, clear at 16 pixels", feature="icon"),
     "tests": Goal("reliable", 2, "All tests pass"),
     "crashes": Goal("reliable", 1, "Moji starts, and nothing crashes or logs an error"),
-    "memory": Goal("reliable", 2, "Memory stays steady for an hour"),
+    "memory": Goal("reliable", 2, "Memory stays steady"),
 }
 assert sum(g.points for g in ITEMS.values()) == 100
 
@@ -174,8 +175,8 @@ def features(runs):
 
 
 def memory(soak, code):
-    if not soak or soak["minutes"] < 60:
-        return {"memory": (0.0, "no run of a whole hour yet (--hour)")}
+    if not soak or soak["minutes"] < SOAK_MINUTES:
+        return {"memory": (0.0, f"no run of {SOAK_MINUTES} minutes yet (--memory)")}
     why = f"{soak['minutes']:.0f} minutes, {soak['translations']} translations: Moji {soak['moji_growth']:+.0f} MB, translator {soak['model_growth']:+.0f} MB"
     if soak.get("errors"):
         why += f", {len(soak['errors'])} errors"

@@ -255,6 +255,20 @@ class TestMoving(FollowCase):
 
 
 class TestCovered(FollowCase):
+    def test_a_window_that_covers_only_the_feet_of_the_letters_keeps_it_hidden(self):
+        """Nearly all of every letter is still there, so it must not come back until the window is gone."""
+        self.start()
+        page, rect = self.windows, (60, 100 + SIZE - 5, 500, 190)
+        self.windows, self.screen.front = [Window(7, rect, "Other"), *page], [(rect, (200, 200, 200))]
+        self.look()
+        self.assertEqual(self.texts(), {"装備を強化する"})
+        for _ in range(12):
+            self.look()
+            self.assertEqual(self.texts(), {"装備を強化する"})
+        self.windows, self.screen.front = page, []
+        self.look(5)
+        self.assertEqual(self.texts(), {"設定を変更する", "装備を強化する"})
+
     def test_a_window_on_top_hides_the_translation_at_the_next_look(self):
         self.start()
         self.screen.front = [((80, 80, 500, 150), (200, 200, 200))]
@@ -1118,6 +1132,19 @@ class TestStyle(unittest.TestCase):
     def test_a_heading_stays_larger(self):
         found = looks.match_styles([self.look(40, 34), self.look(90, 20)])
         self.assertEqual([f.size for f in found], [34, 20])
+
+    def test_a_chat_line_beside_a_larger_title_follows_the_chat(self):
+        title = self.look(80, 25.0, lines=[(100, 80, 400, 105)])
+        chat = self.look(40, 20.0, lines=[(800, 40, 1000, 60)])
+        new = self.look(80, 21.0, lines=[(800, 82, 1000, 103)])
+        self.assertEqual(looks.match_styles([new], [title, chat])[0].size, 20.0)
+
+    def test_labels_in_buttons_below_each_other_are_centered(self):
+        """Labels of about the same length also line up on the left, by accident."""
+        buttons = [self.look(y, lines=[(x, y, 1000 - x, y + 20)], room=(300, y - 10, 700, y + 30), align="")
+                   for y, x in ((40, 400), (100, 403), (160, 430))]
+        looks.set_alignment(buttons, 1000)
+        self.assertEqual({b.align for b in buttons}, {"center"})
 
     def test_new_text_follows_what_is_already_shown(self):
         shown = self.look(40, 21.0, (245, 245, 245))

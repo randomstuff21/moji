@@ -2,6 +2,7 @@
 here, but the OCR, the translate worker, the overlay and the offline translator are the real ones.
 
     venv/Scripts/python -m tests.goals.soak                  one hour, writes dist/goals/soak.json
+    ... --minutes 10                                         the shorter run that also counts since 25 December 2026
     ... --minutes 2                                          only to see that it works. It earns no points"""
 import tests  # first: a temporary settings folder, and hands off the mouse
 
@@ -32,7 +33,7 @@ from tests.goals.accuracy import FONTS, H, OUTPUT, W, art
 from tests.goals.lines import GROUPS
 from tests.goals.score import code_of_moji
 
-WARM_UP = 10          # minutes until everything has been used once
+WARM_UP = 10          # minutes until everything has been used once. In a run of 10 minutes 5, because the memory is full by then
 MOST_GROWTH = 30      # MB that Moji or the translator may grow after that
 SAMPLE_EVERY = 10     # seconds
 
@@ -102,7 +103,7 @@ class Problems(logging.Handler):
 
 def growth(samples, key, minutes):
     """MB between the first and the last fifth of the time after the warm-up."""
-    rows = [s for s in samples if s["minute"] >= min(WARM_UP, minutes / 4)]
+    rows = [s for s in samples if s["minute"] >= (WARM_UP if minutes >= 4 * WARM_UP else minutes / 2)]
     part = max(1, len(rows) // 5)
     return round(statistics.median(s[key] for s in rows[-part:]) - statistics.median(s[key] for s in rows[:part]), 1) if rows else None
 

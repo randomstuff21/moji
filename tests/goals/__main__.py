@@ -1,7 +1,8 @@
 """Measures everything about Moji that can be measured, and prints the scorecard of GOALS.md. Windows only.
 
     venv\\Scripts\\python -m tests.goals                         everything, about 8 minutes
-    ... --hour                                                  also the memory for one hour
+    ... --memory                                                also the memory, for 10 minutes
+    ... --hour                                                  the same for one hour
     ... --only speed steady                                     only these parts, for a quick look. Not saved
     ... --vary 7 --texts my.json --scene-file my.py --groups my_lines.json    other texts and scenes. Not saved
     ... --note "what changed"                                   for the graph (default: the last commit)
@@ -214,6 +215,7 @@ def main():
     parser = argparse.ArgumentParser(prog="python -m tests.goals", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", nargs="+", choices=list(score.CATEGORIES), metavar="PART", help=", ".join(score.CATEGORIES))
     parser.add_argument("--hour", action="store_true")
+    parser.add_argument("--memory", action="store_true")
     parser.add_argument("--note")
     parser.add_argument("--vary", type=int, default=0)
     parser.add_argument("--texts")
@@ -283,9 +285,10 @@ def main():
         say("All tests, and starting Moji")
         items.update(tests_part())
         items.update(crash_part())
-        if args.hour:
-            say("Memory: this takes an hour")
-            Step("soak", "-m", "tests.goals.soak").wait(75 * 60)
+        if args.hour or args.memory:
+            minutes = 60 if args.hour else score.SOAK_MINUTES
+            say(f"Memory: this takes {minutes} minutes")
+            Step("soak", "-m", "tests.goals.soak", "--minutes", str(minutes)).wait((minutes + 15) * 60)
         items.update(score.memory(read(OUTPUT / "soak.json"), code))
     review = score.last_review(entries)
     for i, goal in score.ITEMS.items():  # the reviewer's points stay until the next review
