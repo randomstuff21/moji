@@ -193,7 +193,7 @@ class MicrosoftFree(Engine):
                 raise RateLimited("Microsoft's free translator is limiting requests")
             if r.status_code == 404:
                 raise TranslationError("Microsoft's free translator has moved or shut down. "
-                                       "Pick another Translation Engine in Settings.")
+                                       "Pick another Translator in Settings.")
             r.raise_for_status()
             results = [item["translations"][0]["text"] for item in r.json()]
         except TranslationError:

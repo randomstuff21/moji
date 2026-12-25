@@ -213,7 +213,7 @@ class MojiFiles:
         """For uninstalling: settings with the API keys, logs and small helper files. Returns what is left."""
         left = []
         for folder, pattern in ((self.config_dir, r"config\.ini"), (self.data_dir, r"moji(\.old)?\.log"),
-                                (self.cache_dir, r"ui|\.ocr_screencapture_token")):
+                                (self.cache_dir, r"ui|translations\.db(-journal)?|\.ocr_screencapture_token")):
             for path in self._find(folder, "", pattern):
                 try:
                     _delete(path)

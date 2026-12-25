@@ -87,6 +87,21 @@ class TestTranslator(ConsentCase):
         self.assertEqual(self.downloaded, [])
         self.translator._start.assert_called_once()
 
+    def test_is_loaded_when_translation_turns_on_and_stays_but_downloads_nothing(self):
+        translator = self.translator
+        with mock.patch.object(translator, "_prepare") as prepare, mock.patch.object(translator, "usable_level", return_value=""):
+            translator.keep_ready()
+            prepare.assert_not_called()
+            with mock.patch.object(translator, "usable_level", return_value="balanced"):
+                translator.keep_ready()
+                translator._thread.join()
+                prepare.assert_called_once_with()
+                with mock.patch.object(translator, "_running", return_value=True):
+                    translator._last_used = 0
+                    translator.keep_ready()
+        self.assertEqual(prepare.call_count, 1)
+        self.assertGreater(translator._last_used, 0)  # so _watch_idle doesn't close it
+
     def test_a_failed_download_is_reported(self):
         with mock.patch.object(offline.OfflineTranslator, "_install", side_effect=RuntimeError("no internet")), \
                 self.assertLogs(offline.logger, "ERROR"):
@@ -152,6 +167,26 @@ class TestQuestion(ConsentCase):
         self.install()
         self.press_shortcut()
         self.assertTrue(config.translate_enabled)
+        self.question.assert_not_called()
+
+    def test_a_lighter_model_is_offered_when_a_game_slows_it_down_but_never_taken_by_itself(self):
+        self.install(BALANCED)
+        config.offline_quality, config.translate_enabled = "balanced", True
+        self.assertFalse(self.translator.is_slow())
+        self.translator._short_ones.extend([0.2] * 5 + [3.0] * 3)  # a few slow ones are nothing
+        self.assertFalse(self.translator.is_slow())
+        self.translator._short_ones.extend([3.0] * 5)
+        self.assertTrue(self.translator.is_slow())
+        self.controller.offer_lighter()
+        self.assertIn("busy", self.question.call_args.args[1])
+        self.assertIn("GB", self.question.call_args.args[1])  # says that it is a download
+        self.assertEqual((config.offline_quality, self.downloaded), ("balanced", []))
+        self.question.return_value = True
+        self.controller.offer_lighter()
+        self.finish()
+        self.assertEqual((config.offline_quality, self.downloaded), ("lightweight", [LIGHTWEIGHT]))
+        self.question.reset_mock()
+        self.controller.offer_lighter()  # there is nothing lighter
         self.question.assert_not_called()
 
     def test_not_now_keeps_the_model_that_is_here(self):

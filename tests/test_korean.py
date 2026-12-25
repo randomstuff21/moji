@@ -201,6 +201,7 @@ class TestWorker(KoreanCase):
         self.backend = N(NAME=DEFAULT_PROVIDER, reads_korean=True, scan=lambda image: ScreenAiOcr._transform(
             None, N(lines=[screen_ai_line("어제", "왜"), screen_ai_line("전화", "안", "받았어?", y=40)]), 1000, 1000))
         self.worker = TranslateWorker(N(running=False), N(ocr_lock=threading.Lock(), ocr_backend=self.backend))
+        worker_module.remembered_translations.clear()  # from another test
         self.shown, self.notices = [], []
         self.worker.signals.result.connect(lambda area, blocks: self.shown.append([b.translated for b in blocks]))
         self.worker.signals.notice.connect(self.notices.append)
@@ -256,7 +257,7 @@ class TestWorker(KoreanCase):
         self.use_meiki()
         self.scan(3)
         self.assertEqual(len(self.shown), 1)  # once, so it doesn't flicker
-        self.assertIn("Meiki OCR (Local) can't read Korean. Choose Chrome Screen AI", self.shown[0][0])
+        self.assertIn("Meiki OCR (On This PC) can't read Korean. Choose Chrome Screen AI", self.shown[0][0])
         self.assertTrue(self.shown[0][0].startswith("⚠"))
         self.worker.ocr_processor.ocr_backend.scan.assert_not_called()
         self.worker._translate = lambda texts: ["Hello"] * len(texts)

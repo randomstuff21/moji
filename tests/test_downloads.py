@@ -35,7 +35,7 @@ class FilesCase(unittest.TestCase):
         self.cache = self.data / "Cache"
         for path in (
                 self.data / "config.ini", self.data / "dictionary.pkl", self.data / "moji.log",
-                self.cache / "ui" / "x" / "down.svg",
+                self.cache / "ui" / "x" / "down.svg", self.cache / "translations.db",
                 self.data / "screen_ai" / screenai.VERSION / "resources" / "lib.dll",
                 self.data / "offline_translator" / f"engine-{offline.ENGINE_TAG}" / "llama-server.exe",
                 self.data / "offline_translator" / offline.MODELS["original"].file["name"],

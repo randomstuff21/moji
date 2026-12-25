@@ -11,6 +11,7 @@ checksums. The engine is a small background program that only this PC can reach.
 Moji closes, and after a few idle minutes to give the graphics memory back.
 """
 import atexit
+import contextlib
 import hashlib
 import logging
 import os
@@ -18,18 +19,21 @@ import re
 import secrets
 import shutil
 import socket
+import statistics
 import subprocess
 import sys
 import threading
 import time
 import zipfile
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from meikipop.config.config import config
-from meikipop.utils.graphics import graphics_memory
+from meikipop.utils.graphics import graphics_memory, on_battery
 from meikipop.utils.paths import paths
 
 logger = logging.getLogger(__name__)
@@ -81,10 +85,16 @@ MODELS = {  # best first, which is also the order in Settings
 }
 BALANCED_MEMORY = 9.5 * 1024 ** 3   # graphics memory that fits Balanced, the desktop and a demanding game
 SPARE_SPACE = 1024 ** 3  # must stay free on the disk after the download
-PARALLEL = 4            # text blocks translated at the same time
+PARALLEL = 24           # text blocks translated at the same time. They share the same memory, so this costs nothing extra
+ROOM = 8192             # tokens (parts of words) that all of them have together, with their contexts and answers
+WARM_UP = ("設定", "装備を強化する", "新しい季節の戦いが始まりました", "はい")
 START_TIMEOUT = 120     # seconds for the model to load
-IDLE_SECONDS = 180      # close the engine after this long without work
+IDLE_SECONDS = 180      # close the engine this long after translate mode was turned off or Moji was paused
 RETRY_SECONDS = 60
+AWAKE_FOR = 6           # seconds after the last text in which the graphics card is kept awake for the next one
+WAKE_EVERY = 1.2
+SLOW = 2.0              # seconds for a short text. This often in a row, something else keeps the graphics card busy
+SLOW_TIMES = 8
 NOT_DOWNLOADED = "The offline translator isn't downloaded. You can download it in Settings > Translate."
 
 PROMPT = ("Translate the following text into {target}. Note that you should only output the "
@@ -212,11 +222,15 @@ class OfflineTranslator:
         self._loaded = ""        # the level the running engine uses
         self._working_on = ""    # the level that is being downloaded or started
         self._busy = 0
-        self._last_used = 0.0
+        self._room, self._taken = threading.Condition(), 0  # see _space
+        self._translated_at = 0.0
+        self._last_used = self._worked = 0.0  # when it was needed, and when it really had something to do
+        self._short_ones = deque(maxlen=SLOW_TIMES)  # seconds that the latest short texts took
         self._cancel = threading.Event()  # stops a download or start that is under way
         self._blocked = False    # True while the files are being removed
         self._http = requests.Session()
         self._http.trust_env = False  # never send local traffic through a system proxy
+        self._http.mount("http://", HTTPAdapter(pool_maxsize=64))  # keeps a connection for every text of a full screen
         atexit.register(self.stop)
 
     # ---- state ----
@@ -276,6 +290,10 @@ class OfflineTranslator:
                 return "failed", f"The download didn't finish: {self._error}"
             return "missing", "Not downloaded"
 
+    def is_slow(self) -> bool:
+        """Whether even short texts take long, most likely because a game needs the graphics card too."""
+        return len(self._short_ones) == SLOW_TIMES and statistics.median(self._short_ones) > SLOW
+
     def is_busy(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
 
@@ -329,6 +347,15 @@ class OfflineTranslator:
             self._thread = threading.Thread(target=self._prepare, daemon=True, name="OfflineTranslator")
             self._thread.start()
             return self._message
+
+    def keep_ready(self):
+        """Translate mode is on: load the model before the first text needs it, and don't close it while nothing changes on
+        the screen. Never downloads anything."""
+        with self._lock:
+            self._last_used = time.time()
+            ready = self._running() or self._blocked or self.is_busy()
+        if not ready and self.usable_level():
+            self.status()
 
     def _prepare(self, start=True):
         try:
@@ -442,7 +469,10 @@ class OfflineTranslator:
         env = dict(os.environ, LLAMA_API_KEY=key)  # not on the command line, where other programs can read it
         level = self._working_on or self.level()
         cmd = [self._server_path(), "-m", self._model_path(level), "--host", "127.0.0.1", "--port", str(port),
-               "-c", "8192", "--parallel", str(PARALLEL), "--jinja", "--no-ui", "--cache-ram", "0"] + extra
+               "-c", str(ROOM), "--parallel", str(PARALLEL), "--kv-unified", "--jinja", "--no-ui",
+               # Every text starts with the same instructions, which are kept and not read again. Without more copies than
+               # that, its memory doesn't grow
+               "--swa-full", "--cache-ram", "0", "--ctx-checkpoints", "0"] + extra
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         with open(os.path.join(BASE_DIR, "engine.log"), "w", encoding="utf-8") as log:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
@@ -456,6 +486,8 @@ class OfflineTranslator:
             try:
                 if self._http.get(url + "/health", timeout=2).status_code == 200:
                     self._http.headers["Authorization"] = f"Bearer {key}"
+                    self._warm_up(url)
+                    self._short_ones.clear()
                     with self._lock:
                         self._last_used = time.time()
                         self._url = url
@@ -465,6 +497,41 @@ class OfflineTranslator:
             time.sleep(0.3)
         self.stop()
         return False
+
+    def _warm_up(self, url):
+        """The first texts take much longer than later ones, because the graphics card still has to prepare its work and
+        the instructions have to be read. So this happens before the user's first text."""
+        from meikipop.translate.engines import LANGUAGE_NAMES
+        target = LANGUAGE_NAMES.get(config.translate_target_lang, config.translate_target_lang)
+        try:
+            with ThreadPoolExecutor(PARALLEL) as pool:
+                list(pool.map(lambda n: self._ask(url, WARM_UP[n % len(WARM_UP)], target), range(PARALLEL)))
+        except (requests.RequestException, KeyError, ValueError) as e:
+            logger.warning(f"Offline translator: the first texts may be slow ({e})")
+
+    def wake(self):
+        """New text seems to have come up, and it is being read right now. After a pause, the graphics card works at a third of
+        its speed for a moment, so it gets something tiny to do until the text is there. See also stay_awake."""
+        with self._lock:
+            now = time.time()
+            if not self._running() or self._busy or now - self._worked < 1:
+                return
+            self._worked, url = now, self._url
+
+        def work():
+            try:
+                self._http.post(url + "/v1/chat/completions", timeout=10, json={
+                    "temperature": 0, "max_tokens": 12, "ignore_eos": True, **build_request("gemma", "あ", "English")})
+            except requests.RequestException:
+                pass  # it was closed meanwhile
+        threading.Thread(target=work, daemon=True, name="OfflineWake").start()
+
+    def stay_awake(self):
+        """Called again and again in translate mode. While one line follows another, the card doesn't get to rest, so every line
+        is translated in half the time. That needs about 30 W more, so it ends soon after the last line."""
+        now = time.time()
+        if now - self._translated_at < AWAKE_FOR and now - self._worked > WAKE_EVERY and not on_battery():
+            self.wake()
 
     def stop(self):
         with self._lock:
@@ -508,6 +575,20 @@ class OfflineTranslator:
                     return
 
     # ---- translate ----
+    @contextlib.contextmanager
+    def _space(self, text, context):
+        """Wait until there is room for this text: a page of long paragraphs would need too much at the same time."""
+        needs = min(ROOM, round(150 + 1.5 * len(context) + 4 * len(text)))
+        with self._room:
+            self._room.wait_for(lambda: self._taken + needs <= 0.9 * ROOM or not self._taken, 90)
+            self._taken += needs
+        try:
+            yield
+        finally:
+            with self._room:
+                self._taken -= needs
+                self._room.notify_all()
+
     def _translate_one(self, url, text, target_name, context=""):
         answer = self._ask(url, text, target_name, context)
         if context and any(i in answer for i in INSTRUCTIONS):  # happens with very short text, like a menu label
@@ -515,10 +596,13 @@ class OfflineTranslator:
         return answer
 
     def _ask(self, url, text, target_name, context=""):
+        began = time.perf_counter()
         r = self._http.post(url + "/v1/chat/completions", timeout=90, json={
             "temperature": 0, "max_tokens": min(1024, 64 + 4 * len(text)),
             **build_request(MODELS[self._loaded or "original"].prompts, text, target_name, context)})
         r.raise_for_status()
+        if len(text) <= 20:
+            self._short_ones.append(time.perf_counter() - began)
         # Models sometimes repeat the markers around the text, mostly when it's a single letter
         return re.sub(r"</?text>|^\s*\[Source Text\]", "", r.json()["choices"][0]["message"]["content"] or "").strip()
 
@@ -526,7 +610,8 @@ class OfflineTranslator:
         """One request per text block, so blocks can never get mixed up. `contexts` has one text per block
         that helps to understand it (see describe_context) and isn't translated itself. `on_ready` is told about each one that is done."""
         def one(text, context):
-            answer = self._translate_one(url, text, target_name, context)
+            with self._space(text, context):
+                answer = self._translate_one(url, text, target_name, context)
             if on_ready:
                 on_ready(text, answer)
             return answer
@@ -538,12 +623,12 @@ class OfflineTranslator:
             url = self._url
             self._busy += 1
         try:
-            with ThreadPoolExecutor(PARALLEL) as pool:
+            with ThreadPoolExecutor(min(PARALLEL, max(1, len(texts)))) as pool:
                 return list(pool.map(one, texts, contexts))
         finally:
             with self._lock:
                 self._busy -= 1
-                self._last_used = time.time()
+                self._last_used = self._worked = self._translated_at = time.time()
 
 
 offline_translator = OfflineTranslator()

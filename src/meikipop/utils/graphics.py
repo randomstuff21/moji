@@ -21,6 +21,13 @@ def graphics_memory() -> int:
         return 0
 
 
+def on_battery() -> bool:
+    if sys.platform != "win32":
+        return False
+    status = (ctypes.c_ubyte * 12)()  # SYSTEM_POWER_STATUS: the first byte is 0 without a power cable
+    return bool(ctypes.windll.kernel32.GetSystemPowerStatus(status)) and status[0] == 0
+
+
 def _windows_cards():
     from ctypes import wintypes
 
