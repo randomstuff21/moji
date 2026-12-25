@@ -96,7 +96,7 @@ Five situations with 4 points each: an animated menu with 36 labels, video with 
 
 137 fixed lines (`lines.py`) from games, stories, subtitles, websites and manga are drawn as pictures, read by the real OCR and translated.
 
-- Reading (5): the text was read exactly right. Spaces and punctuation don't count.
+- Reading (5): the text was read exactly right.
 - Translation (10): the parts of the meaning that matter are there. The check looks for words, so the reviewer also reads the translations.
 - Fewer right lines than in the first measurement halves the points.
 
@@ -134,7 +134,7 @@ Each has a test file in `tests/goals/features/`. Without the file it isn't built
 
 - All tests pass (2).
 - The whole app starts, and nothing in the measurement logs an error (1).
-- Translating without a break (2): 10 minutes, the user's choice of 25 December 2026 (an hour before that). After 5 minutes of warm-up, neither Moji nor the translator grows by more than 30 MB, and it is still translating at the end. The result must come from the code that is reviewed.
+- Translating without a break (2): 10 minutes, the user's choice of 25 December 2026 (an hour before that). After 2.5 minutes of warm-up (10 in a run of an hour), neither Moji nor the translator grows by more than 30 MB, and it is still translating at the end. The result must come from the code that is reviewed.
 
 ## More that the user decided
 
