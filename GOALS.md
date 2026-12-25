@@ -7,59 +7,59 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 ## Scorecard
 
 <!-- scorecard: written by python -m tests.goals -->
-**The reviewer's grade (this is the one that counts): 45.4 of 100**, 2026-12-25, commit `a2de7e2`
+**The reviewer's grade (this is the one that counts): 85.5 of 100**, 2026-12-25, commit `4332329`
 
-**Measured last: 87.2 of 100**, 2026-12-25, commit `bd44a2b`
+**Measured last: 92.1 of 100**, 2026-12-25, commit `4332329`
 
 | Goal | Points | Measured | Reviewer | Evidence |
 |---|---|---|---|---|
-| **Speed** | **25** | **23.9** | **7.4** |  |
-| New subtitles and dialogue in a region in under 0.4 s | 7 | 6.3 | 1.0 | 19 of 21 in time, median 0.28 s, longest 0.57 s |
-| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 5.6 | 2.4 | 29 of 31 in time, median 0.46 s, longest 0.83 s |
-| Under heavy graphics load: a menu's first translation in 1 s | 4 | 4.0 | 1.6 | 4 of 4 in time, median 0.90 s, longest 0.92 s. The pretend game ran at 60 pictures per second |
-| Under heavy graphics load: the whole menu in 2 s | 4 | 4.0 | 2.4 | 72 of 72 in time, median 1.01 s, longest 1.48 s. The pretend game ran at 60 pictures per second |
-| Under heavy graphics load: a menu seen before in 0.3 s | 4 | 4.0 | 0.0 | 72 of 72 in time, median 0.13 s, longest 0.15 s. The pretend game ran at 60 pictures per second |
-| **Steadiness** | **20** | **20** | **11.7** |  |
-| Animated menu with 36 labels: nothing flickers, disappears or stays behind | 4 | 4.0 | 0.0 | no problem, 108 texts |
-| Video and subtitles: the same | 4 | 4.0 | 1.9 | no problem, 24 texts |
+| **Speed** | **25** | **23.4** | **20.6** |  |
+| New subtitles and dialogue in a region in under 0.4 s | 7 | 6.0 | 6.0 | 18 of 21 in time, median 0.27 s, longest 0.62 s |
+| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 5.4 | 4.6 | 28 of 31 in time, median 0.38 s, longest 0.88 s. Reviewer: Fixed run: 28 of 31 in time. My own films and dialogue: 29 of 31. But in my live-chat scene 7 of 12 new messages needed 1.27 to 1.51 s and a pop-up message 0.75 s (dist/goals/review/custom.json). Scored on all of them together. |
+| Under heavy graphics load: a menu's first translation in 1 s | 4 | 4.0 | 2.0 | 4 of 4 in time, median 0.87 s, longest 0.95 s. The pretend game ran at 60 pictures per second. Reviewer: Fixed run: 4 of 4 in time (0.82 to 0.95 s). My own menus: only 2 of 4. The second page had its first label after 1.32 s and 1.18 s, at 59 pictures per second. |
+| Under heavy graphics load: the whole menu in 2 s | 4 | 4.0 | 4.0 | 72 of 72 in time, median 0.92 s, longest 1.35 s. The pretend game ran at 60 pictures per second |
+| Under heavy graphics load: a menu seen before in 0.3 s | 4 | 4.0 | 4.0 | 72 of 72 in time, median 0.10 s, longest 0.16 s. The pretend game ran at 60 pictures per second |
+| **Steadiness** | **20** | **20** | **16.1** |  |
+| Animated menu with 36 labels: nothing flickers, disappears or stays behind | 4 | 4.0 | 1.9 | no problem, 108 texts. Reviewer: Fixed labels: no problem, 108 texts. My labels, two undisturbed runs: both times two labels stood there untranslated for 0.8 to 1.9 s when the first page came back, with translations of the other page around them (review/z_many3.png, z_r3_3.png). I didn't count the 3 'missing' and 3 'left behind': the check stumbled over a kanji variant there, and a translation was visible. |
+| Video and subtitles: the same | 4 | 4.0 | 4.0 | no problem, 24 texts |
 | Scrolling: the same | 4 | 4.0 | 4.0 | no problem, 20 texts |
-| A window that is moved: the same | 4 | 4.0 | 1.8 | no problem, 18 texts |
-| A window on top, and other tabs: the same | 4 | 4.0 | 4.0 | no problem, 50 texts |
-| **Accuracy** | **15** | **9.7** | **14.3** |  |
-| Text is read exactly right (137 fixed lines) | 5 | 4.9 | 4.9 | 134 of 137 lines read exactly right |
-| Translations say the right thing (the same lines) | 10 | 4.8 | 9.4 | 133 of 137 lines translated right. WORSE than the 134 at the start |
-| **Ease of use** | **15** | **12.9** | **3.4** |  |
-| A new user starts translating in two clicks | 5 | 5.0 | 2.5 | 2 of 2 tests pass |
-| A newcomer understands every label | 3 |  | 0.9 | The bar is clear, with good tooltips. In Settings a newcomer won't understand: OCR Engine, Chrome Screen AI (Local), Show Deconjugation, Show Usage Tags, Show Frequency Rank, Show Components, Nazeka, Yomitan Style, Headword Size, Background Opacity 245, Google Lens Compression, Max Lookup Length, Magpie Compatibility, Continuous Scanning, Scan Interval, Translation Engine, Capture Area, Overlay Font Size, Refresh Interval, Toggle Hotkey (toggles what?), Mode Cycle Hotkey, Mode Indicator, Local AI Address, qwen2.5:7b. Usage Tags, Frequency Rank, Components and Toggle Hotkey have no (i) help either. |
-| A short first-time guide | 3 | 3.0 | 0.0 | 9 of 9 tests pass |
-| Presets for Game, Subtitles, Manga and Reading | 4 | 4.0 | 0.0 | 5 of 5 tests pass |
-| **Look** | **10** | **6.1** | **5.6** |  |
-| Translations match the screen around them | 4 |  | 2.0 | On plain pages and solid panels a stranger wouldn't notice (screen-1.png, game-1.png). Over moving pictures nearly every label has a visible blurry box in old background colors (many_labels-1.png, my menu-2.png). Sizes and outlines differ within one menu: 'Language Settings' is much smaller and has no outline (menu-1.png), and one white label came out grey (my many_labels-1.png). |
-| Translations are always readable | 3 | 3.0 | 2.5 | 226 translations: 0 with weak contrast, 0 too small, 0 on top of another one |
-| Settings and bar are clean and modern in every theme at 100%, 125% and 150% | 3 |  | 1.1 | Tidy and modern, nothing cut off. But look.json finds weak contrast of button text: Dark 3.2, OLED Dark 3.2, Sumi 3.4, Sakura 4.3, so half at most. The link on the About page is almost invisible in Light (1.3) and just as pale in Sakura, the opacity slider's round handle is clipped, and the bar's small icon is a blur. |
-| **Features** | **10** | **9.6** | **0** |  |
-| The bar can be dragged anywhere and remembers its place | 2 | 2.0 | 0.0 | 10 of 10 tests pass |
-| Bar opacity from 10% to 100% | 1 | 0.8 | 0.0 | 3 of 4 tests pass |
-| Follow one window | 2.5 | 2.5 | 0.0 | 15 of 15 tests pass |
-| Hold a key to see the original and look up Japanese words | 2.5 | 2.5 | 0.0 | 7 of 7 tests pass |
-| New icon: 文 in four corner brackets, clear at 16 pixels | 2 | 1.8 | 0.0 | 10 of 11 tests pass |
-| **Reliability** | **5** | **5** | **3** |  |
+| A window that is moved: the same | 4 | 4.0 | 2.8 | no problem, 18 texts. Reviewer: 3 of 4 runs without a problem. In my varied run one translation was redrawn differently as the window's shadow passed. While dragging, a white box and cut-off letters show beside the window's edge (review/z_m1.png). |
+| A window on top, and other tabs: the same | 4 | 4.0 | 3.4 | no problem, 50 texts. Reviewer: No problem in the fixed run and in one with my texts (50 texts each). The 4 'missing' in my two varied runs come from the test scene, which moves its own text a little there. One translation was redrawn as a shadow fell on it, and a white box shows in the shadow (review/z_cov.png). |
+| **Accuracy** | **15** | **14.7** | **13.7** |  |
+| Text is read exactly right (137 fixed lines) | 5 | 4.9 | 4.8 | 134 of 137 lines read exactly right. Reviewer: 134 of 137 fixed lines and 45 of 45 of my own read exactly right. On glowing labels it read 出撃 as 出擊 and 弾数 as 弹数 in every run, and 걔 is still read as 개. |
+| Translations say the right thing (the same lines) | 10 | 9.8 | 8.9 | 134 of 137 lines translated right. Reviewer: Fixed: 134 of 137, and my own 45 of 45. Reading them all, more are off: はずす 'Miss', 商品已下架 'out of stock', 걔 'Dogs', 'Are what you said yesterday still valid?', 'Crossing this bridge is the border.', 引き継ぎ 'Continue', 馬を預ける 'Stall Horse', 牧場 and 農園 both 'Farm', and a stray 'I' after 'It's none of your business.' in manga. |
+| **Ease of use** | **15** | **12.9** | **13.4** |  |
+| A new user starts translating in two clicks | 5 | 5.0 | 4.6 | 2 of 2 tests pass. Reviewer: 2 of 2 tests pass, for a region and for Full Screen, with a new user's settings and no download needed. But the test leaves out the guide, which opens on the first start: through it, it takes three clicks. |
+| A newcomer understands every label | 3 |  | 2.2 | Much plainer than before, and nearly every odd setting has an (i). Still unclear: Text Reader with Chrome Screen AI, Meiki OCR, Mida + VOCR6 and OWOCR (WebSocket), Works With Magpie, Send Smaller Pictures, Popup Content and Popup Appearance (which popup?), Colors of Moji next to Color Theme, Lookup, Switch Lookup / Translate, Graphics memory, qwen2.5:7b. |
+| A short first-time guide | 3 | 3.0 | 2.8 | 9 of 9 tests pass. Reviewer: 9 of 9 tests pass and show all that GOALS.md asks for. Three short, clean steps (guide-light-100.png). The last step is hard to follow: 'Hold Shift: The same while Moji doesn't translate.' |
+| Presets for Game, Subtitles, Manga and Reading | 4 | 4.0 | 3.8 | 5 of 5 tests pass. Reviewer: 5 of 5 tests pass: one click, own changes only replaced after a question, the chosen one is marked. After the guide they are only in Settings, not on the bar, and the tests check the settings, not the effect on the screen. |
+| **Look** | **10** | **6.1** | **7.6** |  |
+| Translations match the screen around them | 4 |  | 2.4 | Plain pages, panels and subtitles are nearly perfect (fixed/screen-1.png, game-1.png, my_custom.png). Over a moving picture, blurry boxes in old background colors show behind most glowing labels (z_p3.png, z_r3_3.png). Sizes differ within one menu ('Buy treasure map', 'Do not receive notifications', the top chat line), and 'Temple' sits left of its column. |
+| Translations are always readable | 3 | 3.0 | 2.7 | 225 translations: 0 with weak contrast, 0 too small, 0 on top of another one. Reviewer: 225 translations: none with weak contrast, too small or on top of another. But after a change of page, Japanese scraps show through and beside old translations for 1 to 2 s ('Hold with one hand' over 依頼, 'Ammo' over 室, z_r3_3.png), which the check doesn't count. |
+| Settings and bar are clean and modern in every theme at 100%, 125% and 150% | 3 |  | 2.5 | Looked at all six themes across 100%, 125% and 150%: tidy, modern, nothing cut off, and look.json finds no weak contrast. The About link can be read now. Small faults: long pages of similar switches, greyed-out settings without a visible reason, and very pale languages on the bar in Lookup. |
+| **Features** | **10** | **10** | **9.2** |  |
+| The bar can be dragged anywhere and remembers its place | 2 | 2.0 | 2.0 | 10 of 10 tests pass |
+| Bar opacity from 10% to 100% | 1 | 1.0 | 0.9 | 4 of 4 tests pass. Reviewer: 4 of 4 tests pass, and 5 more runs of mine too: 10% to 100%, live preview, full brightness under the mouse. One of them failed in the measurement before this one, so it isn't quite dependable. |
+| Follow one window | 2.5 | 2.5 | 2.3 | 15 of 15 tests pass. Reviewer: 15 of 15 tests pass: choosing, moving, resizing, minimized, covered and closed, and a real window of another program. Translating a followed window with the real text reader and translator isn't shown anywhere. |
+| Hold a key to see the original and look up Japanese words | 2.5 | 2.5 | 2.4 | 7 of 7 tests pass. Reviewer: 7 of 7 tests pass: the original while the key is held, the same picture back in under 0.1 s, and a meaning for a Japanese word meanwhile. The key, the text reader and the dictionary entry are pretended. |
+| New icon: 文 in four corner brackets, clear at 16 pixels | 2 | 2.0 | 1.6 | 11 of 11 tests pass. Reviewer: 11 of 11 tests pass, and it is good from 32 pixels up. At 16 pixels the legs of 文 melt into the lower brackets, so it looks like a small figure, and the pause badge hides one bracket (review/zoom_icon.png). |
+| **Reliability** | **5** | **5** | **4.8** |  |
 | All tests pass | 2 | 2.0 | 2.0 | 368 tests, all pass |
 | Moji starts, and nothing crashes or logs an error | 1 | 1.0 | 1.0 | Moji starts and logs no error |
-| Memory stays steady for an hour | 2 | 2.0 | 0.0 | 60 minutes, 1192 translations: Moji +11 MB, translator +21 MB. From older code: run it again before a review |
+| Memory stays steady for an hour | 2 | 2.0 | 1.8 | 60 minutes, 1479 translations: Moji +26 MB, translator +26 MB. Reviewer: One hour with exactly this code (a54a8fb1db86), 1479 translations: Moji +26 MB, translator +26 MB, limit 30. It passes, but only just, and I didn't repeat the hour. |
 
 **The biggest problems that the reviewer found**
 
-1. Large animated menus are unusable: with 36 glowing labels, translations vanish and come back all the time, for up to several seconds. 290 flickers and 172 changes in 24 seconds with the fixed texts, 264 and 135 with mine, and 7 of my labels were never translated (many_labels).
-2. Everything that should make it easy is missing: no first-time guide, no presets, no draggable bar, no bar opacity, no following of one window, no key to see the original, and no new icon. That is 17 points without anything to grade.
-3. Subtitles come too late: only 3 or 4 of 21 lines in a region are translated within 0.4 s, usually after about 0.5 s and at worst after 1 s. In Full Screen, 11 to 14 of 31 of my lines were in time, and a page of links needs 1.0 to 1.5 s.
-4. While a game is running, menus that were already translated start again from zero: 0.7 to 1 s instead of 0.3 s, never once in time in 216 labels. New menus need up to 4 to 8 s for the last label, and in one of my runs 7 labels never came.
-5. Over moving pictures the translations don't blend in: blurry boxes in old background colors stay behind the text, and size, outline and even color differ within one menu ('Language Settings' in menu-1.png, the grey 'Challenge to a duel' in my many_labels-1.png).
-6. Someone new who picks Full Screen and then Translate is asked to draw a region, because Lookup and Translate each remember their own area. The bar doesn't explain that.
-7. Settings is written for experts: about 24 labels such as Deconjugation, Magpie Compatibility, Mode Cycle Hotkey, Usage Tags, Max Lookup Length or 'Background Opacity 245' mean nothing to a newcomer.
-8. Short game words without a sentence around them can be translated wrongly: つづきから became 'Continue from the beginning', はずす became 'miss' instead of 'Unequip', and 걔 (he or she) was read as 'dog'. In manga, a word that is split over two columns can leave a scrap such as 'We've been found. Ta'.
-9. The translator's memory creeps up: +43 MB in my hour, above the limit of 30 MB. It leveled off, so it is a small problem, but the goal isn't reached reliably.
-10. Weak contrast in Settings: white text on the accent color has only 3.2 in Dark and OLED Dark and 3.4 in Sumi, and the link on the About page is practically invisible in the light themes (1.3).
+1. A big animated menu shows wrong labels for 1 to 2.5 s after every change of page. All translations of the old page stay on the new one, so 'Can carry heavy loads' stands on another item, with bits of Japanese sticking out beside it. This also happens on a page seen before: 0.94 to 1.87 s, without any game running. Evidence: review/z_many3.png, z_r3_3.png, mine/scenes.json.
+2. In a live chat, where each new message pushes the others up, more than half of the new messages (7 of 12) stay Japanese for 1.3 to 1.5 s. The others take about 0.4 s. Evidence: review/custom.json, my_scene.py.
+3. Translations over moving pictures don't blend in. Behind most glowing labels there is a blurry box in colors that the background had a moment ago, so everyone sees that something was put on top. Evidence: review/z_p3.png, z_r3_3.png.
+4. In a menu that glows and sways, a short label can stay untranslated for 0.8 to 1.9 s although Moji knows it already (港 and 図書室, in both undisturbed runs with my labels). Evidence: review/run3.txt, mine/scenes.json.
+5. Next to a demanding game, the first translation of a new menu is only sometimes there within 1 s. With my own menus the second page needed 1.18 and 1.32 s.
+6. Text sizes and places differ within one menu or list: long entries are clearly smaller ('This setting cannot be changed during a match.'), one chat line is larger than the rest, and 'Temple' is out of line. Evidence: mine/menu-2.png, mine/many_labels-1.png, my_custom.png.
+7. Some translations are wrong or odd: はずす (unequip) is 'Miss', 商品已下架 (no longer sold) is 'out of stock', 걔 (he or she) becomes 'Dogs', 引き継ぎ (data transfer) is 'Continue', and a manga bubble ends with a stray 'I'.
+8. When a window is dragged over translated text, a white box and cut-off letters are visible in its shadow and at its edge. Evidence: review/z_m1.png, z_cov.png.
+9. Some words in Settings still need explaining: Text Reader with Chrome Screen AI, Mida + VOCR6 and OWOCR (WebSocket), Works With Magpie, and Colors of Moji next to Color Theme. At 16 pixels the icon's 文 runs into its lower brackets.
+10. Not cheating, but it should go: WARM_UP in translate/offline.py has a sentence taken word for word from the test menu (新しい季節の戦いが始まりました), and the same file turns the answer 'Une' into 'Unequip', which was made for the fixed line はずす. Neither gained points: that label wasn't faster than others of its length, and はずす is still wrong.
 <!-- end of the scorecard -->
 
 ## How to measure

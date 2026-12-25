@@ -662,5 +662,276 @@
    "read_right": 134,
    "says_it": 133
   }
+ },
+ {
+  "kind": "measured",
+  "time": "2026-12-25T10:09",
+  "commit": "4332329",
+  "code": "a54a8fb1db86",
+  "change": "Measured by the reviewer",
+  "total": 92.1,
+  "categories": {
+   "speed": 23.4,
+   "steady": 20,
+   "accuracy": 14.7,
+   "ease": 12.9,
+   "look": 6.1,
+   "features": 10.0,
+   "reliable": 5
+  },
+  "items": {
+   "two_clicks": {
+    "points": 5.0,
+    "why": "2 of 2 tests pass"
+   },
+   "guide": {
+    "points": 3.0,
+    "why": "9 of 9 tests pass"
+   },
+   "presets": {
+    "points": 4.0,
+    "why": "5 of 5 tests pass"
+   },
+   "bar_drag": {
+    "points": 2.0,
+    "why": "10 of 10 tests pass"
+   },
+   "bar_opacity": {
+    "points": 1.0,
+    "why": "4 of 4 tests pass"
+   },
+   "follow_window": {
+    "points": 2.5,
+    "why": "15 of 15 tests pass"
+   },
+   "peek": {
+    "points": 2.5,
+    "why": "7 of 7 tests pass"
+   },
+   "icon": {
+    "points": 2.0,
+    "why": "11 of 11 tests pass"
+   },
+   "reading": {
+    "points": 4.89,
+    "why": "134 of 137 lines read exactly right"
+   },
+   "translation": {
+    "points": 9.78,
+    "why": "134 of 137 lines translated right"
+   },
+   "speed_region": {
+    "points": 6.0,
+    "why": "18 of 21 in time, median 0.27 s, longest 0.62 s"
+   },
+   "speed_full": {
+    "points": 5.42,
+    "why": "28 of 31 in time, median 0.38 s, longest 0.88 s"
+   },
+   "steady_menu": {
+    "points": 4,
+    "why": "no problem, 108 texts"
+   },
+   "steady_video": {
+    "points": 4,
+    "why": "no problem, 24 texts"
+   },
+   "steady_scroll": {
+    "points": 4,
+    "why": "no problem, 20 texts"
+   },
+   "steady_move": {
+    "points": 4,
+    "why": "no problem, 18 texts"
+   },
+   "steady_cover": {
+    "points": 4,
+    "why": "no problem, 50 texts"
+   },
+   "readable": {
+    "points": 3,
+    "why": "225 translations: 0 with weak contrast, 0 too small, 0 on top of another one"
+   },
+   "speed_load_first": {
+    "points": 4.0,
+    "why": "4 of 4 in time, median 0.87 s, longest 0.95 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_all": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 0.92 s, longest 1.35 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_seen": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 0.10 s, longest 0.16 s. The pretend game ran at 60 pictures per second"
+   },
+   "tests": {
+    "points": 2,
+    "why": "368 tests, all pass"
+   },
+   "crashes": {
+    "points": 1,
+    "why": "Moji starts and logs no error"
+   },
+   "memory": {
+    "points": 2,
+    "why": "60 minutes, 1479 translations: Moji +26 MB, translator +26 MB"
+   },
+   "labels": {
+    "points": 0.9,
+    "why": "from the last review: The bar is clear, with good tooltips. In Settings a newcomer won't understand: OCR Engine, Chrome Screen AI (Local), Show Deconjugation, Show Usage Tags, Show Frequency Rank, Show Components, Nazeka, Yomitan Style, Headword Size, Background Opacity 245, Google Lens Compression, Max Lookup Length, Magpie Compatibility, Continuous Scanning, Scan Interval, Translation Engine, Capture Area, Overlay Font Size, Refresh Interval, Toggle Hotkey (toggles what?), Mode Cycle Hotkey, Mode Indicator, Local AI Address, qwen2.5:7b. Usage Tags, Frequency Rank, Components and Toggle Hotkey have no (i) help either."
+   },
+   "matches": {
+    "points": 2.0,
+    "why": "from the last review: On plain pages and solid panels a stranger wouldn't notice (screen-1.png, game-1.png). Over moving pictures nearly every label has a visible blurry box in old background colors (many_labels-1.png, my menu-2.png). Sizes and outlines differ within one menu: 'Language Settings' is much smaller and has no outline (menu-1.png), and one white label came out grey (my many_labels-1.png)."
+   },
+   "clean": {
+    "points": 1.1,
+    "why": "from the last review: Tidy and modern, nothing cut off. But look.json finds weak contrast of button text: Dark 3.2, OLED Dark 3.2, Sumi 3.4, Sakura 4.3, so half at most. The link on the About page is almost invisible in Light (1.3) and just as pale in Sakura, the opacity slider's round handle is clipped, and the bar's small icon is a blur."
+   }
+  },
+  "lines": {
+   "read_right": 134,
+   "says_it": 134
+  }
+ },
+ {
+  "kind": "review",
+  "time": "2026-12-25T10:35",
+  "commit": "4332329",
+  "code": "a54a8fb1db86",
+  "change": "Graded by the separate reviewer",
+  "total": 85.5,
+  "categories": {
+   "speed": 20.6,
+   "steady": 16.1,
+   "accuracy": 13.7,
+   "ease": 13.4,
+   "look": 7.6,
+   "features": 9.2,
+   "reliable": 4.8
+  },
+  "items": {
+   "speed_region": {
+    "points": 6.0,
+    "why": "Fixed run: 18 of 21 in time, median 0.27 s, longest 0.62 s. My own subtitles: 20 of 21. The late ones are the countdown and a finished Korean or Chinese caption (0.54 to 0.62 s)."
+   },
+   "speed_full": {
+    "points": 4.6,
+    "why": "Fixed run: 28 of 31 in time. My own films and dialogue: 29 of 31. But in my live-chat scene 7 of 12 new messages needed 1.27 to 1.51 s and a pop-up message 0.75 s (dist/goals/review/custom.json). Scored on all of them together."
+   },
+   "speed_load_first": {
+    "points": 2.0,
+    "why": "Fixed run: 4 of 4 in time (0.82 to 0.95 s). My own menus: only 2 of 4. The second page had its first label after 1.32 s and 1.18 s, at 59 pictures per second."
+   },
+   "speed_load_all": {
+    "points": 4.0,
+    "why": "72 of 72 in time with the fixed menus (longest 1.35 s) and 72 of 72 with my own (longest 1.59 s)."
+   },
+   "speed_load_seen": {
+    "points": 4.0,
+    "why": "72 of 72 in time with the fixed menus (longest 0.16 s) and with my own (longest 0.15 s). Only true for the 18-label menu: the glowing 36-label menu took 0.94 to 1.87 s when seen again, even without a game."
+   },
+   "steady_menu": {
+    "points": 1.9,
+    "why": "Fixed labels: no problem, 108 texts. My labels, two undisturbed runs: both times two labels stood there untranslated for 0.8 to 1.9 s when the first page came back, with translations of the other page around them (review/z_many3.png, z_r3_3.png). I didn't count the 3 'missing' and 3 'left behind': the check stumbled over a kanji variant there, and a translation was visible."
+   },
+   "steady_video": {
+    "points": 4.0,
+    "why": "No problem in 24 fixed texts, 24 of my own and 66 in my live-chat scene, where every line moves up when a new one comes."
+   },
+   "steady_scroll": {
+    "points": 4.0,
+    "why": "No problem in 20 texts, in the fixed run and in my varied run (other font, size and place)."
+   },
+   "steady_move": {
+    "points": 2.8,
+    "why": "3 of 4 runs without a problem. In my varied run one translation was redrawn differently as the window's shadow passed. While dragging, a white box and cut-off letters show beside the window's edge (review/z_m1.png)."
+   },
+   "steady_cover": {
+    "points": 3.4,
+    "why": "No problem in the fixed run and in one with my texts (50 texts each). The 4 'missing' in my two varied runs come from the test scene, which moves its own text a little there. One translation was redrawn as a shadow fell on it, and a white box shows in the shadow (review/z_cov.png)."
+   },
+   "reading": {
+    "points": 4.8,
+    "why": "134 of 137 fixed lines and 45 of 45 of my own read exactly right. On glowing labels it read 出撃 as 出擊 and 弾数 as 弹数 in every run, and 걔 is still read as 개."
+   },
+   "translation": {
+    "points": 8.9,
+    "why": "Fixed: 134 of 137, and my own 45 of 45. Reading them all, more are off: はずす 'Miss', 商品已下架 'out of stock', 걔 'Dogs', 'Are what you said yesterday still valid?', 'Crossing this bridge is the border.', 引き継ぎ 'Continue', 馬を預ける 'Stall Horse', 牧場 and 農園 both 'Farm', and a stray 'I' after 'It's none of your business.' in manga."
+   },
+   "two_clicks": {
+    "points": 4.6,
+    "why": "2 of 2 tests pass, for a region and for Full Screen, with a new user's settings and no download needed. But the test leaves out the guide, which opens on the first start: through it, it takes three clicks."
+   },
+   "labels": {
+    "points": 2.2,
+    "why": "Much plainer than before, and nearly every odd setting has an (i). Still unclear: Text Reader with Chrome Screen AI, Meiki OCR, Mida + VOCR6 and OWOCR (WebSocket), Works With Magpie, Send Smaller Pictures, Popup Content and Popup Appearance (which popup?), Colors of Moji next to Color Theme, Lookup, Switch Lookup / Translate, Graphics memory, qwen2.5:7b."
+   },
+   "guide": {
+    "points": 2.8,
+    "why": "9 of 9 tests pass and show all that GOALS.md asks for. Three short, clean steps (guide-light-100.png). The last step is hard to follow: 'Hold Shift: The same while Moji doesn't translate.'"
+   },
+   "presets": {
+    "points": 3.8,
+    "why": "5 of 5 tests pass: one click, own changes only replaced after a question, the chosen one is marked. After the guide they are only in Settings, not on the bar, and the tests check the settings, not the effect on the screen."
+   },
+   "matches": {
+    "points": 2.4,
+    "why": "Plain pages, panels and subtitles are nearly perfect (fixed/screen-1.png, game-1.png, my_custom.png). Over a moving picture, blurry boxes in old background colors show behind most glowing labels (z_p3.png, z_r3_3.png). Sizes differ within one menu ('Buy treasure map', 'Do not receive notifications', the top chat line), and 'Temple' sits left of its column."
+   },
+   "readable": {
+    "points": 2.7,
+    "why": "225 translations: none with weak contrast, too small or on top of another. But after a change of page, Japanese scraps show through and beside old translations for 1 to 2 s ('Hold with one hand' over 依頼, 'Ammo' over 室, z_r3_3.png), which the check doesn't count."
+   },
+   "clean": {
+    "points": 2.5,
+    "why": "Looked at all six themes across 100%, 125% and 150%: tidy, modern, nothing cut off, and look.json finds no weak contrast. The About link can be read now. Small faults: long pages of similar switches, greyed-out settings without a visible reason, and very pale languages on the bar in Lookup."
+   },
+   "bar_drag": {
+    "points": 2.0,
+    "why": "10 of 10 tests pass and show everything in the table: edges, two monitors, three scalings, a missing monitor, restart, no focus, not in screenshots. I read them and found no gap."
+   },
+   "bar_opacity": {
+    "points": 0.95,
+    "why": "4 of 4 tests pass, and 5 more runs of mine too: 10% to 100%, live preview, full brightness under the mouse. One of them failed in the measurement before this one, so it isn't quite dependable."
+   },
+   "follow_window": {
+    "points": 2.3,
+    "why": "15 of 15 tests pass: choosing, moving, resizing, minimized, covered and closed, and a real window of another program. Translating a followed window with the real text reader and translator isn't shown anywhere."
+   },
+   "peek": {
+    "points": 2.4,
+    "why": "7 of 7 tests pass: the original while the key is held, the same picture back in under 0.1 s, and a meaning for a Japanese word meanwhile. The key, the text reader and the dictionary entry are pretended."
+   },
+   "icon": {
+    "points": 1.6,
+    "why": "11 of 11 tests pass, and it is good from 32 pixels up. At 16 pixels the legs of 文 melt into the lower brackets, so it looks like a small figure, and the pause badge hides one bracket (review/zoom_icon.png)."
+   },
+   "tests": {
+    "points": 2.0,
+    "why": "368 tests, all pass, in my own run of the whole command."
+   },
+   "crashes": {
+    "points": 1.0,
+    "why": "Moji starts with the temporary folder, and no log of my full run has an error."
+   },
+   "memory": {
+    "points": 1.8,
+    "why": "One hour with exactly this code (a54a8fb1db86), 1479 translations: Moji +26 MB, translator +26 MB, limit 30. It passes, but only just, and I didn't repeat the hour."
+   }
+  },
+  "problems": [
+   "A big animated menu shows wrong labels for 1 to 2.5 s after every change of page. All translations of the old page stay on the new one, so 'Can carry heavy loads' stands on another item, with bits of Japanese sticking out beside it. This also happens on a page seen before: 0.94 to 1.87 s, without any game running. Evidence: review/z_many3.png, z_r3_3.png, mine/scenes.json.",
+   "In a live chat, where each new message pushes the others up, more than half of the new messages (7 of 12) stay Japanese for 1.3 to 1.5 s. The others take about 0.4 s. Evidence: review/custom.json, my_scene.py.",
+   "Translations over moving pictures don't blend in. Behind most glowing labels there is a blurry box in colors that the background had a moment ago, so everyone sees that something was put on top. Evidence: review/z_p3.png, z_r3_3.png.",
+   "In a menu that glows and sways, a short label can stay untranslated for 0.8 to 1.9 s although Moji knows it already (港 and 図書室, in both undisturbed runs with my labels). Evidence: review/run3.txt, mine/scenes.json.",
+   "Next to a demanding game, the first translation of a new menu is only sometimes there within 1 s. With my own menus the second page needed 1.18 and 1.32 s.",
+   "Text sizes and places differ within one menu or list: long entries are clearly smaller ('This setting cannot be changed during a match.'), one chat line is larger than the rest, and 'Temple' is out of line. Evidence: mine/menu-2.png, mine/many_labels-1.png, my_custom.png.",
+   "Some translations are wrong or odd: はずす (unequip) is 'Miss', 商品已下架 (no longer sold) is 'out of stock', 걔 (he or she) becomes 'Dogs', 引き継ぎ (data transfer) is 'Continue', and a manga bubble ends with a stray 'I'.",
+   "When a window is dragged over translated text, a white box and cut-off letters are visible in its shadow and at its edge. Evidence: review/z_m1.png, z_cov.png.",
+   "Some words in Settings still need explaining: Text Reader with Chrome Screen AI, Mida + VOCR6 and OWOCR (WebSocket), Works With Magpie, and Colors of Moji next to Color Theme. At 16 pixels the icon's 文 runs into its lower brackets.",
+   "Not cheating, but it should go: WARM_UP in translate/offline.py has a sentence taken word for word from the test menu (新しい季節の戦いが始まりました), and the same file turns the answer 'Une' into 'Unequip', which was made for the fixed line はずす. Neither gained points: that label wasn't faster than others of its length, and はずす is still wrong."
+  ],
+  "summary": "Moji is far better than at the last review: subtitles and dialogue come quickly, plain pages and panels look original, and the guide, presets, movable bar, window following and peek key are really there. What still gives it away are big animated menus, which show the old page's labels for a second or two and have visible boxes behind the text, and live chats, where new lines often wait more than a second."
  }
 ]
