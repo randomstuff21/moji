@@ -1604,5 +1604,136 @@
    "read_right": 134,
    "says_it": 133
   }
+ },
+ {
+  "kind": "measured",
+  "time": "2026-12-25T18:04",
+  "commit": "b9d7c01",
+  "code": "9cb5f9b9a583",
+  "change": "Compress what is remembered only once, so the watching thread stays quick",
+  "total": 96.6,
+  "categories": {
+   "speed": 23.9,
+   "steady": 20,
+   "accuracy": 14.7,
+   "ease": 14.5,
+   "look": 8.5,
+   "features": 10.0,
+   "reliable": 5
+  },
+  "items": {
+   "two_clicks": {
+    "points": 5.0,
+    "why": "2 of 2 tests pass"
+   },
+   "guide": {
+    "points": 3.0,
+    "why": "9 of 9 tests pass"
+   },
+   "presets": {
+    "points": 4.0,
+    "why": "5 of 5 tests pass"
+   },
+   "bar_drag": {
+    "points": 2.0,
+    "why": "10 of 10 tests pass"
+   },
+   "bar_opacity": {
+    "points": 1.0,
+    "why": "4 of 4 tests pass"
+   },
+   "follow_window": {
+    "points": 2.5,
+    "why": "15 of 15 tests pass"
+   },
+   "peek": {
+    "points": 2.5,
+    "why": "7 of 7 tests pass"
+   },
+   "icon": {
+    "points": 2.0,
+    "why": "11 of 11 tests pass"
+   },
+   "reading": {
+    "points": 4.89,
+    "why": "134 of 137 lines read exactly right"
+   },
+   "translation": {
+    "points": 9.78,
+    "why": "134 of 137 lines translated right"
+   },
+   "speed_region": {
+    "points": 6.33,
+    "why": "19 of 21 in time, median 0.26 s, longest 0.65 s"
+   },
+   "speed_full": {
+    "points": 5.61,
+    "why": "29 of 31 in time, median 0.39 s, longest 0.78 s"
+   },
+   "steady_menu": {
+    "points": 4,
+    "why": "no problem, 108 texts"
+   },
+   "steady_video": {
+    "points": 4,
+    "why": "no problem, 24 texts"
+   },
+   "steady_scroll": {
+    "points": 4,
+    "why": "no problem, 20 texts"
+   },
+   "steady_move": {
+    "points": 4,
+    "why": "no problem, 18 texts"
+   },
+   "steady_cover": {
+    "points": 4,
+    "why": "no problem, 50 texts"
+   },
+   "readable": {
+    "points": 3,
+    "why": "191 translations: 0 with weak contrast, 0 too small, 0 on top of another one"
+   },
+   "speed_load_first": {
+    "points": 4.0,
+    "why": "4 of 4 in time, median 0.88 s, longest 0.90 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_all": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 1.13 s, longest 1.55 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_seen": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 0.13 s, longest 0.14 s. The pretend game ran at 60 pictures per second"
+   },
+   "tests": {
+    "points": 2,
+    "why": "380 tests, all pass"
+   },
+   "crashes": {
+    "points": 1,
+    "why": "Moji starts and logs no error"
+   },
+   "memory": {
+    "points": 2,
+    "why": "15 minutes, 526 translations: Moji +22 MB, translator +8 MB"
+   },
+   "labels": {
+    "points": 2.5,
+    "why": "from the last review: Read every page in settings-light-100.png and the lists in settings_dialog.py. Nearly all is plain and has an (i). Still not clear to a newcomer: Text Reader with 'Chrome Screen AI', 'Meiki OCR', 'Mida + VOCR6', 'OWOCR'; 'I Use the Program Magpie', which is on although the user never said so; 'Special Cases'; 'Lookup' on the bar; 'Look Up Without Waiting' next to 'Keep Reading the Screen'; 'DeepL API Key' and 'Google Cloud API Key'; 'Only When the Mouse Moves' (what?)."
+   },
+   "matches": {
+    "points": 2.9,
+    "why": "from the last review: Pages, panels, subtitles and dialogue are nearly perfect (screen-1.png, game-1.png, moving_window-1.png), and the banner, table and ticker of my own scene too (fourth/mine/custom-1.png). Faults there: 'Save' sits about 30 pixels left of the middle of its button while 'Back' and 'Next step' are centered, and 'Soy sauce' is indented under 'Onion'. Over a moving picture, blurry light boxes show behind most glowing labels, and labels in one row stand at different heights ('Continue', 'Achievements', 'Special Summon' in fixed/many_labels-1.png). In menu-1.png the last line is clearly smaller than its neighbors."
+   },
+   "clean": {
+    "points": 2.6,
+    "why": "from the last review: Looked at all six themes across 100%, 125% and 150%: tidy, modern, nothing cut off, no weak contrast in look.json. The bar's languages are easier to read now. Small faults: 'Recommended' stands twice next to Text Reader, Text Size is greyed out without a visible reason, long pages of similar switches, and the middle of the Translate page isn't in any picture."
+   }
+  },
+  "lines": {
+   "read_right": 134,
+   "says_it": 134
+  }
  }
 ]

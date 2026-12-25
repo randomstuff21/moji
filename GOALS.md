@@ -9,15 +9,15 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 <!-- scorecard: written by python -m tests.goals -->
 **The reviewer's grade (this is the one that counts): 90.6 of 100**, 2026-12-25, commit `dce306f`
 
-**Measured last: 90.1 of 100**, 2026-12-25, commit `9ef0327`
+**Measured last: 96.6 of 100**, 2026-12-25, commit `b9d7c01`
 
 | Goal | Points | Measured | Reviewer | Evidence |
 |---|---|---|---|---|
-| **Speed** | **25** | **22.4** | **22.9** |  |
-| New subtitles and dialogue in a region in under 0.4 s | 7 | 6.3 | 5.7 | 19 of 21 in time, median 0.27 s, longest 0.57 s |
-| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 5.0 | 5.2 | 26 of 31 in time, median 0.40 s, longest 0.69 s |
-| Under heavy graphics load: a menu's first translation in 1 s | 4 | 3.0 | 4.0 | 3 of 4 in time, median 0.87 s, longest 1.23 s. The pretend game ran at 60 pictures per second |
-| Under heavy graphics load: the whole menu in 2 s | 4 | 4.0 | 4.0 | 72 of 72 in time, median 1.20 s, longest 1.51 s. The pretend game ran at 60 pictures per second |
+| **Speed** | **25** | **23.9** | **22.9** |  |
+| New subtitles and dialogue in a region in under 0.4 s | 7 | 6.3 | 5.7 | 19 of 21 in time, median 0.26 s, longest 0.65 s |
+| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 5.6 | 5.2 | 29 of 31 in time, median 0.39 s, longest 0.78 s |
+| Under heavy graphics load: a menu's first translation in 1 s | 4 | 4.0 | 4.0 | 4 of 4 in time, median 0.88 s, longest 0.90 s. The pretend game ran at 60 pictures per second |
+| Under heavy graphics load: the whole menu in 2 s | 4 | 4.0 | 4.0 | 72 of 72 in time, median 1.13 s, longest 1.55 s. The pretend game ran at 60 pictures per second |
 | Under heavy graphics load: a menu seen before in 0.3 s | 4 | 4.0 | 4.0 | 72 of 72 in time, median 0.13 s, longest 0.14 s. The pretend game ran at 60 pictures per second |
 | **Steadiness** | **20** | **20** | **19.3** |  |
 | Animated menu with 36 labels: nothing flickers, disappears or stays behind | 4 | 4.0 | 3.8 | no problem, 108 texts |
@@ -25,9 +25,9 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 | Scrolling: the same | 4 | 4.0 | 4.0 | no problem, 20 texts |
 | A window that is moved: the same | 4 | 4.0 | 3.9 | no problem, 18 texts |
 | A window on top, and other tabs: the same | 4 | 4.0 | 3.6 | no problem, 50 texts |
-| **Accuracy** | **15** | **9.7** | **14** |  |
+| **Accuracy** | **15** | **14.7** | **14** |  |
 | Text is read exactly right (137 fixed lines) | 5 | 4.9 | 4.8 | 134 of 137 lines read exactly right |
-| Translations say the right thing (the same lines) | 10 | 4.8 | 9.2 | 133 of 137 lines translated right. WORSE than the 134 at the start |
+| Translations say the right thing (the same lines) | 10 | 9.8 | 9.2 | 134 of 137 lines translated right |
 | **Ease of use** | **15** | **14.5** | **13.8** |  |
 | A new user starts translating in two clicks | 5 | 5.0 | 4.6 | 2 of 2 tests pass |
 | A newcomer understands every label | 3 |  | 2.5 | Read every page in settings-light-100.png and the lists in settings_dialog.py. Nearly all is plain and has an (i). Still not clear to a newcomer: Text Reader with 'Chrome Screen AI', 'Meiki OCR', 'Mida + VOCR6', 'OWOCR'; 'I Use the Program Magpie', which is on although the user never said so; 'Special Cases'; 'Lookup' on the bar; 'Look Up Without Waiting' next to 'Keep Reading the Screen'; 'DeepL API Key' and 'Google Cloud API Key'; 'Only When the Mouse Moves' (what?). |
@@ -35,7 +35,7 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 | Presets for Game, Subtitles, Manga and Reading | 4 | 4.0 | 3.8 | 5 of 5 tests pass |
 | **Look** | **10** | **8.5** | **8.4** |  |
 | Translations match the screen around them | 4 |  | 2.9 | Pages, panels, subtitles and dialogue are nearly perfect (screen-1.png, game-1.png, moving_window-1.png), and the banner, table and ticker of my own scene too (fourth/mine/custom-1.png). Faults there: 'Save' sits about 30 pixels left of the middle of its button while 'Back' and 'Next step' are centered, and 'Soy sauce' is indented under 'Onion'. Over a moving picture, blurry light boxes show behind most glowing labels, and labels in one row stand at different heights ('Continue', 'Achievements', 'Special Summon' in fixed/many_labels-1.png). In menu-1.png the last line is clearly smaller than its neighbors. |
-| Translations are always readable | 3 | 3.0 | 2.9 | 187 translations: 0 with weak contrast, 0 too small, 0 on top of another one |
+| Translations are always readable | 3 | 3.0 | 2.9 | 191 translations: 0 with weak contrast, 0 too small, 0 on top of another one |
 | Settings and bar are clean and modern in every theme at 100%, 125% and 150% | 3 |  | 2.6 | Looked at all six themes across 100%, 125% and 150%: tidy, modern, nothing cut off, no weak contrast in look.json. The bar's languages are easier to read now. Small faults: 'Recommended' stands twice next to Text Reader, Text Size is greyed out without a visible reason, long pages of similar switches, and the middle of the Translate page isn't in any picture. |
 | **Features** | **10** | **10** | **9.2** |  |
 | The bar can be dragged anywhere and remembers its place | 2 | 2.0 | 2.0 | 10 of 10 tests pass |
@@ -46,7 +46,7 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 | **Reliability** | **5** | **5** | **3** |  |
 | All tests pass | 2 | 2.0 | 2.0 | 380 tests, all pass |
 | Moji starts, and nothing crashes or logs an error | 1 | 1.0 | 1.0 | Moji starts and logs no error |
-| Memory stays steady | 2 | 2.0 | 0.0 | 15 minutes, 528 translations: Moji +13 MB, translator +9 MB |
+| Memory stays steady | 2 | 2.0 | 0.0 | 15 minutes, 526 translations: Moji +22 MB, translator +8 MB |
 
 **The biggest problems that the reviewer found**
 
