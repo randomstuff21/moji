@@ -531,5 +531,136 @@
    "read_right": 134,
    "says_it": 134
   }
+ },
+ {
+  "kind": "measured",
+  "time": "2026-12-25T08:54",
+  "commit": "bd44a2b",
+  "code": "33fcaa46adb2",
+  "change": "menu words, names in Settings, dragged windows",
+  "total": 87.2,
+  "categories": {
+   "speed": 23.9,
+   "steady": 20,
+   "accuracy": 9.7,
+   "ease": 12.9,
+   "look": 6.1,
+   "features": 9.6,
+   "reliable": 5
+  },
+  "items": {
+   "two_clicks": {
+    "points": 5.0,
+    "why": "2 of 2 tests pass"
+   },
+   "guide": {
+    "points": 3.0,
+    "why": "9 of 9 tests pass"
+   },
+   "presets": {
+    "points": 4.0,
+    "why": "5 of 5 tests pass"
+   },
+   "bar_drag": {
+    "points": 2.0,
+    "why": "10 of 10 tests pass"
+   },
+   "bar_opacity": {
+    "points": 0.75,
+    "why": "3 of 4 tests pass"
+   },
+   "follow_window": {
+    "points": 2.5,
+    "why": "15 of 15 tests pass"
+   },
+   "peek": {
+    "points": 2.5,
+    "why": "7 of 7 tests pass"
+   },
+   "icon": {
+    "points": 1.82,
+    "why": "10 of 11 tests pass"
+   },
+   "reading": {
+    "points": 4.89,
+    "why": "134 of 137 lines read exactly right"
+   },
+   "translation": {
+    "points": 4.85,
+    "why": "133 of 137 lines translated right. WORSE than the 134 at the start"
+   },
+   "speed_region": {
+    "points": 6.33,
+    "why": "19 of 21 in time, median 0.28 s, longest 0.57 s"
+   },
+   "speed_full": {
+    "points": 5.61,
+    "why": "29 of 31 in time, median 0.46 s, longest 0.83 s"
+   },
+   "steady_menu": {
+    "points": 4,
+    "why": "no problem, 108 texts"
+   },
+   "steady_video": {
+    "points": 4,
+    "why": "no problem, 24 texts"
+   },
+   "steady_scroll": {
+    "points": 4,
+    "why": "no problem, 20 texts"
+   },
+   "steady_move": {
+    "points": 4,
+    "why": "no problem, 18 texts"
+   },
+   "steady_cover": {
+    "points": 4,
+    "why": "no problem, 50 texts"
+   },
+   "readable": {
+    "points": 3,
+    "why": "226 translations: 0 with weak contrast, 0 too small, 0 on top of another one"
+   },
+   "speed_load_first": {
+    "points": 4.0,
+    "why": "4 of 4 in time, median 0.90 s, longest 0.92 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_all": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 1.01 s, longest 1.48 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_seen": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 0.13 s, longest 0.15 s. The pretend game ran at 60 pictures per second"
+   },
+   "tests": {
+    "points": 2,
+    "why": "368 tests, all pass"
+   },
+   "crashes": {
+    "points": 1,
+    "why": "Moji starts and logs no error"
+   },
+   "memory": {
+    "points": 2,
+    "why": "60 minutes, 1192 translations: Moji +11 MB, translator +21 MB. From older code: run it again before a review"
+   },
+   "labels": {
+    "points": 0.9,
+    "why": "from the last review: The bar is clear, with good tooltips. In Settings a newcomer won't understand: OCR Engine, Chrome Screen AI (Local), Show Deconjugation, Show Usage Tags, Show Frequency Rank, Show Components, Nazeka, Yomitan Style, Headword Size, Background Opacity 245, Google Lens Compression, Max Lookup Length, Magpie Compatibility, Continuous Scanning, Scan Interval, Translation Engine, Capture Area, Overlay Font Size, Refresh Interval, Toggle Hotkey (toggles what?), Mode Cycle Hotkey, Mode Indicator, Local AI Address, qwen2.5:7b. Usage Tags, Frequency Rank, Components and Toggle Hotkey have no (i) help either."
+   },
+   "matches": {
+    "points": 2.0,
+    "why": "from the last review: On plain pages and solid panels a stranger wouldn't notice (screen-1.png, game-1.png). Over moving pictures nearly every label has a visible blurry box in old background colors (many_labels-1.png, my menu-2.png). Sizes and outlines differ within one menu: 'Language Settings' is much smaller and has no outline (menu-1.png), and one white label came out grey (my many_labels-1.png)."
+   },
+   "clean": {
+    "points": 1.1,
+    "why": "from the last review: Tidy and modern, nothing cut off. But look.json finds weak contrast of button text: Dark 3.2, OLED Dark 3.2, Sumi 3.4, Sakura 4.3, so half at most. The link on the About page is almost invisible in Light (1.3) and just as pale in Sakura, the opacity slider's round handle is clipped, and the bar's small icon is a blur."
+   }
+  },
+  "lines": {
+   "read_right": 134,
+   "says_it": 133
+  }
  }
 ]

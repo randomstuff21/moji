@@ -216,7 +216,7 @@ class _Bar(_TopWindow):
         row.setSpacing(10)
         row.setSizeConstraint(QHBoxLayout.SizeConstraint.SetFixedSize)  # as wide as its content
         logo = self.logo = QLabel()
-        logo.setPixmap(QIcon(paths.get_resource_path("icon.ico")).pixmap(QSize(20, 20), self.devicePixelRatioF()))
+        logo.setPixmap(QIcon(paths.get_resource_path("icon.ico")).pixmap(QSize(16, 16), self.devicePixelRatioF()))
         logo.setFixedHeight(BAR_HEIGHT)
         logo.setCursor(Qt.CursorShape.SizeAllCursor)
         logo.setToolTip("Drag to move this bar. Double-click to put it back at the top.")

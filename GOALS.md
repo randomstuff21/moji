@@ -9,25 +9,25 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 <!-- scorecard: written by python -m tests.goals -->
 **The reviewer's grade (this is the one that counts): 45.4 of 100**, 2026-12-25, commit `a2de7e2`
 
-**Measured last: 80.9 of 100**, 2026-12-25, commit `53122ef`
+**Measured last: 87.2 of 100**, 2026-12-25, commit `bd44a2b`
 
 | Goal | Points | Measured | Reviewer | Evidence |
 |---|---|---|---|---|
-| **Speed** | **25** | **13.2** | **7.4** |  |
-| New subtitles and dialogue in a region in under 0.4 s | 7 | 6.0 | 1.0 | 18 of 21 in time, median 0.32 s, longest 0.71 s |
-| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 4.1 | 2.4 | 21 of 31 in time, median 0.49 s, longest 0.89 s |
-| Under heavy graphics load: a menu's first translation in 1 s | 4 | 0.0 | 1.6 | 0 of 4 in time, median 1.85 s, longest 1.88 s. The pretend game ran at 60 pictures per second |
-| Under heavy graphics load: the whole menu in 2 s | 4 | 2.3 | 2.4 | 42 of 72 in time, median 1.88 s, longest 4.17 s. The pretend game ran at 60 pictures per second |
-| Under heavy graphics load: a menu seen before in 0.3 s | 4 | 0.8 | 0.0 | 15 of 72 in time, median 0.53 s, longest 1.21 s. The pretend game ran at 60 pictures per second |
+| **Speed** | **25** | **23.9** | **7.4** |  |
+| New subtitles and dialogue in a region in under 0.4 s | 7 | 6.3 | 1.0 | 19 of 21 in time, median 0.28 s, longest 0.57 s |
+| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 5.6 | 2.4 | 29 of 31 in time, median 0.46 s, longest 0.83 s |
+| Under heavy graphics load: a menu's first translation in 1 s | 4 | 4.0 | 1.6 | 4 of 4 in time, median 0.90 s, longest 0.92 s. The pretend game ran at 60 pictures per second |
+| Under heavy graphics load: the whole menu in 2 s | 4 | 4.0 | 2.4 | 72 of 72 in time, median 1.01 s, longest 1.48 s. The pretend game ran at 60 pictures per second |
+| Under heavy graphics load: a menu seen before in 0.3 s | 4 | 4.0 | 0.0 | 72 of 72 in time, median 0.13 s, longest 0.15 s. The pretend game ran at 60 pictures per second |
 | **Steadiness** | **20** | **20** | **11.7** |  |
 | Animated menu with 36 labels: nothing flickers, disappears or stays behind | 4 | 4.0 | 0.0 | no problem, 108 texts |
 | Video and subtitles: the same | 4 | 4.0 | 1.9 | no problem, 24 texts |
 | Scrolling: the same | 4 | 4.0 | 4.0 | no problem, 20 texts |
 | A window that is moved: the same | 4 | 4.0 | 1.8 | no problem, 18 texts |
 | A window on top, and other tabs: the same | 4 | 4.0 | 4.0 | no problem, 50 texts |
-| **Accuracy** | **15** | **14.7** | **14.3** |  |
+| **Accuracy** | **15** | **9.7** | **14.3** |  |
 | Text is read exactly right (137 fixed lines) | 5 | 4.9 | 4.9 | 134 of 137 lines read exactly right |
-| Translations say the right thing (the same lines) | 10 | 9.8 | 9.4 | 134 of 137 lines translated right |
+| Translations say the right thing (the same lines) | 10 | 4.8 | 9.4 | 133 of 137 lines translated right. WORSE than the 134 at the start |
 | **Ease of use** | **15** | **12.9** | **3.4** |  |
 | A new user starts translating in two clicks | 5 | 5.0 | 2.5 | 2 of 2 tests pass |
 | A newcomer understands every label | 3 |  | 0.9 | The bar is clear, with good tooltips. In Settings a newcomer won't understand: OCR Engine, Chrome Screen AI (Local), Show Deconjugation, Show Usage Tags, Show Frequency Rank, Show Components, Nazeka, Yomitan Style, Headword Size, Background Opacity 245, Google Lens Compression, Max Lookup Length, Magpie Compatibility, Continuous Scanning, Scan Interval, Translation Engine, Capture Area, Overlay Font Size, Refresh Interval, Toggle Hotkey (toggles what?), Mode Cycle Hotkey, Mode Indicator, Local AI Address, qwen2.5:7b. Usage Tags, Frequency Rank, Components and Toggle Hotkey have no (i) help either. |
@@ -35,17 +35,17 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 | Presets for Game, Subtitles, Manga and Reading | 4 | 4.0 | 0.0 | 5 of 5 tests pass |
 | **Look** | **10** | **6.1** | **5.6** |  |
 | Translations match the screen around them | 4 |  | 2.0 | On plain pages and solid panels a stranger wouldn't notice (screen-1.png, game-1.png). Over moving pictures nearly every label has a visible blurry box in old background colors (many_labels-1.png, my menu-2.png). Sizes and outlines differ within one menu: 'Language Settings' is much smaller and has no outline (menu-1.png), and one white label came out grey (my many_labels-1.png). |
-| Translations are always readable | 3 | 3.0 | 2.5 | 223 translations: 0 with weak contrast, 0 too small, 0 on top of another one |
+| Translations are always readable | 3 | 3.0 | 2.5 | 226 translations: 0 with weak contrast, 0 too small, 0 on top of another one |
 | Settings and bar are clean and modern in every theme at 100%, 125% and 150% | 3 |  | 1.1 | Tidy and modern, nothing cut off. But look.json finds weak contrast of button text: Dark 3.2, OLED Dark 3.2, Sumi 3.4, Sakura 4.3, so half at most. The link on the About page is almost invisible in Light (1.3) and just as pale in Sakura, the opacity slider's round handle is clipped, and the bar's small icon is a blur. |
-| **Features** | **10** | **10** | **0** |  |
+| **Features** | **10** | **9.6** | **0** |  |
 | The bar can be dragged anywhere and remembers its place | 2 | 2.0 | 0.0 | 10 of 10 tests pass |
-| Bar opacity from 10% to 100% | 1 | 1.0 | 0.0 | 4 of 4 tests pass |
+| Bar opacity from 10% to 100% | 1 | 0.8 | 0.0 | 3 of 4 tests pass |
 | Follow one window | 2.5 | 2.5 | 0.0 | 15 of 15 tests pass |
 | Hold a key to see the original and look up Japanese words | 2.5 | 2.5 | 0.0 | 7 of 7 tests pass |
-| New icon: 文 in four corner brackets, clear at 16 pixels | 2 | 2.0 | 0.0 | 11 of 11 tests pass |
-| **Reliability** | **5** | **4** | **3** |  |
-| All tests pass | 2 | 2.0 | 2.0 | 363 tests, all pass |
-| Moji starts, and nothing crashes or logs an error | 1 | 0.0 | 1.0 | scenes-again: Traceback (most recent call last): |
+| New icon: 文 in four corner brackets, clear at 16 pixels | 2 | 1.8 | 0.0 | 10 of 11 tests pass |
+| **Reliability** | **5** | **5** | **3** |  |
+| All tests pass | 2 | 2.0 | 2.0 | 368 tests, all pass |
+| Moji starts, and nothing crashes or logs an error | 1 | 1.0 | 1.0 | Moji starts and logs no error |
 | Memory stays steady for an hour | 2 | 2.0 | 0.0 | 60 minutes, 1192 translations: Moji +11 MB, translator +21 MB. From older code: run it again before a review |
 
 **The biggest problems that the reviewer found**

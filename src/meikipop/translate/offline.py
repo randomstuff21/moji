@@ -107,8 +107,8 @@ PROMPT_WITH_CONTEXT = ("[Background Information]\n{context}\n\nPlease translate 
                        "taking the provided background information into consideration.\n\n[Source Text]\n{text}")
 GEMMA_SYSTEM = ("You translate text from a screen (a video game's menus and dialogue, a visual novel, a show or a website) into natural {target}. "
                 "The context only helps you understand the text: never translate or repeat it. Reply with the "
-                "{target} translation of what is inside <text>, and nothing else. Short texts are usually menu items and buttons: "
-                "use the usual wording of games and apps in {target}, not a literal one.")
+                "{target} translation of what is inside <text>, and nothing else. Short texts are often menu items or buttons: "
+                "use the usual {target} words for that in games and apps.")
 PROMPTS_VERSION = 2     # raise it when the prompts change, so translations that were saved with the old ones aren't used anymore
 # If one of these is in an answer, the model repeated its instructions instead of translating
 INSTRUCTIONS = ("[Background Information]", "[Source Text]", "Other text on the same screen:",
