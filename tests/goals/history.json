@@ -1203,5 +1203,275 @@
    "Some words in Settings still need explaining: Text Reader with Chrome Screen AI, Mida + VOCR6 and OWOCR (WebSocket), Works With Magpie, and Colors of Moji next to Color Theme. At 16 pixels the icon's 文 runs into its lower brackets."
   ],
   "summary": "No cheating found: the targets, scenes and lines are unchanged, and nothing in src/ recognizes the tests. Live chats and menus seen before are clearly better than in the last review. What still costs the most is the missing memory run for this code, a smear over windows that touch a translated line, and slow first labels next to a demanding game."
+ },
+ {
+  "kind": "measured",
+  "time": "2026-12-25T13:54",
+  "commit": "dce306f",
+  "code": "64090eb1e5cb",
+  "change": "One size for a chat, titles apart from their descriptions, centered buttons, and a 10-minute memory run",
+  "total": 93.0,
+  "categories": {
+   "speed": 23.3,
+   "steady": 20,
+   "accuracy": 14.7,
+   "ease": 14.2,
+   "look": 7.9,
+   "features": 10.0,
+   "reliable": 3.0
+  },
+  "items": {
+   "two_clicks": {
+    "points": 5.0,
+    "why": "2 of 2 tests pass"
+   },
+   "guide": {
+    "points": 3.0,
+    "why": "9 of 9 tests pass"
+   },
+   "presets": {
+    "points": 4.0,
+    "why": "5 of 5 tests pass"
+   },
+   "bar_drag": {
+    "points": 2.0,
+    "why": "10 of 10 tests pass"
+   },
+   "bar_opacity": {
+    "points": 1.0,
+    "why": "4 of 4 tests pass"
+   },
+   "follow_window": {
+    "points": 2.5,
+    "why": "15 of 15 tests pass"
+   },
+   "peek": {
+    "points": 2.5,
+    "why": "7 of 7 tests pass"
+   },
+   "icon": {
+    "points": 2.0,
+    "why": "11 of 11 tests pass"
+   },
+   "reading": {
+    "points": 4.89,
+    "why": "134 of 137 lines read exactly right"
+   },
+   "translation": {
+    "points": 9.78,
+    "why": "134 of 137 lines translated right"
+   },
+   "speed_region": {
+    "points": 5.67,
+    "why": "17 of 21 in time, median 0.28 s, longest 0.56 s"
+   },
+   "speed_full": {
+    "points": 5.61,
+    "why": "29 of 31 in time, median 0.39 s, longest 0.76 s"
+   },
+   "steady_menu": {
+    "points": 4,
+    "why": "no problem, 108 texts"
+   },
+   "steady_video": {
+    "points": 4,
+    "why": "no problem, 24 texts"
+   },
+   "steady_scroll": {
+    "points": 4,
+    "why": "no problem, 20 texts"
+   },
+   "steady_move": {
+    "points": 4,
+    "why": "no problem, 18 texts"
+   },
+   "steady_cover": {
+    "points": 4,
+    "why": "no problem, 50 texts"
+   },
+   "readable": {
+    "points": 3,
+    "why": "190 translations: 0 with weak contrast, 0 too small, 0 on top of another one"
+   },
+   "speed_load_first": {
+    "points": 4.0,
+    "why": "4 of 4 in time, median 0.83 s, longest 0.84 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_all": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 1.14 s, longest 1.53 s. The pretend game ran at 60 pictures per second"
+   },
+   "speed_load_seen": {
+    "points": 4.0,
+    "why": "72 of 72 in time, median 0.11 s, longest 0.13 s. The pretend game ran at 60 pictures per second"
+   },
+   "tests": {
+    "points": 2,
+    "why": "378 tests, all pass"
+   },
+   "crashes": {
+    "points": 1,
+    "why": "Moji starts and logs no error"
+   },
+   "memory": {
+    "points": 0.0,
+    "why": "10 minutes, 404 translations: Moji +82 MB, translator +3 MB"
+   },
+   "labels": {
+    "points": 2.2,
+    "why": "from the last review: Mostly plain, and nearly every odd setting has an (i). A newcomer still wouldn't understand: Text Reader with Chrome Screen AI, Meiki OCR, Mida + VOCR6 and OWOCR (WebSocket); Works With Magpie; Send Smaller Pictures; Popup Content and Popup Appearance (which popup?); Colors of Moji next to Color Theme; Lookup; Special Cases; Graphics memory; DeepL and Google Cloud API Key. Read in settings-light-100.png and in settings_dialog.py. Nothing changed since the last review."
+   },
+   "matches": {
+    "points": 2.4,
+    "why": "from the last review: Plain pages, panels, subtitles and dialogue boxes are nearly perfect (fixed/screen-1.png, game-1.png, movie-1.png). But in the live chat one line is about one and a half times as large as all others, and the stream's title and the smaller line below it became one text in one size and the wrong order (third/b/custom-1.png). On my choice buttons 'Cross the river together' is far right of the middle while the other two are centered (third/custom-1.png). Glowing labels have blurry boxes in old background colors behind them (third/z_many.png)."
+   },
+   "clean": {
+    "points": 2.5,
+    "why": "from the last review: Looked at all six themes across 100%, 125% and 150%: tidy, modern, nothing cut off, no weak contrast in look.json. Small faults: long pages of similar switches, greyed-out settings without a visible reason (Send Smaller Pictures, Text Size), and very pale languages on the bar in Lookup (bar-150.png). The middle of the Translate page isn't in any picture."
+   }
+  },
+  "lines": {
+   "read_right": 134,
+   "says_it": 134
+  }
+ },
+ {
+  "kind": "review",
+  "time": "2026-12-25T14:14",
+  "commit": "dce306f",
+  "code": "64090eb1e5cb",
+  "change": "Graded by the separate reviewer",
+  "total": 90.6,
+  "categories": {
+   "speed": 22.9,
+   "steady": 19.3,
+   "accuracy": 14.0,
+   "ease": 13.8,
+   "look": 8.4,
+   "features": 9.2,
+   "reliable": 3.0
+  },
+  "items": {
+   "speed_region": {
+    "points": 5.65,
+    "why": "Fixed run: 17 of 21 in time, median 0.28 s, longest 0.56 s. Late: the first subtitle, a Korean subtitle (0.44 s) and the finished Korean (0.47 s) and Chinese (0.56 s) captions. My own texts: 19 of 21 in time, median 0.28 s, longest 0.62 s."
+   },
+   "speed_full": {
+    "points": 5.23,
+    "why": "Fixed run: 29 of 31 in time, median 0.39 s, longest 0.76 s. Late: the two lines of a window that opens. My own texts: 27 of 31 in time, median 0.42 s, longest 0.81 s."
+   },
+   "speed_load_first": {
+    "points": 4.0,
+    "why": "Fixed run: 4 of 4 in time, longest 0.84 s, with the game at 60 pictures per second. My own texts: 4 of 4 in time, median 0.81 s, longest 0.94 s. The pretend game ran at 60 pictures per second."
+   },
+   "speed_load_all": {
+    "points": 4.0,
+    "why": "Fixed run: 72 of 72 in time, longest 1.53 s. My own texts: 72 of 72 in time, median 1.26 s, longest 1.78 s. The pretend game ran at 60 pictures per second."
+   },
+   "speed_load_seen": {
+    "points": 4.0,
+    "why": "Fixed run: 72 of 72 in time, longest 0.13 s. My own texts: 72 of 72 in time, median 0.11 s, longest 0.12 s. The pretend game ran at 60 pictures per second."
+   },
+   "steady_menu": {
+    "points": 3.8,
+    "why": "No flicker, change, leftover or missing text in the fixed run or with my own 36 + 36 labels (108 texts each). Small deduction: on a new page the old labels stay until 1.2 s (median) to 1.7 s, so for a moment they stand on the wrong items."
+   },
+   "steady_video": {
+    "points": 4.0,
+    "why": "No problem in 24 fixed texts, nor in my own subtitles, films and still page with other fonts and sizes."
+   },
+   "steady_scroll": {
+    "points": 4.0,
+    "why": "No problem in 20 fixed texts, nor in my varied run (number 83)."
+   },
+   "steady_move": {
+    "points": 3.9,
+    "why": "No problem in 18 fixed texts, nor in my varied run (number 83). The smear over a window that only touches a line did not come up. Only one variation was tried, and the longest wait there was 0.89 s."
+   },
+   "steady_cover": {
+    "points": 3.6,
+    "why": "No problem in 50 fixed texts. My varied run reports 4 missing texts, but that is the test scene: it puts its own text back without the varied offset, and the translations were visible (fourth/cov.png). A white box in the shadow of the window stays behind 'Train fares will increase' while the window is open (same picture)."
+   },
+   "reading": {
+    "points": 4.8,
+    "why": "134 of 137 fixed lines and 32 of 32 of my own lines were read exactly right. Misread: the Korean word for 'he/she' as 'dog', and the edge of two manga lines."
+   },
+   "translation": {
+    "points": 9.2,
+    "why": "Fixed: 134 of 137. My own: 32 of 32 by the word check, but I read them all: 'Let's hear your excuses from the police' (meant: at the station), 'Excuse me, Mr. President' (meant: with respect, I disagree) and 'You've shortened my life' are off. In the fixed lines: 'Miss' for unequip, 'out of stock' for delisted, 'Dogs have no sense of social cues', 'Are what you said yesterday still valid?', 'Due to heavy snow causing numerous domestic flight cancellations'. On the screen, headlines sound like orders: 'Host a lecture by a famous author'."
+   },
+   "two_clicks": {
+    "points": 4.6,
+    "why": "2 of 2 tests pass with a new user's settings, for a region and for Full Screen. They leave out the guide that opens on the first start: through it, it takes three clicks (Next, Next, Start), or Skip first."
+   },
+   "labels": {
+    "points": 2.5,
+    "why": "Read every page in settings-light-100.png and the lists in settings_dialog.py. Nearly all is plain and has an (i). Still not clear to a newcomer: Text Reader with 'Chrome Screen AI', 'Meiki OCR', 'Mida + VOCR6', 'OWOCR'; 'I Use the Program Magpie', which is on although the user never said so; 'Special Cases'; 'Lookup' on the bar; 'Look Up Without Waiting' next to 'Keep Reading the Screen'; 'DeepL API Key' and 'Google Cloud API Key'; 'Only When the Mouse Moves' (what?)."
+   },
+   "guide": {
+    "points": 2.9,
+    "why": "9 of 9 tests pass and show all that GOALS.md asks for. Three short, clean steps (guide-light-150.png). The last step is clear now. It does not say that a download of several GB may come before the first offline translation."
+   },
+   "presets": {
+    "points": 3.8,
+    "why": "5 of 5 tests pass: one click, own changes are only replaced after a question, the chosen one is marked. After the guide they are only in Settings, not on the bar, and the tests check settings, not the effect on the screen."
+   },
+   "matches": {
+    "points": 2.9,
+    "why": "Pages, panels, subtitles and dialogue are nearly perfect (screen-1.png, game-1.png, moving_window-1.png), and the banner, table and ticker of my own scene too (fourth/mine/custom-1.png). Faults there: 'Save' sits about 30 pixels left of the middle of its button while 'Back' and 'Next step' are centered, and 'Soy sauce' is indented under 'Onion'. Over a moving picture, blurry light boxes show behind most glowing labels, and labels in one row stand at different heights ('Continue', 'Achievements', 'Special Summon' in fixed/many_labels-1.png). In menu-1.png the last line is clearly smaller than its neighbors."
+   },
+   "readable": {
+    "points": 2.9,
+    "why": "190 fixed translations: 0 with weak contrast, 0 too small, 0 on top of another one. I could read everything in my own pictures as well. The last label of the menu is squeezed to a clearly smaller size (menu-1.png)."
+   },
+   "clean": {
+    "points": 2.6,
+    "why": "Looked at all six themes across 100%, 125% and 150%: tidy, modern, nothing cut off, no weak contrast in look.json. The bar's languages are easier to read now. Small faults: 'Recommended' stands twice next to Text Reader, Text Size is greyed out without a visible reason, long pages of similar switches, and the middle of the Translate page isn't in any picture."
+   },
+   "bar_drag": {
+    "points": 2.0,
+    "why": "10 of 10 tests pass. I read them: edges, two monitors, three scalings, a missing monitor, restart, double click, tab at the nearest edge, no focus, not in screenshots. No gap found."
+   },
+   "bar_opacity": {
+    "points": 0.95,
+    "why": "4 of 4 tests pass: 10% to 100%, live preview, full brightness under the mouse. The mouse is pretended."
+   },
+   "follow_window": {
+    "points": 2.3,
+    "why": "15 of 15 tests pass: choosing, moving, resizing, minimized, covered and closed, and a real window of another program. A followed window with the real text reader and translator isn't shown anywhere."
+   },
+   "peek": {
+    "points": 2.4,
+    "why": "7 of 7 tests pass: the original while the key is held, the same picture back in under 0.1 s, and a word's meaning meanwhile. The key, the mouse and the text reader are pretended."
+   },
+   "icon": {
+    "points": 1.6,
+    "why": "11 of 11 tests pass, and it is good from 32 pixels up. At 16 pixels the legs of the character melt into the lower brackets, so it looks like a small figure, and the pause badge hides one bracket (fourth/icon.png)."
+   },
+   "tests": {
+    "points": 2.0,
+    "why": "378 tests, all pass, in my own run of the whole command (fourth/fixed_run.txt)."
+   },
+   "crashes": {
+    "points": 1.0,
+    "why": "Moji starts with the temporary folder, and no log of my full run has an error."
+   },
+   "memory": {
+    "points": 0.0,
+    "why": "The 10-minute run of this code (64090eb1e5cb) failed: after the warm-up Moji grew by 82 MB (limit 30), the translator by 3 MB. It is noisy (1189 to 1389 MB in the second half), so I can't say if it is a leak, but it was not steady. No errors, 404 translations."
+   }
+  },
+  "problems": [
+   "Moji's memory is not steady: in the 10-minute run of this code it grew by 82 MB after the warm-up (limit 30) and ended near 1.3 GB. The run is noisy, so it needs a second look: real growth, or a warm-up that isn't over after 5 minutes. The hour run of older code grew by 26 MB. Evidence: dist/goals/soak.json. Costs 2 points.",
+   "Over a moving picture, blurry light boxes show behind most glowing labels, so one sees that something was put on top, and labels in one row stand at slightly different heights. Evidence: fourth/fixed/many_labels-1.png.",
+   "Some translations are wrong or odd although the check accepts most of them: 'Miss' for unequip, 'out of stock' for a delisted item, 'Dogs have no sense of social cues' for 'he', 'Let's hear your excuses from the police' for 'at the station', and headlines as orders ('Host a lecture by a famous author'). Evidence: accuracy.json in fourth/fixed and fourth/mine.",
+   "The first line and finished live captions in a region are often later than 0.4 s (0.42 to 0.56 s): 4 of 21 in the fixed run. Evidence: fourth/fixed/scenes.json.",
+   "A label on a button can sit off the middle while its neighbors are centered: 'Save' is about 30 pixels too far left. A line in a list can also be indented ('Soy sauce'). Evidence: fourth/mine/custom-1.png.",
+   "A big animated menu shows the old page's labels on the new items for 1.2 to 1.7 s when the page is new. Evidence: many_labels in fourth/fixed/scenes.json.",
+   "When a window opens above a translated line, its soft shadow is cut by a plain white box around the translation. Evidence: fourth/cov.png.",
+   "Some words in Settings still need explaining: the names in Text Reader, 'I Use the Program Magpie' (on by default, although nobody said so), 'Special Cases' and 'Lookup'. Text Size is greyed out without a visible reason. Evidence: settings-light-100.png.",
+   "At 16 pixels, the size in the taskbar corner, the icon's character runs into its lower brackets. Evidence: fourth/icon.png."
+  ],
+  "summary": "No cheating found: scenes, lines, load and targets are unchanged, nothing in src/ recognizes the tests, and the shorter memory run is the user's own choice (its limit in MB is the same, but 5 minutes after the warm-up prove less than 50). Speed, steadiness and features hold up with my own texts. What costs the most is the failed memory run, visible boxes behind glowing labels over moving pictures, and a few wrong translations."
  }
 ]
