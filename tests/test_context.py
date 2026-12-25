@@ -57,7 +57,7 @@ class TestWorker(unittest.TestCase):
 
     def test_nearest_text_comes_first(self):
         found = [("遠い", 0.8, 0.9, 0.1, 0.05), ("近い", 0.1, 0.2, 0.1, 0.05), ("やめる", 0.1, 0.1, 0.1, 0.05)]
-        self.worker._note_nearby([block("やめる")], found)
+        self.worker._note_nearby([("やめる", 0.0, 0.0, 0.1, 0.05)], found)
         self.assertEqual(self.worker.nearby["やめる"], ["近い", "遠い"])
 
     def test_remembers_dialogue_but_not_errors_or_whole_screens(self):

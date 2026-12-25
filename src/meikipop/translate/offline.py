@@ -87,6 +87,9 @@ BALANCED_MEMORY = 9.5 * 1024 ** 3   # graphics memory that fits Balanced, the de
 SPARE_SPACE = 1024 ** 3  # must stay free on the disk after the download
 PARALLEL = 24           # text blocks translated at the same time. They share the same memory, so this costs nothing extra
 ROOM = 8192             # tokens (parts of words) that all of them have together, with their contexts and answers
+FIRST_LABELS = 3        # of a menu, which get a head start next to a demanding game
+HEAD_START = 0.05       # seconds
+HELD_UP = 0.4           # seconds for the tiny task in wake(). Longer than this: a game needs the graphics card too
 WARM_UP = ("設定", "装備を強化する", "新しい季節の戦いが始まりました", "はい")
 START_TIMEOUT = 120     # seconds for the model to load
 IDLE_SECONDS = 180      # close the engine this long after translate mode was turned off or Moji was paused
@@ -226,6 +229,7 @@ class OfflineTranslator:
         self._translated_at = 0.0
         self._last_used = self._worked = 0.0  # when it was needed, and when it really had something to do
         self._short_ones = deque(maxlen=SLOW_TIMES)  # seconds that the latest short texts took
+        self.held_up = False  # whether a game keeps the graphics card busy
         self._cancel = threading.Event()  # stops a download or start that is under way
         self._blocked = False    # True while the files are being removed
         self._http = requests.Session()
@@ -472,7 +476,9 @@ class OfflineTranslator:
                "-c", str(ROOM), "--parallel", str(PARALLEL), "--kv-unified", "--jinja", "--no-ui",
                # Every text starts with the same instructions, which are kept and not read again. Without more copies than
                # that, its memory doesn't grow
-               "--swa-full", "--cache-ram", "0", "--ctx-checkpoints", "0"] + extra
+               "--swa-full", "--cache-ram", "0", "--ctx-checkpoints", "0",
+               # In portions, so that the first labels of a menu are done before the last ones have been read
+               "-b", "512"] + extra
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         with open(os.path.join(BASE_DIR, "engine.log"), "w", encoding="utf-8") as log:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
@@ -519,9 +525,11 @@ class OfflineTranslator:
             self._worked, url = now, self._url
 
         def work():
+            began = time.perf_counter()
             try:
                 self._http.post(url + "/v1/chat/completions", timeout=10, json={
                     "temperature": 0, "max_tokens": 12, "ignore_eos": True, **build_request("gemma", "あ", "English")})
+                self.held_up = time.perf_counter() - began > HELD_UP
             except requests.RequestException:
                 pass  # it was closed meanwhile
         threading.Thread(target=work, daemon=True, name="OfflineWake").start()
@@ -578,7 +586,7 @@ class OfflineTranslator:
     @contextlib.contextmanager
     def _space(self, text, context):
         """Wait until there is room for this text: a page of long paragraphs would need too much at the same time."""
-        needs = min(ROOM, round(150 + 1.5 * len(context) + 4 * len(text)))
+        needs = min(ROOM, round(100 + len(context) + 4 * len(text)))
         with self._room:
             self._room.wait_for(lambda: self._taken + needs <= 0.9 * ROOM or not self._taken, 90)
             self._taken += needs
@@ -624,7 +632,17 @@ class OfflineTranslator:
             self._busy += 1
         try:
             with ThreadPoolExecutor(min(PARALLEL, max(1, len(texts)))) as pool:
-                return list(pool.map(one, texts, contexts))
+                if len(texts) <= 2 * FIRST_LABELS or not self.held_up:
+                    return list(pool.map(one, texts, contexts))
+                # A menu next to a game. The shortest labels go first, so something is there soon. Then the longest, which take the most time
+                order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+                order = order[:FIRST_LABELS] + order[FIRST_LABELS:][::-1]
+                answers = {}
+                for n, i in enumerate(order):
+                    if n == FIRST_LABELS:
+                        time.sleep(HEAD_START)
+                    answers[i] = pool.submit(one, texts[i], contexts[i])
+                return [answers[i].result() for i in range(len(texts))]
         finally:
             with self._lock:
                 self._busy -= 1

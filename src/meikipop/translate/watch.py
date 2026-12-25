@@ -18,6 +18,7 @@ PARTLY = "partly"      # a few characters changed and nothing around them did, f
 GONE = "gone"          # covered, moved or replaced
 
 NOTICEABLE = 16        # color difference (0-255) that counts as a change
+FAINT = 40              # a smooth change up to here is light that shines through, such as a film behind a game's dialogue box
 LETTER_CHANGE = 40     # letters may differ this much, because video compression and soft edges are never exact
 SLIP = 0.08         # share of a character that may differ while it still counts as exactly the same
 STEP = 3               # text may wobble by this many pixels without counting as moved
@@ -62,16 +63,19 @@ def area_changed(before, now) -> bool:
 
 
 def _is_shadow(before, now, changed) -> bool:
-    """Whether all that changed is the soft shadow of a window nearby: a little darker or brighter, and without any edge."""
+    """Whether nothing lies on top: all that changed is the soft shadow of a window nearby, or something moving that
+    shines through faintly. Neither has an edge, but whatever is on top does."""
     a, b = before.astype(np.int16), now.astype(np.int16)
+    # The edge of a window is a whole row or column, unlike the letters, which get darker too
+    d = (b - a).max(axis=2)
+    if max(np.abs(np.diff(d, axis=0)).mean(axis=1).max(initial=0), np.abs(np.diff(d, axis=1)).mean(axis=0).max(initial=0)) > NOTICEABLE / 2:
+        return False
+    if np.percentile(difference(before, now)[changed], 98) <= FAINT:
+        return True
     light, dark = np.maximum(a.max(axis=2), 1), np.maximum(b.max(axis=2), 1)
     share = dark / light
     same_color = np.abs(b - a * share[..., None]).max(axis=2) <= NOTICEABLE
-    if (same_color & (share > 0.6) & (share < 1.7))[changed].mean() < 0.98:
-        return False
-    # The edge of a window is a whole row or column, unlike the letters, which get darker too
-    d = (b - a).max(axis=2)
-    return max(np.abs(np.diff(d, axis=0)).mean(axis=1).max(initial=0), np.abs(np.diff(d, axis=1)).mean(axis=0).max(initial=0)) <= NOTICEABLE / 2
+    return bool((same_color & (share > 0.6) & (share < 1.7))[changed].mean() >= 0.98)
 
 
 def changed_areas(before, now, at) -> tuple:
@@ -138,6 +142,7 @@ class Watched:
         self.last = self.first
         self.sway = 0, 0        # how far the letters are from there now, if they only move a little
         self.recolored = False  # whether the letters have another color now than when they were read
+        self.strokes_before = None, 0  # see is_complete
         shape = self.first.shape[:2]
         self.cells = np.zeros(shape, np.int32)     # 0 is around the text
         count = 0
@@ -287,7 +292,9 @@ class Watched:
             part[self.cells > 0] = 0
             return np.count_nonzero(near & ~cv2.morphologyEx(near, cv2.MORPH_OPEN, np.ones((k, k), np.uint8)))
         usual = self.letter_count[1:].sum() / max((self.letter_count[1:] >= 4).sum(), 1)
-        return strokes(now) - strokes(before) < 0.15 * usual
+        if self.strokes_before[0] is not before:  # asked again and again for a menu that may come back
+            self.strokes_before = before, strokes(before)
+        return strokes(now) - self.strokes_before[1] < 0.15 * usual
 
     def _wrong(self, now):
         """Which cells no longer show the same characters."""

@@ -1134,6 +1134,14 @@ class TestWatched(unittest.TestCase):
         shadow = (before * np.linspace(0.7, 1, 60)[:, None, None]).astype(np.uint8)
         self.assertEqual(watch.changed_areas(before, shadow, (0, 0, 400, 60)), ())
         self.assertEqual(watch.changed_areas(shadow, before, (0, 0, 400, 60)), ())
+        # A film that shines through a dark dialogue box a little
+        box = np.full_like(before, 18)
+        film = box.copy()
+        film[..., 2] += np.linspace(0, 30, 400).astype(np.uint8)
+        self.assertEqual(watch.changed_areas(box, film, (0, 0, 400, 60)), ())
+        # A tooltip of nearly the same color has an edge
+        film[10:50, 100:300] = 45
+        self.assertTrue(watch.changed_areas(box, film, (0, 0, 400, 60)))
         window = before.copy()
         window[:30] = 200  # a gray one, with an edge
         self.assertTrue(watch.changed_areas(before, window, (0, 0, 400, 60)))
