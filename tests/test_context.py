@@ -103,6 +103,11 @@ class TestRepeatedInstructions(unittest.TestCase):
         result, sent = self.ask("[Breaking] News")
         self.assertEqual((result, len(sent)), ("[Breaking] News", 1))
 
+    def test_a_word_that_the_model_broke_off(self):
+        self.assertEqual(self.ask("Une")[0], "Unequip")
+        self.assertEqual(self.ask("Unequip all")[0], "Unequip all")
+        self.assertEqual(self.ask("Unexplored")[0], "Unexplored")
+
 
 if __name__ == "__main__":
     unittest.main()

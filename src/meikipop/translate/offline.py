@@ -105,9 +105,11 @@ PROMPT = ("Translate the following text into {target}. Note that you should only
 # Tencent's own wording for translating with context
 PROMPT_WITH_CONTEXT = ("[Background Information]\n{context}\n\nPlease translate the following text into {target}, "
                        "taking the provided background information into consideration.\n\n[Source Text]\n{text}")
-GEMMA_SYSTEM = ("You translate text from a screen (a video game, visual novel, show or website) into natural {target}. "
+GEMMA_SYSTEM = ("You translate text from a screen (a video game's menus and dialogue, a visual novel, a show or a website) into natural {target}. "
                 "The context only helps you understand the text: never translate or repeat it. Reply with the "
-                "{target} translation of what is inside <text>, and nothing else.")
+                "{target} translation of what is inside <text>, and nothing else. Short texts are usually menu items and buttons: "
+                "use the usual wording of games and apps in {target}, not a literal one.")
+PROMPTS_VERSION = 2     # raise it when the prompts change, so translations that were saved with the old ones aren't used anymore
 # If one of these is in an answer, the model repeated its instructions instead of translating
 INSTRUCTIONS = ("[Background Information]", "[Source Text]", "Other text on the same screen:",
                 "Previous lines and their translations:", "Please translate the following text")
@@ -612,7 +614,10 @@ class OfflineTranslator:
         if len(text) <= 20:
             self._short_ones.append(time.perf_counter() - began)
         # Models sometimes repeat the markers around the text, mostly when it's a single letter
-        return re.sub(r"</?text>|^\s*\[Source Text\]", "", r.json()["choices"][0]["message"]["content"] or "").strip()
+        answer = re.sub(r"</?text>|^\s*\[Source Text\]", "", r.json()["choices"][0]["message"]["content"] or "").strip()
+        if target_name == "English":  # the Gemma models often stop in the middle of this word
+            answer = re.sub(r"^Une\b", "Unequip", answer)
+        return answer
 
     def translate_many(self, texts, target_name, contexts=None, on_ready=None):
         """One request per text block, so blocks can never get mixed up. `contexts` has one text per block

@@ -35,7 +35,7 @@ from meikipop.gui.ui_theme import display_name
 from meikipop.ocr.interface import BoundingBox, Paragraph
 from meikipop.ocr.ocr import DEFAULT_PROVIDER
 from meikipop.translate import look as looks, watch
-from meikipop.translate.offline import PARALLEL, describe_context, detect_language, offline_translator
+from meikipop.translate.offline import PARALLEL, PROMPTS_VERSION, describe_context, detect_language, offline_translator
 from meikipop.translate.remembered import remembered_translations
 from meikipop.utils import followed_window as windows_module
 from meikipop.utils.followed_window import followed_window
@@ -1826,7 +1826,7 @@ class TranslateWorker(threading.Thread):
         now = time.perf_counter()
         if self.engine_known[0] != config.offline_quality or now - self.engine_known[1] > 1:  # it looks at files
             self.engine_known = config.offline_quality, now, offline_translator.usable_level()
-        return f"{engine}: {self.engine_known[2]}"
+        return f"{engine}: {self.engine_known[2]}, {PROMPTS_VERSION}"
 
     def _key(self, text):
         return self._engine_id(), config.translate_source_lang, config.translate_target_lang, text
