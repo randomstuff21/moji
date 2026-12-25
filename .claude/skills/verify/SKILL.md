@@ -9,7 +9,7 @@ Shows changing Japanese text in a test window, runs Moji's real screenshots, OCR
 
 ## Before you run it
 
-- Tell the user first: a test window opens on their second screen (or the only one) for about 5 minutes, and fills that screen in the last two scenes. It stays on top but takes no focus. They can keep working on another screen, as long as nothing covers it, not even a taskbar preview.
+- Tell the user first: a test window opens on their second screen (or the only one) for about 6 minutes, and fills that screen in some scenes. It stays on top but takes no focus. They can keep working on another screen, as long as nothing covers it, not even a taskbar preview.
 - It never uses the real mouse, the keyboard or the real settings. It is Windows only and needs Chrome Screen AI in `~/.config/screen_ai`.
 - Run only one at a time: two would cover each other. Other heavy work at the same time makes the delays wrong.
 
@@ -18,11 +18,12 @@ Shows changing Japanese text in a test window, runs Moji's real screenshots, OCR
 From the repo root:
 
 ```bash
-venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check                      # all scenes, about 5 minutes
+venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check                      # all scenes, about 6 minutes
 venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check captions still       # only these, 10 to 40 s each
 venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check game --runs 5        # for something that happens only sometimes
 venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check --translator balanced  # the real offline translator
 venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check --style solid        # the Solid Box style
+venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check subtitles --vary 5  # other fonts, sizes and places. Any number
 ```
 
 - While fixing something, run only the scene that shows it. Before saying it is done, run all scenes once.
@@ -40,7 +41,11 @@ venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check --style solid    
 | `korean`, `chinese` | a page, subtitles over a video, and a window on top |
 | `korean_captions`, `chinese_captions` | subtitles over a film, then a caption that grows word by word |
 | `screen` | whole-screen translation: a page with a video, another window that cuts through a line, a new page |
-| `menu` | a full-screen game menu: 18 labels over moving pictures, another page, and back |
+| `menu` | whole screen: a game menu with 18 labels over moving pictures, another page, and both again |
+| `movie` | whole screen: subtitles in three languages over a film, then a dialogue box |
+| `many_labels` | whole screen: 36 labels that glow and sway, with sparks and a moving highlight |
+| `scrolling` | a page that is scrolled smoothly |
+| `moving_window` | a window with text that is dragged over a page |
 
 Add `--steps` to see how long each step takes, from waiting for a reading to drawing. Texts whose translation is already known skip some steps, so measure `menu` with one run at a time.
 
@@ -66,6 +71,10 @@ Add `--steps` to see how long each step takes, from waiting for a reading to dra
 - It records what Moji draws, not the light from the monitor. A flash that comes from Windows or the graphics driver can only be judged by eye.
 - Real games in exclusive fullscreen, vertical text, online translators, and the separate text box below a region are not covered. Say so if the change is about one of those.
 - The pretend translator says nothing about the quality of translations.
+
+## Other texts and scenes
+
+`--texts my.json` replaces lists of texts in `stage.py`, for example `{"SUBTITLES": ["..."]}`. `--scene-file my.py custom` plays a scene of your own: a function `scene(stage)` like the methods in `stage.py`, plus `FULL_SCREEN = True` or `False` and `LANGUAGE = "ja"`. `--save name.json` keeps the results under another name.
 
 ## Changing it
 

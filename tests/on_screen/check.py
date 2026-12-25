@@ -34,6 +34,7 @@ from pathlib import Path
 if __name__ == "__main__":
     os.environ["QT_QPA_PLATFORM"] = "windows"  # the overlay is really shown
 
+import cv2
 import numpy as np
 from PIL import Image
 from PyQt6.QtCore import QEventLoop, Qt, QTimer
@@ -63,7 +64,12 @@ SCENES = {
     "chinese_captions": ("Chinese subtitles and a growing caption", Limits(1.0, 0.3)),
     "screen": ("whole-screen translation of a page with a video", Limits(2.0, 0.3)),
     "menu": ("a full-screen game menu with moving pictures behind it", Limits(2.0, 0.3)),
+    "movie": ("full-screen subtitles in three languages, and a dialogue box", Limits(2.0, 0.3)),
+    "many_labels": ("a full-screen menu with 36 labels that glow and sway", Limits(2.0, 0.3)),
+    "scrolling": ("a page that is scrolled smoothly", Limits(2.0, 0.3)),
+    "moving_window": ("a window with text that is dragged over a page", Limits(2.0, 0.3)),
 }
+OWN = {"custom": ("the scene from --scene-file", Limits(2.0, 0.3))}
 STEPS = ("waits for a reading", "reading", "confirming", "waits to be sent", "in the queue", "translator", "drawing")
 OUTPUT = Path(__file__).parents[2] / "dist" / "verify"
 TOO_BUSY = 150      # a pause of this many milliseconds makes the numbers unfair
@@ -384,7 +390,7 @@ class Check:
         ready = self.wait_for("area")
         area, windows = ready["area"], set(ready["windows"])
         config.translate_region = ",".join(str(area[k]) for k in ("left", "top", "width", "height"))
-        config.translate_area = self.number_of(area) if scene in ("screen", "menu") else "region"
+        config.translate_area = self.number_of(area) if ready["full_screen"] else "region"
         config.translate_source_lang = ready["language"]
         config.translate_enabled = True
         self.controller._after_change()
@@ -484,6 +490,41 @@ def save_picture(drawn, name):
     Image.fromarray(both[..., ::-1]).save(OUTPUT / name)
 
 
+def _brightness(color):
+    """Relative luminance (0-1) as the accessibility rules for web pages define it."""
+    c = np.asarray(color, float) / 255
+    c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return float(c @ [0.2126, 0.7152, 0.0722])
+
+
+def readable(drawn):
+    """Every translation that was shown: (translation, contrast with what touches its letters, font size, whether another one
+    lies on it). 4.5 is the contrast that the accessibility rules ask for."""
+    found = {}
+    for d in drawn:
+        if d.picture is None or d.screen is None or d.screen.shape != d.picture.shape:
+            continue
+        for i, item in enumerate(d.items):
+            if not item.color or (item.translated, item.place) in found:
+                continue
+            x0, y0, x1, y1 = (max(0, round(v)) for v in item.place)
+            over, under = d.picture[y0:y1, x0:x1].astype(np.float32), d.screen[y0:y1, x0:x1, :3]
+            if not over.size:
+                continue
+            seen = (over[..., :3] + under * (1 - over[..., 3:] / 255))[..., ::-1]
+            color = np.array(item.color[:3], float)
+            away = np.abs(seen - color).max(axis=2)
+            reach = 2 * max(2, round(item.size * 0.1)) + 1  # what touches the letters: their outline, or what is behind them
+            touches = cv2.dilate((away < 30).astype(np.uint8), np.ones((reach, reach), np.uint8)) > 0
+            behind = seen[touches & (away > 60)]
+            back = np.median(behind, axis=0) if len(behind) else color
+            a, b = sorted((_brightness(color), _brightness(back)))
+            lies_on = any(j != i and min(o.place[2], x1) - max(o.place[0], x0) > 4 and
+                          min(o.place[3], y1) - max(o.place[1], y0) > 0.3 * (y1 - y0) for j, o in enumerate(d.items))
+            found[item.translated, item.place] = (item.translated, round((b + 0.05) / (a + 0.05), 1), item.size, lies_on)
+    return list(found.values())
+
+
 def report(name, run, result, problems, notes, trusted):
     verdict = "PASS" if passed(result) else "FAIL"
     if not trusted:
@@ -499,13 +540,17 @@ def report(name, run, result, problems, notes, trusted):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scenes", nargs="*", metavar="scene", help=", ".join(SCENES))
+    parser.add_argument("--texts", help="a JSON file with other texts, see _use_other_texts in stage.py")
+    parser.add_argument("--vary", type=int, default=0, metavar="N", help="other fonts, sizes, places and film (any number)")
+    parser.add_argument("--scene-file", help="a Python file with a scene of your own, played as the scene 'custom'")
+    parser.add_argument("--save", default="results.json", help="the name of the file with the results")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--screen", type=int, default=0)
     parser.add_argument("--translator", default="pretend", choices=["pretend", *offline.MODELS])
     parser.add_argument("--steps", action="store_true", help="also show how long each step takes")
     parser.add_argument("--style", default="blend", choices=["blend", "solid"])
     args = parser.parse_args()
-    if unknown := [s for s in args.scenes if s not in SCENES]:
+    if unknown := [s for s in args.scenes if s not in {**SCENES, **OWN}]:
         parser.error(f"unknown scene {unknown[0]}. Choose from: {', '.join(SCENES)}")
     if sys.platform != "win32":
         sys.exit("This check only works on Windows.")
@@ -519,9 +564,15 @@ def main():
             translate_target_lang="en", ocr_provider=screenai.ScreenAiOcr.NAME, always_show_mode_label=False).items():
         setattr(config, name, value)
 
+    if "custom" in args.scenes and not args.scene_file:
+        parser.error("the scene 'custom' needs --scene-file")
+    os.environ["MOJI_STAGE_OPTIONS"] = json.dumps(dict(
+        texts=args.texts and os.path.abspath(args.texts), vary=args.vary, scene=args.scene_file and os.path.abspath(args.scene_file)))
+
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    for old in OUTPUT.glob("*.png"):
-        old.unlink()
+    for scene in args.scenes or SCENES:  # the pictures of the last time
+        for old in (*OUTPUT.glob(f"{scene}-[0-9]*.png"), OUTPUT / args.save):
+            old.unlink(missing_ok=True)
     keep_own_output()  # as Moji does: some OCR engines cut off the output while they read
     check, results = Check(args.screen, args.translator), []
     print(f"translator: {args.translator}, style: {args.style}. Times in seconds: median/longest.\n"
@@ -534,7 +585,7 @@ def main():
                     truth, drawn, end, notes = check.play(scene)
                     if not notes["disturbed"] and notes["slowest_ms"] <= TOO_BUSY:
                         break
-                limits = SCENES[scene][1]
+                limits = {**SCENES, **OWN}[scene][1]
                 problems, appear, vanish = measure(truth, drawn, end)
                 result = summary(problems, appear, vanish, limits)
                 start = truth[0][0] if truth else end
@@ -553,19 +604,23 @@ def main():
                     near = [d for d in drawn if p.t - 0.3 <= d.t <= p.t + p.seconds + 0.05 and d.picture is not None][-4:]
                     for m, d in enumerate(near):
                         save_picture(d, f"{scene}-{run}-problem{n + 1}-{m + 1}.png")
-                save_picture(next((d for d in reversed(drawn) if len(d.items) == max(len(x.items) for x in drawn)), None),
-                             f"{scene}-{run}.png")
+                fullest = next((d for d in reversed(drawn) if len(d.items) == max(len(x.items) for x in drawn)), None)
+                save_picture(fullest, f"{scene}-{run}.png")
                 report(scene, run, result, told, doubts, not doubts)
                 steps = check.timer.steps(truth, appear)
                 if args.steps:
                     report_steps(steps)
                 results.append(dict(scene=scene, run=run, **result, steps=steps, problems=told, doubts=doubts,
+                                    delays=[(text, round(d.since - start, 3), round(s, 3), what)
+                                            for d in appear for text, s, what in [d]],
+                                    found=[(p.kind, round(p.t - start, 3), round(p.seconds, 3), p.text) for p in problems],
+                                    readable=readable(drawn),
                                     screen_difference=notes["photo"], slowest_ms=notes["slowest_ms"]))
-    finally:
+    finally:  # what was measured is saved even if a scene broke off
+        good = bool(results) and all(passed(r) and not r["doubts"] for r in results)
+        (OUTPUT / args.save).write_text(json.dumps(
+            dict(translator=args.translator, style=args.style, passed=good, results=results), ensure_ascii=False, indent=1), encoding="utf-8")
         check.close()
-    good = all(passed(r) and not r["doubts"] for r in results)
-    (OUTPUT / "results.json").write_text(json.dumps(
-        dict(translator=args.translator, style=args.style, passed=good, results=results), ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"\n{'PASS' if good else 'FAIL'}. Details and pictures: {OUTPUT}")
     return 0 if good else 1
 

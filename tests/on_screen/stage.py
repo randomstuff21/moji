@@ -5,12 +5,14 @@ check.py tells it which scene to play. It answers with lines of JSON: what can b
 and since when. That is the truth which check.py compares Moji's translations with."""
 import tests  # first: a temporary settings folder, and hands off the mouse
 
+import importlib.util
 import json
 import os
 import sys
 import threading
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "windows"  # these windows are meant to be seen
 
@@ -51,6 +53,21 @@ MENU_PAGES = [["対戦を始める", "練習場に入る", "仲間を招待す�
               ["画面の明るさ", "音楽の音量", "効果音の大きさ", "言葉の設定", "字幕を表示する", "操作方法の変更", "照準の感度",
                "振動を止める", "画質を上げる", "影の品質", "垂直同期を使う", "通信の状態", "初期設定に戻す", "変更を保存する",
                "色の見え方を調整できます", "音声の会話を無効にします", "変更は再起動の後に反映されます", "敵の輪郭の色を選べます"]]
+# Two larger menus, 36 labels each
+MANY_LABELS = [["開始", "続きから", "冒険の書", "仲間", "装備", "道具", "魔法", "技能", "地図", "図鑑", "実績", "設定",
+                "武器を強化する", "防具を合成する", "素材を売却する", "宝石を装着する", "料理を作る", "薬を調合する",
+                "宿屋に泊まる", "酒場で情報を集める", "依頼を受ける", "船を呼び出す", "馬を預ける", "家を飾る",
+                "毎日の贈り物", "特別な召喚", "限定の商品", "同盟に参加", "決闘を申し込む", "順位を確認", "手紙を読む", "写真を撮る",
+                "言語を選ぶ", "音量を調整", "記録を保存", "終了する"],
+               ["攻撃力", "防御力", "素早さ", "体力", "魔力", "幸運", "会心率", "命中率", "回避率", "耐久度", "重量", "価格",
+                "炎の属性を付与", "氷の属性を付与", "雷の属性を付与", "毒を無効にする", "眠りを防ぐ", "麻痺を防ぐ",
+                "経験値が増える", "獲得金額が増える", "宝箱を見つける", "敵に気づかれない", "水中で呼吸する", "落下の衝撃を減らす",
+                "剣を装備中", "盾を装備中", "鎧を外す", "兜を外す", "指輪を交換", "首飾りを交換", "お気に入り", "並べ替える",
+                "まとめて売る", "詳細を見る", "比較する", "前の画面に戻る"]]
+FILM = ["この橋を渡れば国境だ", "追手はもう近くまで来ている", "荷物は捨てて走りなさい", "お前は先に行ってくれ",
+        "这里的风景真美", "我们终于见面了", "이제 그만 집에 가자", "비밀을 꼭 지켜 줘"]
+DIALOGUE = ["旅の人、少し休んでいきなさい", "この村の井戸は枯れてしまった", "山の上の竜を倒してくれないか", "報酬は村の宝の剣だ"]
+FULL_SCREEN = ("screen", "menu", "movie", "many_labels")
 TALK = ["北の森には魔物が出るらしい", "気をつけて行くんだぞ", "王様がお前を呼んでいる"]
 
 
@@ -68,6 +85,44 @@ class Text:
     plain: bool = True     # nothing moves behind it, so its translation must stay the same to the pixel
     covered: bool = False
     font: str = "Yu Gothic UI"
+    glow: bool = False     # a light around it that pulses, and it sways a little
+
+
+# ---- other texts and scenes, so that nobody can tune Moji to the ones above (see tests/goals) ----
+
+OPTIONS = json.loads(os.environ.get("MOJI_STAGE_OPTIONS", "{}"))
+FONTS = ["Yu Gothic UI", "Yu Gothic", "MS Gothic", "Microsoft YaHei UI"]
+
+
+def _use_other_texts(path):
+    """A JSON file such as {"SUBTITLES": [...], "MENU_PAGES": [[...], [...]]} replaces the lists above."""
+    for name, value in json.loads(Path(path).read_text(encoding="utf-8")).items():
+        old = globals().get(name)
+        if not name.isupper() or type(old) is not type(value):
+            raise SystemExit(f"{path}: there is no list of texts named {name}")
+        if isinstance(value, dict):
+            globals()[name] = {**old, **value}
+        else:
+            if name in ("MENU_PAGES", "MANY_LABELS") and [len(x) for x in value] != [len(x) for x in old]:
+                raise SystemExit(f"{path}: {name} needs {[len(x) for x in old]} texts")
+            globals()[name] = value + old[len(value):]  # some scenes need as many as there were
+
+
+if OPTIONS.get("texts"):
+    _use_other_texts(OPTIONS["texts"])
+
+
+def varied(t, key):
+    """The same scene, but with another font and size, a little elsewhere. Lines in one place look alike."""
+    if not OPTIONS.get("vary"):
+        return t
+    random = np.random.default_rng([OPTIONS["vary"], sum(map(ord, t.slot or "text"))])
+    font = FONTS[random.integers(len(FONTS))] if t.font == "Yu Gothic UI" else t.font
+    if t.slot.startswith("label"):  # one menu has one font
+        random = np.random.default_rng(OPTIONS["vary"])
+        font = FONTS[random.integers(len(FONTS))]
+    return replace(t, font=font, px=round(t.px * random.uniform(0.85, 1.12)), y=t.y + float(random.uniform(-8, 8)),
+                   x=t.x + float(random.uniform(-15, 15)))
 
 
 def _path(t: Text):
@@ -98,6 +153,14 @@ class Page(QWidget):
             self.behind(p, time.perf_counter() - self.started)
         for t in self.texts.values():
             path = _path(t)
+            if t.glow:
+                now, turn = time.perf_counter() - self.started, sum(map(ord, t.text)) % 7
+                path.translate(1.6 * np.sin(now * 1.3 + turn), 1.2 * np.cos(now * 1.7 + turn))
+                light = 0.5 + 0.5 * np.sin(now * 2.4 + turn)
+                for width, alpha in ((14, 26), (9, 34), (5, 46)):
+                    p.setPen(QPen(QColor(120, 200, 255, round(alpha * light)), width, Qt.PenStyle.SolidLine,
+                                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                    p.drawPath(path)
             if t.outline:
                 p.setPen(QPen(QColor("black"), t.px / 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
                               Qt.PenJoinStyle.RoundJoin))
@@ -108,7 +171,7 @@ class Page(QWidget):
 
 def _film():
     """A picture that is larger than the window, so that the camera can move over it."""
-    random = np.random.default_rng(7)
+    random = np.random.default_rng(7 + OPTIONS.get("vary", 0))
     rough = random.integers(20, 235, (12, 20, 3), np.uint8)
     picture = cv2.add(cv2.resize(rough, (W * 2, H * 2), interpolation=cv2.INTER_CUBIC),
                       random.integers(0, 14, (H * 2, W * 2, 3), np.uint8))
@@ -132,7 +195,15 @@ class Stage(QObject):
         self.animation.setTimerType(Qt.TimerType.PreciseTimer)
         self.animation.timeout.connect(self.page.update)
         self.order.connect(self.obey)
-        self.script = None
+        self.script = self.own_scene = None
+        if OPTIONS.get("scene"):  # a file with scene(stage), written like the scenes below, and FULL_SCREEN = True or False
+            spec = importlib.util.spec_from_file_location("own_scene", OPTIONS["scene"])
+            self.own_scene = importlib.util.module_from_spec(spec)
+            sys.modules["tests.on_screen.stage"] = sys.modules[__name__]  # so it can import Text from here
+            spec.loader.exec_module(self.own_scene)
+
+    def fills_screen(self, scene):
+        return getattr(self.own_scene, "FULL_SCREEN", False) if scene == "custom" else scene in FULL_SCREEN
 
     # ---- telling check.py ----
 
@@ -145,18 +216,19 @@ class Stage(QObject):
         move = (widget or self.page).geometry().topLeft() - origin
         return [round((v + d) * ratio, 1) for v, d in zip(rect.getCoords(), (move.x(), move.y()) * 2)]
 
-    def truth(self):
-        """What can be read now. Call it right after the windows have been drawn."""
+    def truth(self, at=None):
+        """What can be read now. Call it right after the windows have been drawn, or say when that was."""
         texts = []
         for page in (self.page, self.over):
             for key, t in page.texts.items() if page.isVisible() else ():
                 rect = _path(t).boundingRect()
                 texts.append(dict(key=key, text=t.text, rect=self.physical(rect, page), slot=t.slot, growing=t.growing,
                                   plain=t.plain, covered=t.covered))
-        self.say(t=time.perf_counter(), texts=texts)
+        self.say(t=at or time.perf_counter(), texts=texts)
 
     def show_texts(self, **texts):
         """Add or change texts. None removes one."""
+        texts = {key: t and varied(t, key) for key, t in texts.items()}
         for key, t in texts.items():
             if t is None:
                 self.page.texts.pop(key, None)
@@ -174,9 +246,9 @@ class Stage(QObject):
             self.over.texts, self.page.texts = {}, {}
             self.page.back, self.page.behind = "#ffffff", None
             self.animation.stop()
-            self.page.setGeometry(self.at if scene in ("screen", "menu") else self.place)
+            self.page.setGeometry(self.at if self.fills_screen(scene) else self.place)
             self.region = QRect(*STRIP) if scene.endswith(("subtitles", "captions")) else self.page.rect()
-            self.script = getattr(self, scene)()
+            self.script = getattr(self, scene, None)() if scene != "custom" else self.own_scene.scene(self)
             next(self.script)  # draws the background
             self.page.show()
             self.page.raise_()
@@ -187,7 +259,9 @@ class Stage(QObject):
             left, top = (round(o + (v - o) * ratio) for v, o in ((place.x(), self.at.x()), (place.y(), self.at.y())))
             self.say(area=dict(left=left, top=top, width=int(self.region.width() * ratio),
                                height=int(self.region.height() * ratio)),
-                     language={"korean": "ko", "chinese": "zh"}.get(scene.split("_")[0], "ja"),
+                     full_screen=self.fills_screen(scene),
+                     language=getattr(self.own_scene, "LANGUAGE", "auto") if scene == "custom" else
+                     {"korean": "ko", "chinese": "zh", "movie": "auto"}.get(scene.split("_")[0], "ja"),
                      windows=[int(self.page.winId()), int(self.over.winId())])
             self.truth()
         elif name == "play":
@@ -439,8 +513,119 @@ class Stage(QObject):
         yield 9
         self.show_texts(**pages[0])
         yield 4
+        self.show_texts(**pages[1])
+        yield 4
+        self.show_texts(**dict.fromkeys(pages[1]))
+        yield 1.5
+
+    def movie(self):
+        """The whole screen: subtitles in three languages over a film, then a game's dialogue box."""
+        w, h = self.page.width(), self.page.height()
+
+        def behind(p, t):
+            p.drawImage(QRectF(0, 0, w, h), self.film, QRectF(W / 2 + 400 * np.sin(t * .5), H / 2 + 200 * np.cos(t * .4), W, H))
+        self.move_behind(behind)
+        yield
+        for i, line in enumerate(FILM):
+            self.show_texts(sub=Text(line, w / 2, h * .9, 34, "#ffffff", True, True, "sub", plain=False,
+                                     font="Yu Gothic UI" if i < 4 else "Microsoft YaHei UI" if i < 6 else "Malgun Gothic"))
+            yield 2.3
+            if i % 3 == 2:
+                self.show_texts(sub=None)
+                yield 1.2
+        self.show_texts(sub=None)
+
+        def game(p, t):
+            behind(p, t)
+            p.fillRect(QRectF(w * .1, h * .72, w * .8, h * .2), QColor(12, 16, 30, 235))
+        self.page.behind = game
+        yield 1.5
+        for line in DIALOGUE:
+            self.show_texts(talk=Text(line, w * .14, h * .83, 32, "#f4f4f4", slot="talk"))
+            yield 2.3
+        self.show_texts(talk=None)
+        yield 1.2
+
+    def many_labels(self):
+        """The whole screen: a game's menu with 36 labels that glow and sway, sparks, and a light that moves along the
+        items. Then another page, and the first one again."""
+        w, h = self.page.width(), self.page.height()
+        spots = [(w * (.04 + .24 * (i % 4)), h * (.1 + .1 * (i // 4))) for i in range(36)]
+
+        def behind(p, t):
+            p.drawImage(QRectF(0, 0, w, h), self.film, QRectF(W / 2 + 400 * np.sin(t * .5), H / 2 + 200 * np.cos(t * .4), W, H))
+            p.fillRect(QRectF(0, 0, w, h), QColor(10, 14, 30, 140))
+            x, y = spots[int(t / .8) % 36]  # the chosen item
+            p.fillRect(QRectF(x - 14, y - 30, w * .22, 44), QColor(70, 130, 230, round(150 + 60 * np.sin(t * 5))))
+            for i in range(20):  # sparks
+                p.fillRect(QRectF((i * 137 + t * (40 + 9 * i)) % w, h - (i * 71 + t * (90 + 13 * i)) % h, 5, 5), QColor("#ffd890"))
+        self.move_behind(behind)
+        yield
+        pages = [{f"label{i}": Text(t, *spots[i], 25, "#ffffff", plain=False, slot=f"label{i}", glow=True)
+                  for i, t in enumerate(page)} for page in MANY_LABELS]
+        self.show_texts(**pages[0])
+        yield 11
+        self.show_texts(**pages[1])
+        yield 8
+        self.show_texts(**pages[0])
+        yield 5
         self.show_texts(**dict.fromkeys(pages[0]))
         yield 1.5
+
+    def scrolling(self):
+        """A long page that is scrolled smoothly, twice down and back up again."""
+        lines = (PAGE + OTHER_TAB + FURTHER_DOWN)[:12]
+
+        def at(offset):
+            return {f"line{i}": Text(t, 60, 70 + 95 * i - offset) if 20 < 70 + 95 * i - offset < H - 10 else None
+                    for i, t in enumerate(lines)}
+        yield
+        self.show_texts(**at(0))
+        yield 3.5
+        for start, end in ((0, 285), (285, 570), (570, 285)):
+            for step in range(1, 16):
+                self.show_texts(**at(start + (end - start) * step / 15))
+                yield 0.016
+            yield 3
+        self.show_texts(**dict.fromkeys(at(0)))
+        yield 1.2
+
+    def moving_window(self):
+        """A window with text is dragged over a page, left there, dragged on and closed."""
+        yield
+        page = {f"line{i}": Text(t, 60, 70 + 95 * i) for i, t in enumerate(PAGE)}
+        self.show_texts(**page)
+        yield 3
+        place = self.page.geometry()
+        self.over.texts = {f"window{i}": Text(t, 40, 70 + 70 * i, color="#ffffff") for i, t in enumerate(WINDOW)}
+
+        def put(x, y):
+            before = time.perf_counter()  # moving takes Windows some milliseconds, and Moji may see it meanwhile
+            self.over.setGeometry(place.x() + round(x), place.y() + round(y), 460, 200)
+            for key in page:
+                r = _path(self.page.texts[key]).boundingRect()
+                hidden = y - 32 < r.bottom() and y + 200 > r.top() and x < r.right() and x + 460 > r.left()  # 32: its title bar
+                self.page.texts[key] = replace(self.page.texts[key], covered=bool(hidden))
+            if self.over.isVisible():
+                self.truth(before)
+            else:
+                self.over.show()
+                self.over.raise_()
+                self.over.repaint()
+                self.truth()
+        put(530, 60)
+        yield 3
+        for start, end in (((530, 60), (120, 90)), ((120, 90), (300, 315)), ((300, 315), (535, 315))):
+            for step in range(1, 21):
+                put(*(a + (b - a) * step / 20 for a, b in zip(start, end)))
+                yield 0.016
+            yield 3
+        self.over.hide()
+        self.page.texts.update({key: replace(t, covered=False) for key, t in self.page.texts.items()})
+        self.truth()
+        yield 2
+        self.show_texts(**dict.fromkeys(page))
+        yield 1.2
 
     def game(self):
         """A menu that stays, a countdown, and dialogue that is typed letter by letter."""

@@ -39,6 +39,15 @@ class Drawn:
     screen: object = None     # the screenshot that it belongs to: height x width x 4
 
 
+class Delay(tuple):
+    """(text, seconds that it waited for its translation, "whole text" or "first words"), and `since` when."""
+
+    def __new__(cls, text, seconds, what, since):
+        delay = super().__new__(cls, (text, seconds, what))
+        delay.since = since
+        return delay
+
+
 @dataclass
 class Problem:
     kind: str           # "flicker", "changed", "left behind" or "missing"
@@ -143,6 +152,7 @@ class Life:
         self.end = None
         self.last = None       # (item, Drawn) shown last
         self.gap = Span()
+        self.left_over = ()    # where translations of it were when it moved a little: those don't count as its own
         self.before_now = []   # (until when, Drawn) shown in the last moments: backgrounds fade in many steps
 
 
@@ -174,6 +184,8 @@ def measure(truth, drawn, end):
             i += 1
             texts = [x for x in truth[i][1] if not x["covered"]]
             keys = {x["key"]: x for x in texts}
+            moved = {key for key, life in now_lives.items() if key in keys and keys[key]["text"] == life.text["text"] and
+                     max(abs(a - b) for a, b in zip(keys[key]["rect"], life.text["rect"])) > 3}
             for key, life in list(now_lives.items()):
                 x = keys.get(key)
                 if x is None or (x["text"], x["rect"]) != (life.text["text"], life.text["rect"]):
@@ -188,6 +200,8 @@ def measure(truth, drawn, end):
             for key, x in keys.items():
                 if key not in now_lives:
                     now_lives[key] = Life(key, x, t)
+                    if key in moved:
+                        now_lives[key].left_over = tuple(item.over for item in shown.items)
                     lives.append(now_lives[key])
         while j + 1 < len(drawn) and drawn[j + 1].t <= t:
             j += 1
@@ -202,6 +216,7 @@ def measure(truth, drawn, end):
             own = [n for n in here if _is_own(shown.items[n], life)]
             belongs.update(own)
             # The words that were translated so far must be covered. New ones can still be seen until they are too
+            own = [n for n in own if shown.items[n].over not in life.left_over]
             visible = any(_visible(shown, shown.items[n].over if x["growing"] else x["rect"]) for n in own)
             if visible:
                 item = shown.items[own[0]]
@@ -311,11 +326,11 @@ def _note_delays(lives, appear, problems):
                 start = start.before
             if id(start) not in first_words and life.first is not None:
                 first_words[id(start)] = True
-                appear.append((x["text"], life.first - start.start, "first words"))
+                appear.append(Delay(x["text"], life.first - start.start, "first words", start.start))
             if x["growing"]:
                 continue
         if life.first is not None:
-            appear.append((x["text"], life.first - life.start, "whole text"))
+            appear.append(Delay(x["text"], life.first - life.start, "whole text", life.start))
         elif life.end - life.start > 1.0:
             problems.append(Problem("missing", life.start, life.end - life.start, x["text"], "it was never translated"))
 
