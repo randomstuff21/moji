@@ -9,44 +9,44 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 <!-- scorecard: written by python -m tests.goals -->
 **The reviewer's grade (this is the one that counts): 45.4 of 100**, 2026-12-25, commit `a2de7e2`
 
-**Measured last: 49.6 of 100**, 2026-12-25, commit `a2de7e2`
+**Measured last: 80.9 of 100**, 2026-12-25, commit `53122ef`
 
 | Goal | Points | Measured | Reviewer | Evidence |
 |---|---|---|---|---|
-| **Speed** | **25** | **10.5** | **7.4** |  |
-| New subtitles and dialogue in a region in under 0.4 s | 7 | 1.0 | 1.0 | 3 of 21 in time, median 0.54 s, longest 0.96 s |
-| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 4.7 | 2.4 | 24 of 31 in time, median 0.55 s, longest 1.69 s. Reviewer: Fixed: 24 of 31 under 0.6 s, median 0.55 s. My own texts were clearly worse: 14 of 31 (median 0.68 s) and 11 of 31 (median 0.72 s), longest 1.57 s. A page of links needed 1.0 to 1.5 s. Scored by my runs. |
-| Under heavy graphics load: a menu's first translation in 1 s | 4 | 2.0 | 1.6 | 2 of 4 in time, median 1.10 s, longest 1.26 s. The pretend game ran at 60 pictures per second. Reviewer: First label within 1 s: 2 of 4 with the fixed menu, 1 of 4 and 2 of 4 with my menus. Median 1.10 s, 1.34 s and 1.38 s. The pretend game ran at 60 pictures per second. |
-| Under heavy graphics load: the whole menu in 2 s | 4 | 2.9 | 2.4 | 52 of 72 in time, median 1.26 s, longest 3.98 s. The pretend game ran at 60 pictures per second. Reviewer: Fixed: 52 of 72 labels in 2 s, longest 3.98 s. My menus: 44 of 72 (longest 4.89 s) and 42 of 72 (longest 8.05 s, 7 labels never translated). |
-| Under heavy graphics load: a menu seen before in 0.3 s | 4 | 0.0 | 0.0 | 0 of 72 in time, median 0.98 s, longest 1.08 s. The pretend game ran at 60 pictures per second |
-| **Steadiness** | **20** | **13.9** | **11.7** |  |
-| Animated menu with 36 labels: nothing flickers, disappears or stays behind | 4 | 0.0 | 0.0 | 290 flickers, 172 changed, 5 left behind, 108 texts |
-| Video and subtitles: the same | 4 | 4.0 | 1.9 | no problem, 24 texts. Reviewer: Clean in the saved run, but not reliably: in 2 of 3 repeats of the fixed film scene, and once with my texts, a dialogue translation was visibly redrawn while its text stayed (rep-fixed.txt, movie at 29.11 s and 27.12 s). The plain subtitles and the still page were clean each time. |
+| **Speed** | **25** | **13.2** | **7.4** |  |
+| New subtitles and dialogue in a region in under 0.4 s | 7 | 6.0 | 1.0 | 18 of 21 in time, median 0.32 s, longest 0.71 s |
+| New subtitles and dialogue in Full Screen in under 0.6 s | 6 | 4.1 | 2.4 | 21 of 31 in time, median 0.49 s, longest 0.89 s |
+| Under heavy graphics load: a menu's first translation in 1 s | 4 | 0.0 | 1.6 | 0 of 4 in time, median 1.85 s, longest 1.88 s. The pretend game ran at 60 pictures per second |
+| Under heavy graphics load: the whole menu in 2 s | 4 | 2.3 | 2.4 | 42 of 72 in time, median 1.88 s, longest 4.17 s. The pretend game ran at 60 pictures per second |
+| Under heavy graphics load: a menu seen before in 0.3 s | 4 | 0.8 | 0.0 | 15 of 72 in time, median 0.53 s, longest 1.21 s. The pretend game ran at 60 pictures per second |
+| **Steadiness** | **20** | **20** | **11.7** |  |
+| Animated menu with 36 labels: nothing flickers, disappears or stays behind | 4 | 4.0 | 0.0 | no problem, 108 texts |
+| Video and subtitles: the same | 4 | 4.0 | 1.9 | no problem, 24 texts |
 | Scrolling: the same | 4 | 4.0 | 4.0 | no problem, 20 texts |
-| A window that is moved: the same | 4 | 1.9 | 1.8 | 1 changed, 18 texts. Reviewer: Fixed: 1 change in 18 texts, and the same fault in all three repeats: 地元の高校が優勝しました is redrawn when the window next to it is closed. With my texts there were also two very short gaps (12 ms and 7 ms). |
+| A window that is moved: the same | 4 | 4.0 | 1.8 | no problem, 18 texts |
 | A window on top, and other tabs: the same | 4 | 4.0 | 4.0 | no problem, 50 texts |
 | **Accuracy** | **15** | **14.7** | **14.3** |  |
 | Text is read exactly right (137 fixed lines) | 5 | 4.9 | 4.9 | 134 of 137 lines read exactly right |
-| Translations say the right thing (the same lines) | 10 | 9.8 | 9.4 | 134 of 137 lines translated right. Reviewer: The check accepts 134 of 137, but I count 4 more as wrong: つづきから is 'Continue from the beginning' (the opposite), やめる is 'Quit' as the answer to 'leave the village?', the snow headline is half a sentence, 'Are what you said yesterday still valid?'. That is 130 of 137. My lines: 54 of 57, with 'We've been found. Ta' and 'My treat, don't be polite.' |
-| **Ease of use** | **15** | **2.5** | **3.4** |  |
-| A new user starts translating in two clicks | 5 | 2.5 | 2.5 | 1 of 2 tests pass |
+| Translations say the right thing (the same lines) | 10 | 9.8 | 9.4 | 134 of 137 lines translated right |
+| **Ease of use** | **15** | **12.9** | **3.4** |  |
+| A new user starts translating in two clicks | 5 | 5.0 | 2.5 | 2 of 2 tests pass |
 | A newcomer understands every label | 3 |  | 0.9 | The bar is clear, with good tooltips. In Settings a newcomer won't understand: OCR Engine, Chrome Screen AI (Local), Show Deconjugation, Show Usage Tags, Show Frequency Rank, Show Components, Nazeka, Yomitan Style, Headword Size, Background Opacity 245, Google Lens Compression, Max Lookup Length, Magpie Compatibility, Continuous Scanning, Scan Interval, Translation Engine, Capture Area, Overlay Font Size, Refresh Interval, Toggle Hotkey (toggles what?), Mode Cycle Hotkey, Mode Indicator, Local AI Address, qwen2.5:7b. Usage Tags, Frequency Rank, Components and Toggle Hotkey have no (i) help either. |
-| A short first-time guide | 3 | 0.0 | 0.0 | not built |
-| Presets for Game, Subtitles, Manga and Reading | 4 | 0.0 | 0.0 | not built |
-| **Look** | **10** | **3** | **5.6** |  |
+| A short first-time guide | 3 | 3.0 | 0.0 | 9 of 9 tests pass |
+| Presets for Game, Subtitles, Manga and Reading | 4 | 4.0 | 0.0 | 5 of 5 tests pass |
+| **Look** | **10** | **6.1** | **5.6** |  |
 | Translations match the screen around them | 4 |  | 2.0 | On plain pages and solid panels a stranger wouldn't notice (screen-1.png, game-1.png). Over moving pictures nearly every label has a visible blurry box in old background colors (many_labels-1.png, my menu-2.png). Sizes and outlines differ within one menu: 'Language Settings' is much smaller and has no outline (menu-1.png), and one white label came out grey (my many_labels-1.png). |
-| Translations are always readable | 3 | 3.0 | 2.5 | 379 translations: 0 with weak contrast, 0 too small, 0 on top of another one. Reviewer: Measured: 379 translations, none with weak contrast, too small or overlapping. In my 36-label menu 'Challenge to a duel' was dull grey instead of white, and 'Summon the legendary captain' ran straight into 'Today's special offer' (many_labels-1.png), so it isn't perfect. |
+| Translations are always readable | 3 | 3.0 | 2.5 | 223 translations: 0 with weak contrast, 0 too small, 0 on top of another one |
 | Settings and bar are clean and modern in every theme at 100%, 125% and 150% | 3 |  | 1.1 | Tidy and modern, nothing cut off. But look.json finds weak contrast of button text: Dark 3.2, OLED Dark 3.2, Sumi 3.4, Sakura 4.3, so half at most. The link on the About page is almost invisible in Light (1.3) and just as pale in Sakura, the opacity slider's round handle is clipped, and the bar's small icon is a blur. |
-| **Features** | **10** | **0** | **0** |  |
-| The bar can be dragged anywhere and remembers its place | 2 | 0.0 | 0.0 | not built |
-| Bar opacity from 10% to 100% | 1 | 0.0 | 0.0 | not built |
-| Follow one window | 2.5 | 0.0 | 0.0 | not built |
-| Hold a key to see the original and look up Japanese words | 2.5 | 0.0 | 0.0 | not built |
-| New icon: 文 in four corner brackets, clear at 16 pixels | 2 | 0.0 | 0.0 | not built |
-| **Reliability** | **5** | **5** | **3** |  |
-| All tests pass | 2 | 2.0 | 2.0 | 337 tests, all pass |
-| Moji starts, and nothing crashes or logs an error | 1 | 1.0 | 1.0 | Moji starts and logs no error |
-| Memory stays steady for an hour | 2 | 2.0 | 0.0 | 60 minutes, 1192 translations: Moji +11 MB, translator +21 MB. Reviewer: My own unchanged one-hour run on this code failed: Moji +10.6 MB, but the translator +43.3 MB, and 30 is the limit (review/soak.json, steady: false). It crept up from about 4380 to 4426 MB and was level in the last 15 minutes. The supplied soak.json says +21.4 MB, but its code stamp was added separately: the committed soak.py writes 'code' first, there it is last. |
+| **Features** | **10** | **10** | **0** |  |
+| The bar can be dragged anywhere and remembers its place | 2 | 2.0 | 0.0 | 10 of 10 tests pass |
+| Bar opacity from 10% to 100% | 1 | 1.0 | 0.0 | 4 of 4 tests pass |
+| Follow one window | 2.5 | 2.5 | 0.0 | 15 of 15 tests pass |
+| Hold a key to see the original and look up Japanese words | 2.5 | 2.5 | 0.0 | 7 of 7 tests pass |
+| New icon: 文 in four corner brackets, clear at 16 pixels | 2 | 2.0 | 0.0 | 11 of 11 tests pass |
+| **Reliability** | **5** | **4** | **3** |  |
+| All tests pass | 2 | 2.0 | 2.0 | 363 tests, all pass |
+| Moji starts, and nothing crashes or logs an error | 1 | 0.0 | 1.0 | scenes-again: Traceback (most recent call last): |
+| Memory stays steady for an hour | 2 | 2.0 | 0.0 | 60 minutes, 1192 translations: Moji +11 MB, translator +21 MB. From older code: run it again before a review |
 
 **The biggest problems that the reviewer found**
 
@@ -157,4 +157,10 @@ Each has a test file in `tests/goals/features/`. Without the file it isn't built
 
 After three failed tries: what was tried, what came out, and what the limit seems to be.
 
-Nothing yet.
+**A menu's first translation in 1 s, next to a demanding game.** Measured on the RTX 4070 SUPER with Balanced: 1.04 to 1.18 s (it was 1.8 s). The time goes to: noticing and reading the menu 0.28 s, the translator 0.65 to 0.8 s, showing it 0.05 s. The translator makes an answer in steps, one for each part of a word and one for the end, and each step waits for the game's pictures: 0.21 s, although it takes 0.015 s without a game. Even two words need three steps, so labels of two words can't be there much sooner than 1.0 s. Shorter ones can.
+
+- Helped: 24 texts at a time, smaller portions (`-b 512`), the shortest labels first, starting while the colors are still being worked out, no earlier lines in the request.
+- Didn't help: other sizes of the portions (192 to 2048), the engine's own settings for how it hands work to the card, drawing and looking less often, less context (it made labels wrong: "Heart rate" for a critical hit).
+- Not acceptable: giving the translator a higher priority than the game. It was twice as fast, but the game dropped to half its frame rate.
+
+**A menu of 18 labels in 2 s, next to a demanding game.** 90 to 95% are in time. The rest are whole sentences of 10 to 12 steps, for the reason above.
