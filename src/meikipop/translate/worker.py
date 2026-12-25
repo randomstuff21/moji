@@ -35,6 +35,7 @@ from meikipop.gui.ui_theme import display_name
 from meikipop.ocr.interface import BoundingBox, Paragraph
 from meikipop.ocr.ocr import DEFAULT_PROVIDER
 from meikipop.translate import look as looks, watch
+from meikipop.translate import modern_kanji
 from meikipop.translate.offline import PARALLEL, PROMPTS_VERSION, describe_context, detect_language, offline_translator
 from meikipop.translate.remembered import remembered_translations
 from meikipop.utils import followed_window as windows_module
@@ -58,6 +59,7 @@ NEARBY_TEXTS = 6
 MIN_REQUEST_GAP = 1.5      # seconds between two requests to an online translator, at most
 WATCH_EVERY = 0.03         # seconds between two looks at the screen while translations are shown (plus the work)
 IDLE_EVERY = 0.1           # the same while there are none
+SETTLE_MENU = 0.2           # the same for many texts at once
 SETTLE = 0.35              # text must stay the same for this long before it is translated (typewriter text)
 COMPLETE_AFTER = 0.1       # text whose letters show that nothing is being added is read a second time this soon
 CALM_SHARE = 0.015         # less of the picture than this changes between two looks: nothing is moving
@@ -71,6 +73,7 @@ COVER_TIME = 1.0           # letters that change this soon after another window 
 REMEMBERED_TEXTS = 200     # texts of earlier menus whose looks are kept in memory, about 0.1 MB each
 RECALL_FOR = 1.0           # seconds after something came up in which they are compared with the screen
 RECALL_TIME = 0.012        # seconds for that at each look
+RECALL_TOGETHER = 4        # texts over a moving picture that look nearly the same count only if there are this many
 RECALL_MENU_TIME = 0.1     # as soon as one of them is there again: the whole menu then comes back in one step
 MOVING_FOR = 0.08          # seconds that a window that was moved must stand still before its picture can be trusted
 GLANCE_EVERY = 0.01        # seconds between two checks of the open windows while waiting for the next look
@@ -397,7 +400,7 @@ class TranslateWorker(threading.Thread):
         self.appearances = []    # all of them in the last 3 seconds
         self.cut_at = 0.0        # when nearly everything changed at once: a menu, or another scene of a film
         self.reading = False
-        self.reads_again = False  # because a number may have been misread
+        self.reads_again = False  # at once, because the last reading was not good enough
         self.translating = []    # the texts of each request that is on its way
         self.ahead = []          # the texts that were sent before anything else was worked out, see _ask_ahead
         self.ahead_answers = {}  # their translations
@@ -409,6 +412,7 @@ class TranslateWorker(threading.Thread):
         self.covers_until = 0.0
         self.shifts = []         # (how far, when) texts moved
         self.moves = 0
+        self.in_place_since = float("inf")  # since when a picture shows everything in the place that it moved to last
         self.remembered = OrderedDict()  # (text, place) -> what was shown there earlier
         self.engine_kept_at = 0.0
         self.told_slow = False
@@ -679,6 +683,7 @@ class TranslateWorker(threading.Thread):
                 b.swayed_at = b.swayed_at or now
                 if now - b.swayed_at > STAYS_THERE:
                     b = self._placed_at(b, frame, *b.watched.sway)
+                    self.in_place_since = now
                     self.dirty |= bool(b.translated)
             else:
                 b.swayed_at = 0.0
@@ -710,16 +715,19 @@ class TranslateWorker(threading.Thread):
             [r for b in self.hidden if b.translated and now - b.hidden_since < REMEMBER and b.on_top_changed for r in b.lines]
         keys = list(self.remembered)[::-1]  # the latest ones first
         start = self.recall_from % len(keys)
-        found = []
+        found, alike = [], []
         for n, key in enumerate(keys[start:] + keys[:start]):
             if time.perf_counter() > until:
                 self.recall_from = start + n  # the others at the next look
                 break
             b = self.remembered[key]
             rect, before = b.nearby
-            if _covered_by(b.lines, here) > 0.1 or not b.watched.is_exactly(frame.pixels, before, rect):
+            if _covered_by(b.lines, here) > 0.1:
                 continue
-            if not found:
+            exactly = b.watched.is_exactly(frame.pixels, before, rect)
+            if not exactly and not (b.busy_since and b.watched.is_back(frame.pixels, before, rect)):
+                continue
+            if not found and not alike:
                 until += RECALL_MENU_TIME
             here += b.lines
             b = replace(b, uid=next(_numbers_of_blocks), outgoing=0.0, doubt_since=0.0, misses=0, other="", replaces=(), waits=False, early="",
@@ -729,12 +737,15 @@ class TranslateWorker(threading.Thread):
                         outdated=True)  # the letters are the same, and _update_look corrects what is behind them
             b.watched = copy.copy(b.watched)  # the old one may still belong to a hidden text
             b.watched.move(frame.pixels, 0, 0)
-            found.append(b)
+            (found if exactly else alike).append(b)
         else:
             self.recall_from = 0
+        if len(alike) >= RECALL_TOGETHER:
+            found += alike
         if found:
             there = [r for b in found for r in b.lines]
-            taken = {b.uid for b in self.blocks if b.uid in going and _covered_by(b.lines, there) > 0.3}
+            taken = {b.uid for b in self.blocks if b.uid in going and
+                     (_covered_by(b.lines, there) > 0.3 or any(_covered_by(f.lines, b.lines) > 0.6 for f in found))}  # or a shorter one came
             self.blocks = [b for b in self.blocks if b.uid not in taken]
             self.hidden = [b for b in self.hidden if _covered_by(b.lines, there) < 0.5]
             self.dirty = True
@@ -981,6 +992,8 @@ class TranslateWorker(threading.Thread):
                     if not shift or not is_at(b, shift):
                         shift = None
                     else:
+                        if all(max(abs(shift[0] - s[0]), abs(shift[1] - s[1])) > watch.STEP for s, _ in self.shifts):
+                            self.in_place_since = before.taken_at  # it was there by then, and so is all that moved with it
                         self.shifts.append((shift, now))
             if shift is not None and _covered_by([watch.shifted(r, *shift) for r in b.lines],
                                                  [r for o in self.blocks + found for r in o.lines]) < 0.3:
@@ -1044,7 +1057,10 @@ class TranslateWorker(threading.Thread):
             return
         doubts = [now - b.doubt_since for b in self.blocks if b.doubt_since and not b.outgoing]
         if doubts and min(doubts) < 1.5:  # other text took the place of a translation: find out what it says
-            if now - self.last_read_end < READ_AGAIN and self.pools:
+            # At once if the last reading was still of what was there before
+            older = self.read_frame is not None and self.read_frame.taken_at < now - min(doubts) and \
+                getattr(self.ocr_processor.ocr_backend, "runs_locally", False)
+            if now - self.last_read_end < READ_AGAIN and self.pools and not older:
                 return
         else:
             changed = frame.changes(self.read_frame)
@@ -1064,8 +1080,10 @@ class TranslateWorker(threading.Thread):
             elif self._unsettled(now):
                 interval = min(interval, SETTLE)
                 # Reading itself took a part of the time already
-                at_once = local and self.read_frame is not None and now - self.read_frame.taken_at >= SETTLE and \
-                    any(not b.settled and now - b.first_seen < 3 for b in self.blocks)
+                new = sum(not b.settled and now - b.first_seen < 3 for b in self.blocks)
+                # A whole menu came up in one step, so nobody is typing it
+                at_once = local and self.read_frame is not None and new and \
+                    now - self.read_frame.taken_at >= (SETTLE if new < 8 else SETTLE_MENU)
             elif local and self.read_frame is not None and self.appeared_at > self.read_frame.taken_at:
                 # Something came up on a moving picture: don't wait for the usual time. Less eager in a film with many cuts
                 at_once = now - self.last_read_end >= (
@@ -1143,6 +1161,8 @@ class TranslateWorker(threading.Thread):
         if paragraphs is None:
             return None
         paragraphs = [part for p in paragraphs for part in self._by_window(p, frame)]
+        if modern_kanji.are_japanese([p.full_text for p in paragraphs], config.translate_source_lang):
+            paragraphs = [replace(p, full_text=modern_kanji.modern(p.full_text)) for p in paragraphs]
         self._look_up([self._key(_clean(p.full_text)) for p in paragraphs])
         self._ask_ahead(paragraphs, frame)
         if self.helpers and len(paragraphs) > 6:  # a menu: a few at the same time
@@ -1258,8 +1278,9 @@ class TranslateWorker(threading.Thread):
         """Compare what was read with what is already known. Known text that the OCR missed or misread just stays:
         whether text is still there is decided by _follow, from the pixels."""
         now = frame.taken_at
-        if moves != self.moves:
+        if moves != self.moves and now < self.in_place_since:
             self.read_frame = None  # something moved in the meantime, so these positions may be wrong
+            self.reads_again = True  # what pushed it away, such as a new message in a chat, still has to be read
             return
         new, previous, self.last_seen = [], self.last_seen, [(f.original, f.lines) for f in found]
         self.text_at = now if found else self.text_at

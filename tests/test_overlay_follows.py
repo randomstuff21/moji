@@ -234,6 +234,18 @@ class TestMoving(FollowCase):
         self.worker._merge([part], self.worker.frame, self.worker.moves)
         self.assertEqual(self.worker.blocks, [])
 
+    def test_a_picture_from_after_the_move_can_be_used(self):
+        """A chat pushes its messages up. That is only noticed a little later, but the reading was already right."""
+        self.start()
+        self.screen.texts = [(t, x, y - 40) for t, x, y in self.screen.texts] + [("新しい伝言です", 100, 260)]
+        self.look()
+        frame = self.worker.frame
+        self.worker.in_place_since, moves = frame.taken_at, self.worker.moves
+        found = self.worker._read(frame, moves)[0]
+        self.worker.moves += 1
+        self.worker._merge(found, frame, moves)
+        self.assertIn("新しい伝言です", {b.original for b in self.worker.blocks})
+
     def test_text_that_moved_while_it_was_being_read_is_read_again(self):
         self.start()
         found = self.worker._read(self.worker.frame, self.worker.moves)
@@ -462,6 +474,26 @@ class TestCoveredByOtherText(FollowCase):
         self.worker._merge(found, before, self.worker.moves)  # it was read before the window came, but is ready now
         self.worker._show()
         self.assertEqual(self.texts(), {"装備を強化する"})
+
+    def test_a_menu_that_sways_over_a_moving_picture_comes_back_without_reading(self):
+        """Every label is a little off and has other colors behind it, but together they are surely the same menu."""
+        first = [(t, 60 + 260 * (i % 2), 60 + 60 * (i // 2)) for i, t in enumerate(
+            ("武器を強化", "防具を合成", "薬を調合", "地図を開く", "船を呼び出す", "手紙を読む"))]
+        second = [(t, x, y) for (_, x, y), t in zip(first, ("力の指輪", "守りの盾", "速さの靴", "炎の杖で戦う", "氷の弓を引く", "雷の槍を投げる"))]
+        self.screen.texts = first
+        for i in range(12):
+            self.screen.behind = noise(i)
+            self.look()
+        self.assertEqual(self.texts(), {t for t, _, _ in first})
+        self.screen.texts = second
+        for i in range(12, 40):
+            self.screen.behind = noise(i)
+            self.look(every=0.5)
+        self.assertEqual(self.texts(), {t for t, _, _ in second})
+        self.screen.texts, self.screen.behind, reads = [(t, x + 2, y - 2) for t, x, y in first], noise(99), self.reads
+        with mock.patch.object(self.worker, "_start_reading"):  # only by looking
+            self.look(2)
+        self.assertEqual((self.texts(), self.reads), ({t for t, _, _ in first}, reads))
 
     def test_a_text_returns_when_the_window_on_it_has_faded_out(self):
         self.start()

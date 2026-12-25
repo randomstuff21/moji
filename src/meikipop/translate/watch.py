@@ -277,7 +277,10 @@ class Watched:
         around = difference(now, self.last)[self.cells == 0]
         started = per_cell[:2].max(initial=0) >= 0.3 * usual or \
             (self._spread_of(now)[1:3] >= 0.5 * self.spread[1:3]).any()
-        return bool(started and (around > NOTICEABLE).mean() < 0.15)
+        if (around > NOTICEABLE).mean() < 0.15:
+            return bool(started)
+        # Over a moving picture: a long label of a menu may have been replaced by one with a single letter
+        return bool(per_cell[:2].max(initial=0) >= 0.5 * usual)
 
     def is_complete(self, before, now, rect) -> bool:
         """Whether the text looks finished since it was read: its letters have the same color as then, so it isn't
@@ -291,15 +294,15 @@ class Watched:
             return False
         k = max(3, round(self.size * 0.3))
 
-        def strokes(picture):
+        def strokes(picture, x, y):
             near = self._in_letter_color(picture).astype(np.uint8)
             part = near[max(0, y):y + self.letters.shape[0], max(0, x):x + self.letters.shape[1]]
             part[self.cells > 0] = 0
             return np.count_nonzero(near & ~cv2.morphologyEx(near, cv2.MORPH_OPEN, np.ones((k, k), np.uint8)))
         usual = self.letter_count[1:].sum() / max((self.letter_count[1:] >= 4).sum(), 1)
         if self.strokes_before[0] is not before:  # asked again and again for a menu that may come back
-            self.strokes_before = before, strokes(before)
-        return strokes(now) - self.strokes_before[1] < 0.15 * usual
+            self.strokes_before = before, strokes(before, self.rect[0] - rect[0], self.rect[1] - rect[1])
+        return strokes(now, x, y) - self.strokes_before[1] < 0.15 * usual
 
     def _wrong(self, now):
         """Which cells no longer show the same characters."""
@@ -455,6 +458,33 @@ class Watched:
         if (self._like_letters(now) > self.like_letters + SLIP)[useful].any():
             return False
         sway, recolored, self.sway, self.recolored = self.sway, self.recolored, (0, 0), False
+        complete = self.is_complete(before, cut(frame, rect), rect)
+        self.sway, self.recolored = sway, recolored
+        return complete
+
+    def is_back(self, frame, before, rect) -> bool:
+        """The same for a text that sways over a moving picture, so it is never exactly as it was. Only to be believed when
+        several texts of a menu say so together."""
+        reach = max(STEP, round(self.size * SWAY) - 1)
+        wide = clip((self.rect[0] - reach, self.rect[1] - reach, self.rect[2] + reach, self.rect[3] + reach), frame)
+        h, w = self.letters.shape
+        if not _inside(rect, frame) or not self.letters.any() or wide[2] - wide[0] < w or wide[3] - wide[1] < h:
+            return False
+        near = self._in_letter_color(cut(frame, wide)).astype(np.float32)
+        _, best, _, at = cv2.minMaxLoc(cv2.matchTemplate(near, self.letters.astype(np.float32), cv2.TM_CCORR))
+        # Measured on a menu that sways by parts of a pixel: the same label has at least 69% of its letters in place and at
+        # most 41% changed in one character. For another label it is at most 51%, and at least 57%
+        if best < 0.62 * self.letters.sum():
+            return False
+        shift = wide[0] + at[0] - self.rect[0], wide[1] + at[1] - self.rect[1]
+        now = cut(frame, shifted(self.rect, *shift))
+        useful = self.letter_count >= 4
+        useful[0] = False
+        changed = (difference(now, self.first) > LETTER_CHANGE) & self.letters
+        if not useful.any() or (np.bincount(self.cells[changed], minlength=self.count)[useful] > 0.48 * self.letter_count[useful]).any() or \
+                (self._like_letters(now) > self.like_letters + 0.15)[useful].any():
+            return False
+        sway, recolored, self.sway, self.recolored = self.sway, self.recolored, shift, False
         complete = self.is_complete(before, cut(frame, rect), rect)
         self.sway, self.recolored = sway, recolored
         return complete

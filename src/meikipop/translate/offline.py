@@ -90,7 +90,7 @@ ROOM = 8192             # tokens (parts of words) that all of them have together
 FIRST_LABELS = 3        # of a menu, which get a head start next to a demanding game
 HEAD_START = 0.05       # seconds
 HELD_UP = 0.4           # seconds for the tiny task in wake(). Longer than this: a game needs the graphics card too
-WARM_UP = ("設定", "装備を強化する", "新しい季節の戦いが始まりました", "はい")
+WARM_UP = ("設定", "装備を強化する", "夜になると森に霧が出ます", "はい")
 START_TIMEOUT = 120     # seconds for the model to load
 IDLE_SECONDS = 180      # close the engine this long after translate mode was turned off or Moji was paused
 RETRY_SECONDS = 60
@@ -615,7 +615,7 @@ class OfflineTranslator:
             self._short_ones.append(time.perf_counter() - began)
         # Models sometimes repeat the markers around the text, mostly when it's a single letter
         answer = re.sub(r"</?text>|^\s*\[Source Text\]", "", r.json()["choices"][0]["message"]["content"] or "").strip()
-        if target_name == "English":  # the Gemma models often stop in the middle of this word
+        if target_name == "English":  # the Gemma models often stop in the middle of this word, whatever it is translated from: 卸下, 해제, 装備解除
             answer = re.sub(r"^Une\b", "Unequip", answer)
         return answer
 
