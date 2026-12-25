@@ -1,4 +1,4 @@
-"""Takes pictures of Moji's own windows for the "Look" score: the bar, Settings and the icon, in every theme and at 100%,
+"""Takes pictures of Moji's own windows for the "Look" score: the bar, Settings, the guide and the icon, in every theme and at 100%,
 125% and 150% scaling. The windows are real but are never shown on the screen. It also looks for text that is cut off
 and for colors that are hard to read.
 
@@ -59,7 +59,7 @@ def take(scale):
     from PyQt6.QtWidgets import QApplication, QScrollArea, QWidget
 
     from meikipop.config.config import config
-    from meikipop.gui import control_bar, settings_dialog
+    from meikipop.gui import control_bar, guide, settings_dialog
     from meikipop.gui.translate_overlay import TranslateController
     from meikipop.gui.tray import TrayIcon
     from meikipop.gui.ui_theme import APP_THEMES
@@ -138,6 +138,17 @@ def take(scale):
                 found += [f"Settings > {name}, {theme}, {scale:.0%}: {t}" for t in cut_off(dialog.tabs.stack.widget(i))]
             sheet(pages, 4, f"settings-{theme.lower().replace(' ', '-')}", "#d0d0d0")
             dialog.hide()
+        for theme in APP_THEMES:
+            config.app_theme = theme
+            first, pages = guide.Guide(controller), []
+            unseen(first)
+            for i in range(first.stack.count()):
+                first.stack.setCurrentIndex(i)
+                app.processEvents()
+                pages.append((f"{theme}: guide, step {i + 1}", first.grab()))
+                found += [f"guide, step {i + 1}, {theme}, {scale:.0%}: {t}" for t in cut_off(first)]
+            sheet(pages, 3, f"guide-{theme.lower().replace(' ', '-')}", "#d0d0d0")
+            first.hide()
     if scale == 1:  # the icon in the taskbar corner
         page = QPixmap(1180, 340)
         page.fill(QColor("#f3f3f3"))

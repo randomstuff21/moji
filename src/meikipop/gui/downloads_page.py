@@ -12,6 +12,7 @@ from meikipop.config.config import config
 from meikipop.gui import dialogs
 from meikipop.ocr.ocr import DEFAULT_PROVIDER, FALLBACK_PROVIDER
 from meikipop.translate.offline import offline_translator
+from meikipop.translate.remembered import remembered_translations
 from meikipop.utils.downloads import InUse, moji_files, readable_size
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,22 @@ class DownloadsPage(QWidget):
         self.remove_button.clicked.connect(self.remove_selected)
         inner.addWidget(self.remove_button, 0, Qt.AlignmentFlag.AlignRight)
         layout.addWidget(group)
+
+        saved = QGroupBox("Saved Translations")
+        saved_inner = QVBoxLayout(saved)
+        saved_text = QLabel("Moji keeps short translations, such as menus, so they appear at once the next time. They stay on this PC.")
+        saved_text.setObjectName("muted")
+        saved_text.setWordWrap(True)
+        saved_inner.addWidget(saved_text)
+        saved_row = QHBoxLayout()
+        self.saved_count = QLabel()
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.setAutoDefault(False)
+        self.clear_button.clicked.connect(self.clear_saved)
+        saved_row.addWidget(self.saved_count, 1)
+        saved_row.addWidget(self.clear_button)
+        saved_inner.addLayout(saved_row)
+        layout.addWidget(saved)
 
         uninstall = QGroupBox("Uninstall Moji")
         uninstall_inner = QVBoxLayout(uninstall)
@@ -81,6 +98,15 @@ class DownloadsPage(QWidget):
         if not self.checks:
             self.rows.addWidget(QLabel("Nothing is downloaded right now."))
         self._update_button()
+        count = remembered_translations.count()
+        self.saved_count.setText(f"{count:,} saved" if count else "Nothing is saved yet.")
+        self.clear_button.setEnabled(count > 0)
+
+    def clear_saved(self):
+        remembered_translations.clear()
+        if self.translate_controller:
+            self.translate_controller.worker.forget_translations()
+        self.refresh()
 
     def _update_button(self):
         self.remove_button.setEnabled(any(check.isChecked() for check, _ in self.checks.values()))
@@ -96,7 +122,7 @@ class DownloadsPage(QWidget):
                                   "Moji can't download those again."]
                 lines += ["", "Moji needs a dictionary, so it downloads the standard one the next time it starts."]
             elif OCR_ENGINES.get(item.key) == config.ocr_provider:
-                lines += ["", f"{item.name} is your current OCR engine, so Moji may download it again the next time "
+                lines += ["", f"{item.name} is your current Text Reader, so Moji may download it again the next time "
                               f"it starts. To prevent that, first choose another engine in Settings > General."]
             elif item.key.startswith("offline_"):
                 lines += ["", f"Moji will ask before downloading \"{item.name}\" again."]
@@ -148,7 +174,7 @@ class DownloadsPage(QWidget):
                 offline_translator.unblock(removed)
             if stopped_ocr and removed:
                 self.ocr_processor.signals.status.emit(
-                    "Text recognition is off. Restart Moji or choose another OCR engine.", False)
+                    "Text recognition is off. Restart Moji or choose another Text Reader in Settings.", False)
             elif stopped_ocr:
                 self.ocr_processor.start_loading()  # the files are still there, so keep working
         return removed

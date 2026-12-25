@@ -1,7 +1,10 @@
 # meikipop/gui/settings_dialog.py
-from PyQt6.QtCore import Qt
+import logging
+import os
+
+from PyQt6.QtCore import QBuffer, QStandardPaths, Qt
 from PyQt6.QtGui import QColor, QIcon, QFontDatabase
-from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
+from PyQt6.QtWidgets import (QApplication, QFileDialog, QWidget, QDialog, QFormLayout, QComboBox,
                              QSpinBox, QCheckBox, QPushButton, QColorDialog, QVBoxLayout, QHBoxLayout,
                              QGroupBox, QDialogButtonBox, QLabel, QSlider, QDoubleSpinBox,
                              QTabWidget, QSizePolicy, QFontComboBox, QLineEdit, QListWidget,
@@ -9,16 +12,22 @@ from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
 
 from meikipop.dictionary.lookup import Lookup
 from meikipop.config.config import config, APP_NAME, APP_VERSION, BASED_ON, IS_WINDOWS
+from meikipop.gui import dialogs, guide, presets
+from meikipop.utils.followed_window import followed_window
+from meikipop.utils import problem_report
+from meikipop.utils.paths import paths
 from meikipop.gui.downloads_page import DownloadsPage
-from meikipop.gui.ui_theme import settings_stylesheet, THEME_CHOICES, display_name
+from meikipop.gui.ui_theme import settings_stylesheet, THEME_CHOICES, display_name, resolve_theme
 from meikipop.gui.info_icon import LabelIcon
-from meikipop.gui.input import InputLoop
+from meikipop.gui.input import PEEK_KEYS, InputLoop
 from meikipop.gui.popup import Popup
 from meikipop.gui.quality_picker import QualityPicker
 from meikipop.ocr.ocr import OcrProcessor, FALLBACK_PROVIDER
 import mss
 from meikipop.translate.engines import ENGINES, DeepL, GoogleCloud, GoogleFree, MicrosoftFree, Offline, LocalAI, SOURCE_LANGUAGES, TARGET_LANGUAGES
 from meikipop.translate.offline import offline_translator
+
+logger = logging.getLogger(__name__)
 
 THEMES = {
     "Nazeka": {
@@ -69,138 +78,150 @@ THEMES = {
     "Custom": {}
 }
 
+ROW_HEIGHT = 32
 LAYOUTS = {"Yomitan Style": "yomitan", "Classic (Compact)": "classic"}
 
 
-# Plain-English help behind the (i) icon, only for settings most people wouldn't understand
-# Clear, plain-English wording. Code keeps its original label names; these replace them on screen.
+# Clear, plain-English wording. Code keeps its original label names; these replace them on screen. Nobody should have to
+# know what OCR, an overlay or an engine is.
 LABELS = {
     # General
-    "App Theme": "Theme",
-    "Hotkey": "Lookup Hotkey",
-    "OCR Provider": "OCR Engine",
+    "App Theme": "Colors of Moji",
+    "Show Control Bar": "Show the Bar",
+    "Hotkey": "Key to Hold",
+    "OCR Provider": "Text Reader",
     "Position Mode": "Popup Position",
-    "Compact Mode": "Compact Layout",
+    "Compact Mode": "Small Popup",
     # Advanced
-    "Enable Auto Scan": "Enable Continuous Scanning",
-    "Only Scan on Mouse Move": "Scan Only on Mouse Movement",
-    "Scan Interval (Cooldown)": "Scan Interval",
-    "Show Popup without Hotkey": "Show Popup Without Hotkey",
+    "Enable Auto Scan": "Keep Reading the Screen",
+    "Only Scan on Mouse Move": "Only When the Mouse Moves",
+    "Scan Interval (Cooldown)": "Pause Between Readings",
+    "Show Popup without Hotkey": "Show Popup Without a Key",
+    "Google Lens Compression": "Smaller Uploads",
+    "Max Lookup Length": "Longest Word",
+    "Magpie Compatibility": "I Use Magpie",
+    "Enable Local AI Engine": "Use My Own AI App",
+    "Local AI Address": "Its Address",
+    "Local AI Model": "Its Model",
     # Popup content
-    "Show All Glosses": "Show All Definitions",
-    "Show Tags": "Show Usage Tags",
-    "Show Frequency": "Show Frequency Rank",
-    "Show Kanji Entries": "Show Kanji Entry",
+    "Show All Glosses": "Show All Meanings",
+    "Show Deconjugation": "Show Word Form",
+    "Show Part of Speech": "Show Word Type",
+    "Show Tags": "Show Usage Notes",
+    "Show Frequency": "Show How Common",
+    "Show Kanji Entries": "Show Kanji Meanings",
     "Show Examples": "Show Example Words",
+    "Show Components": "Show Kanji Parts",
     # Popup appearance
-    "Preset": "Color Preset",
+    "Preset": "Color Theme",
     "Popup Layout": "Layout",
     "Font Family": "Font",
-    "Font Size (Header)": "Headword Size",
-    "Font Size (Definitions)": "Definition Size",
+    "Font Size (Header)": "Size of the Word",
+    "Font Size (Definitions)": "Size of the Meanings",
     "Foreground": "Text",
-    "Highlight Word": "Headword",
-    "Highlight Reading": "Reading",
+    "Highlight Word": "Word",
+    "Highlight Reading": "Pronunciation",
     # Translate
-    "Enable Translate Mode": "Translation Mode",
-    "Engine": "Translation Engine",
-    "From": "Source Language",
-    "To": "Target Language",
-    "Translate Area": "Capture Area",
-    "Show Translation": "Translation Position",
-    "Hide When No Text": "Auto-Hide When Text Clears",
-    "Font Size": "Overlay Font Size",
-    "Check Every": "Refresh Interval",
-    "Select Region Hotkey": "Select Region Hotkey",
-    "Switch Mode Shortcut": "Mode Cycle Hotkey",
-    "Control Bar Shortcut": "Control Bar Hotkey",
-    "Always Show Current Mode": "Always Show Mode Indicator",
+    "Enable Translate Mode": "Translate Now",
+    "Engine": "Translator",
+    "From": "Translate From",
+    "To": "Translate Into",
+    "Translate Area": "Part of the Screen",
+    "Show Translation": "Show Translations",
+    "Hide When No Text": "Hide When Text Is Gone",
+    "Font Size": "Text Size",
+    "Check Every": "Look for New Text Every",
+    "Toggle Hotkey": "Translate On or Off",
+    "Select Region Hotkey": "Draw a New Region",
+    "Switch Mode Shortcut": "Go to the Next Mode",
+    "Control Bar Shortcut": "Hide or Show the Bar",
+    "Always Show Current Mode": "Always Show the Mode",
 }
 GROUP_TITLES = {
-    "Moji": "Appearance",
-    "Core Settings": "Lookup",
-    "Popup Behavior": "Popup",
-    "Lookup Engine": "OCR",
-    "Auto Scan Mode": "Continuous Scanning",
-    "Vocab Entry Content": "Vocabulary",
+    "Moji": "How Moji Looks",
+    "Core Settings": "Looking Up Words",
+    "Popup Behavior": "The Popup With the Meaning",
+    "Lookup Engine": "Special Cases",
+    "Auto Scan Mode": "Look Up Without Waiting",
+    "Vocab Entry Content": "Words",
     "Kanji Entry Content": "Kanji",
-    "Colors": "Custom Colors",
-    "Translate Mode": "Translation",
-    "Translation Box": "Overlay && Hotkeys",
+    "Colors": "Your Own Colors",
+    "Typography": "Text",
+    "Translate Mode": "Translating",
+    "Translation Box": "While Translating",
+    "Shortcuts": "Keyboard Shortcuts",
+    "Local AI Translation": "Your Own AI App (For Experts)",
 }
 
 # Help behind the (i) icon, only where a setting isn't self-explanatory. Keyed by the displayed label.
 HELP = {
-    "OCR Engine": "The engine that recognizes text in screenshots.\n\n"
-                  "• Chrome Screen AI (recommended): most accurate on stylized game fonts, and reads Korean too. Runs locally. "
-                  "Downloads about 77 MB on first use.\n"
-                  "• Meiki OCR: fast, Japanese only. It can't read Korean. Runs locally.\n"
-                  "• Google Lens: highly accurate, but screenshots are sent to Google.",
-    "Show Control Bar": "The bar at the top of the screen that switches modes, areas and languages, and pauses Moji.\n\n"
-                        "When off, its small tab is gone too. You can still do all of this from the Moji icon in "
-                        "the taskbar corner and in Settings.",
-    "Popup Position": "Where the dictionary popup appears.\n\n"
-                      "• Above/Below Text: keeps the popup off the line you're reading. Recommended for games "
+    "Text Reader": "What Moji uses to read the text on your screen.\n\n"
+                   "• Chrome Screen AI (recommended): the most accurate, also for fancy game letters, and it reads Korean too. "
+                   "Works on this PC. Downloads about 77 MB the first time.\n"
+                   "• Meiki OCR: fast, and only for Japanese. Works on this PC.\n"
+                   "• Google Lens: very accurate, but pictures of your screen are sent to Google.",
+    "Show the Bar": "The bar on your screen that switches between looking up and translating, sets the languages, and pauses Moji. "
+                    "You can drag it anywhere.\n\n"
+                    "When off, its small tab is gone too. You can still do all of this from the Moji icon in "
+                    "the taskbar corner and in Settings.",
+    "Bar Opacity": "How see-through the bar is while you don't use it. It is always fully visible under the mouse.",
+    "Key to Hold": "Hold this key and point at a Japanese word to see its meaning.",
+    "Popup Position": "Where the meaning of a word appears.\n\n"
+                      "• Above or Below the Text: never covers the line you're reading. Recommended for games "
                       "and visual novels.\n"
-                      "• Below, Beside or Diagonal to Cursor: follows the cursor and flips near screen edges.",
-    "Google Lens Compression": "Compresses screenshots before upload. Faster on slow connections at a slight "
-                               "cost in accuracy. Applies to Google Lens only.",
-    "Max Lookup Length": "Maximum number of characters scanned from the cursor when matching a word. "
-                         "Higher values match longer expressions. The default of 25 covers nearly everything.",
-    "Magpie Compatibility": "Enable only if you run games through the Magpie upscaler, so the popup aligns "
-                            "with the scaled image.",
-    "Enable Continuous Scanning": "Reads the screen continuously in the background so the popup appears instantly, "
-                           "at the cost of higher CPU usage.\n"
-                           "When off, the screen is only read while the lookup hotkey is held (recommended for games).",
-    "Scan Only on Mouse Movement": "Requires Continuous Scanning. Pauses scanning while the cursor is stationary "
-                                   "to reduce CPU usage. Text that changes while the cursor is still is picked up "
-                                   "on the next movement.",
-    "Scan Interval": "Requires Continuous Scanning. Minimum time between scans. Lower is more responsive; higher "
-                     "uses less CPU.",
-    "Show Popup Without Hotkey": "Requires Continuous Scanning. Shows the popup on hover alone, without holding "
-                                 "the lookup hotkey.",
-    "Show All Definitions": "Lists every definition instead of only the primary ones (Classic layout).",
-    "Show Deconjugation": "Shows how an inflected word was traced back to its dictionary form, "
-                          "e.g. 食べました: polite past of 食べる.",
-    "Translation Engine": "All options are free.\n\n"
-                          "• Google Translate: excellent quality, but rate-limited under heavy use. Custom Region only.\n"
-                          "• Microsoft Translator: comparable quality, no key. Text is sent to Microsoft. "
-                          "Suitable for full screens.\n"
-                          "• Offline: an AI translation model on this PC. No limits, and nothing is sent online. "
-                          "Choose its quality below. Needs a one-time download, and Moji asks first.\n"
-                          "• DeepL / Google Cloud: your own API key (both include a free monthly allowance).",
-    "DeepL API Key": "Free keys are available at deepl.com/pro-api and end in ':fx'. Stored locally only.",
-    "Google Cloud API Key": "A Google Cloud key with the Cloud Translation API enabled. Stored locally only.",
-    "Enable Local AI Engine": "Adds Local AI to the Translation Engine list. It uses an AI model running in a "
-                              "separate app on this PC (Ollama or LM Studio) for the most natural translations, "
-                              "free and unlimited. Requires installing that app, downloading a model in it, and a "
-                              "capable graphics card.",
-    "Local AI Address": "The OpenAI-compatible endpoint of your local AI server.\n"
-                        "Ollama: http://localhost:11434/v1\nLM Studio: http://localhost:1234/v1",
-    "Local AI Model": "The model name as listed in your AI app, e.g. qwen2.5:7b. Qwen models perform "
-                      "especially well with Japanese, Chinese and Korean.",
-    "Capture Area": "Custom Region translates only a region you select (ideal for subtitles and dialogue boxes). "
-                    "A screen translates everything on that monitor.",
-    "Translation Position": "Overlay on Text: each translation is drawn over its source text.\n"
-                     "Panel Below Region: the full translation appears in a panel beneath the region, leaving "
-                     "the original visible.",
-    "Translation Style": "How translations drawn over the text look.\n\n"
-                         "• Blend In: matches the original's colors, size and alignment, so it looks like part of "
-                         "the game or page.\n"
-                         "• Solid Box: a box in your Color Preset. Always the same look and easy to spot.",
-    "Overlay Font Size": "Used by Solid Box and by the panel. Blend In uses the size of the original text.",
-    "Show Original Text": "Shows the original text above the translation, in the panel.\n\n"
-                          "Only works when Translation Position is Panel Below Region, which needs Capture Area set "
-                          "to Custom Region. With Overlay on Text, the translation covers the original instead.",
-    "Refresh Interval": "How often the capture area is checked for new text. Lower is more responsive; higher "
-                        "uses less CPU. A small region drawn around subtitles is always checked as fast as possible.",
-    "Mode Cycle Hotkey": "Cycles between Lookup, Translating a Custom Region, and Translating the screen under "
-                         "the cursor. A brief indicator in the top-right corner shows the active mode.",
-    "Control Bar Hotkey": "Hides the bar at the top of the screen, or brings it back. While it is hidden, a small "
-                          "tab stays there, and clicking that brings it back too.\n\n"
-                          "Does nothing while Show Control Bar is off.",
-    "Always Show Mode Indicator": "Keeps the mode indicator visible at all times instead of briefly after each "
-                                  "change. It is excluded from screenshots and recordings.",
+                      "• Below, Beside or Diagonal to Cursor: goes along with the mouse.",
+    "Smaller Uploads": "Only for Google Lens. Sends smaller pictures. Faster with a slow internet connection, but a little less accurate.",
+    "Longest Word": "How many letters after the mouse Moji looks at to find a word. Higher finds longer expressions. "
+                    "25 is enough for nearly everything.",
+    "I Use Magpie": "Magpie is a program that makes small game windows larger. Turn this on if you use it, so the popup "
+                    "appears in the right place.",
+    "Keep Reading the Screen": "Reads the screen all the time, so a meaning appears instantly. This uses more of your PC's power.\n\n"
+                               "When off, Moji only reads while you hold the key. Better for games.",
+    "Only When the Mouse Moves": "Needs Keep Reading the Screen. Saves power by not reading while the mouse stands still. New text is "
+                                 "then noticed when you move the mouse again.",
+    "Pause Between Readings": "Needs Keep Reading the Screen. Shorter reacts faster, longer uses less power.",
+    "Show Popup Without a Key": "Needs Keep Reading the Screen. Pointing at a word is enough, without holding a key.",
+    "Show All Meanings": "Lists every meaning instead of only the main ones. Only for the Classic layout.",
+    "Show Word Form": "Explains the form of a word, such as 食べました: the polite past of 食べる.",
+    "Show Word Type": "Shows whether it is a noun, a verb and so on.",
+    "Show Usage Notes": "Shows notes such as slang, polite, or only used in writing.",
+    "Show How Common": "Shows how often a word is used. 1 is the most common word.",
+    "Translator": "All of them are free.\n\n"
+                  "• Google Translate: very good, but it stops working for a while after a lot of text. Only for a Region.\n"
+                  "• Microsoft Translator: about as good, also for the full screen. Your text is sent to Microsoft.\n"
+                  "• Offline: an AI that works on this PC. No limits, and nothing is sent online. "
+                  "You choose its quality below. It has to be downloaded once, and Moji asks first.\n"
+                  "• DeepL and Google Cloud: for people who have their own key (both are free up to a monthly amount).",
+    "DeepL API Key": "A kind of password from DeepL. You get a free one at deepl.com/pro-api, and it ends in ':fx'. It stays on this PC.",
+    "Google Cloud API Key": "A kind of password from Google Cloud, with the Cloud Translation API turned on. It stays on this PC.",
+    "Use My Own AI App": "Adds “My Own AI App” to the list of translators. It uses an AI in another program on this PC "
+                         "(Ollama or LM Studio). It is free, but you have to install that program and an AI model yourself, "
+                         "and need a strong graphics card.",
+    "Its Address": "Where Moji finds the other program.\n"
+                   "Ollama: http://localhost:11434/v1\nLM Studio: http://localhost:1234/v1",
+    "Its Model": "The name of the model as the other program shows it, such as qwen2.5:7b. Qwen models are good "
+                 "with Japanese, Chinese and Korean.",
+    "Part of the Screen": "• Region: only a box that you draw. Best for subtitles and dialogue.\n"
+                          "• Full Screen: everything on that screen.\n"
+                          "• Window: only one window, also when you move it. Choose it with Window on the bar.",
+    "Show Translations": "• On Top of the Text: every translation covers its own text.\n"
+                         "• In a Box Below: the translation appears below the region, and you still see the original.",
+    "Translation Style": "How translations on top of the text look.\n\n"
+                         "• Blend In: the same color and size as the original, as if it had always been there.\n"
+                         "• Solid Box: always the same box in your Color Theme. Easy to read on anything.",
+    "Text Size": "For Solid Box and In a Box Below. Blend In uses the size of the original text.",
+    "Show Original Text": "Shows the original text above the translation.\n\n"
+                          "Only works with In a Box Below, which needs a Region. On Top of the Text covers the original instead.",
+    "Look for New Text Every": "Shorter reacts faster, longer uses less of your PC's power. A small region around "
+                               "subtitles is always checked as fast as possible.",
+    "Hold to See the Original": "While you hold this key, the translations step aside and you see the original text. Point at a "
+                                "Japanese word to see its meaning. Let go, and the translations are back.",
+    "Go to the Next Mode": "From looking up words to translating a region, then to translating the full screen, and back again.",
+    "Hide or Show the Bar": "Hides the bar on your screen, or brings it back. While it is hidden, a small "
+                            "tab stays at the edge, and clicking that brings it back too.\n\n"
+                            "Does nothing while Show the Bar is off.",
+    "Always Show the Mode": "Moji shows in the top-right corner what it does now, for a moment after each change. This keeps it there. "
+                            "It is never in screenshots or recordings.",
 }
 
 
@@ -281,7 +302,7 @@ class SettingsDialog(QDialog):
         self.lookup = lookup
 
         self.setWindowTitle(f"{APP_NAME} Settings")
-        self.setWindowIcon(QIcon("icon.ico"))
+        self.setWindowIcon(QIcon(paths.get_resource_path("icon.ico")))
         self.setMinimumSize(900, 640)
 
         # Keep track of all form layouts to unify their spacing later
@@ -301,6 +322,23 @@ class SettingsDialog(QDialog):
         self.tab_general = QWidget()
         self.tab_general_layout = QVBoxLayout(self.tab_general)
 
+        preset_group = QGroupBox("Presets")
+        preset_layout = QVBoxLayout(preset_group)
+        self.presets = presets.PresetPicker()
+        self.presets.picked.connect(self._use_preset)
+        self.guide_button = QPushButton("Open the Guide")
+        self.guide_button.setAutoDefault(False)
+        self.guide_button.clicked.connect(self._open_guide)
+        preset_text = QLabel("One click sets everything that suits what you are doing, right away.")
+        preset_text.setObjectName("muted")
+        preset_row = QHBoxLayout()
+        preset_row.addWidget(preset_text, 1)
+        preset_row.addWidget(self.guide_button)
+        preset_layout.setSpacing(10)
+        preset_layout.addWidget(self.presets)
+        preset_layout.addLayout(preset_row)
+        self.tab_general_layout.addWidget(preset_group)
+
         # --- Group 0: Moji ---
         app_group = QGroupBox("Moji")
         app_layout = QFormLayout()
@@ -309,12 +347,30 @@ class SettingsDialog(QDialog):
         self.app_theme_combo.addItems(THEME_CHOICES)
         self.app_theme_combo.setCurrentText(config.app_theme)
         self.app_theme_combo.setToolTip("Look of this window and the tray menu. 'System' follows Windows light/dark mode.")
-        self.app_theme_combo.currentTextChanged.connect(lambda name: self.setStyleSheet(settings_stylesheet(name)))
+        self.app_theme_combo.currentTextChanged.connect(self._show_theme)
         self._set_expanding(self.app_theme_combo)
         app_layout.addRow("App Theme:", self.app_theme_combo)
         self.control_bar_check = QCheckBox()
         self.control_bar_check.setChecked(config.control_bar_enabled)
         app_layout.addRow("Show Control Bar:", self.control_bar_check)
+        self.bar_opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        self.bar_opacity_slider.setAccessibleName("Bar Opacity")
+        self.bar_opacity_slider.setRange(10, 100)
+        self.bar_opacity_slider.setMinimumHeight(24)
+        self.bar_opacity_slider.setValue(config.control_bar_opacity)
+        self.bar_opacity_label = QLabel(f"{config.control_bar_opacity}%")
+        self.bar_opacity_label.setMinimumWidth(38)
+        self.bar_opacity_slider.valueChanged.connect(self._preview_bar_opacity)
+        self.control_bar_check.toggled.connect(self.bar_opacity_slider.setEnabled)
+        self.bar_opacity_slider.setEnabled(config.control_bar_enabled)
+        if translate_controller:
+            self.finished.connect(lambda _: translate_controller.bar_opacity_previewed.emit(None))
+        opacity_row = QWidget()
+        opacity_row_layout = QHBoxLayout(opacity_row)
+        opacity_row_layout.setContentsMargins(0, 0, 0, 0)
+        opacity_row_layout.addWidget(self.bar_opacity_slider, 1)
+        opacity_row_layout.addWidget(self.bar_opacity_label)
+        app_layout.addRow("Bar Opacity:", opacity_row)
         app_group.setLayout(app_layout)
         self.tab_general_layout.addWidget(app_group)
 
@@ -431,14 +487,14 @@ class SettingsDialog(QDialog):
 
         self.popup_position_combo = QComboBox()
         self.popup_mode_map = {
-            "Above/Below Text (Visual Novel)": "visual_novel_mode",
+            "Above or Below the Text": "visual_novel_mode",
             "Below Cursor": "flip_vertically",
             "Beside Cursor": "flip_horizontally",
             "Diagonal to Cursor": "flip_both",
         }
         self.popup_position_combo.addItems(list(self.popup_mode_map.keys()))
         current_friendly_name = next(
-            (k for k, v in self.popup_mode_map.items() if v == config.popup_position_mode), "Above/Below Text (Visual Novel)"
+            (k for k, v in self.popup_mode_map.items() if v == config.popup_position_mode), "Above or Below the Text"
         )
         self.popup_position_combo.setCurrentText(current_friendly_name)
         self._set_expanding(self.popup_position_combo)
@@ -538,10 +594,11 @@ class SettingsDialog(QDialog):
         opacity_layout.setContentsMargins(0, 0, 0, 0)
         self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
         self.opacity_slider.setRange(50, 255)
+        self.opacity_slider.setMinimumHeight(24)
         self.opacity_slider.setValue(config.background_opacity)
-        self.opacity_label = QLabel(f"{config.background_opacity}")
-        self.opacity_label.setMinimumWidth(30)
-        self.opacity_slider.valueChanged.connect(lambda val: self.opacity_label.setText(str(val)))
+        self.opacity_label = QLabel(f"{config.background_opacity / 2.55:.0f}%")
+        self.opacity_label.setMinimumWidth(38)
+        self.opacity_slider.valueChanged.connect(lambda val: self.opacity_label.setText(f"{val / 2.55:.0f}%"))
         self.opacity_slider.valueChanged.connect(self._mark_as_custom)
         opacity_layout.addWidget(self.opacity_slider)
         opacity_layout.addWidget(self.opacity_label)
@@ -676,18 +733,20 @@ class SettingsDialog(QDialog):
         tr_layout.addRow("To:", self.translate_target_combo)
 
         self.translate_area_combo = QComboBox()
-        self.translate_area_combo.addItem("Custom Region", "region")
+        self.translate_area_combo.addItem("Region (A Box You Draw)", "region")
         with mss.mss() as sct:
             for i, mon in enumerate(sct.monitors[1:], start=1):
-                self.translate_area_combo.addItem(f"Screen {i} ({mon['width']}×{mon['height']})", str(i))
+                self.translate_area_combo.addItem(f"Full Screen {i} ({mon['width']}×{mon['height']})", str(i))
+        if config.translate_area == "window":  # a window is chosen on the bar or in the tray menu
+            self.translate_area_combo.addItem(f"Window: {followed_window.name}", "window")
         idx = self.translate_area_combo.findData(config.translate_area)
         self.translate_area_combo.setCurrentIndex(max(idx, 0))
         self.translate_area_combo.currentIndexChanged.connect(self._update_translate_display_state)
         tr_layout.addRow("Translate Area:", self.translate_area_combo)
 
         self.translate_display_combo = QComboBox()
-        self.translate_display_combo.addItem("Overlay on Text", "inplace")
-        self.translate_display_combo.addItem("Panel Below Region", "box")
+        self.translate_display_combo.addItem("On Top of the Text", "inplace")
+        self.translate_display_combo.addItem("In a Box Below", "box")
         self.translate_display_combo.setCurrentIndex(max(self.translate_display_combo.findData(config.translate_display), 0))
         self.translate_display_label = QLabel("Show Translation:")
         tr_layout.addRow(self.translate_display_label, self.translate_display_combo)
@@ -710,7 +769,7 @@ class SettingsDialog(QDialog):
         self.translate_show_original_check = QCheckBox()
         self.translate_show_original_check.setChecked(config.translate_show_original)
         self.translate_show_original_label = QLabel("Show Original Text:")
-        self.translate_show_original_note = QLabel("Only works with Panel Below Region")
+        self.translate_show_original_note = QLabel("Only with “In a Box Below”")
         self.translate_show_original_note.setObjectName("muted")
         show_original_row = QHBoxLayout()
         show_original_row.setSpacing(12)
@@ -736,9 +795,20 @@ class SettingsDialog(QDialog):
         self.translate_interval_spin.setToolTip("How often the region is checked for new text")
         tr_box_layout.addRow("Check Every:", self.translate_interval_spin)
 
+        tr_box_group.setLayout(tr_box_layout)
+        tab_translate_layout.addWidget(tr_box_group)
+        tr_box_group = QGroupBox("Shortcuts")
+        tr_box_layout = QFormLayout()
+        self.form_layouts.append(tr_box_layout)
         self.translate_toggle_hotkey_edit = QLineEdit(pretty_hotkey(config.translate_toggle_hotkey))
         self.translate_toggle_hotkey_edit.setToolTip("e.g. ctrl+alt+t (Windows only)")
         tr_box_layout.addRow("Toggle Hotkey:", self.translate_toggle_hotkey_edit)
+
+        self.peek_key_combo = QComboBox()
+        for name, (key, _) in PEEK_KEYS.items():
+            self.peek_key_combo.addItem(name, key)
+        self.peek_key_combo.setCurrentIndex(max(self.peek_key_combo.findData(config.peek_key), 0))
+        tr_box_layout.addRow("Hold to See the Original:", self.peek_key_combo)
 
         self.translate_region_hotkey_edit = QLineEdit(pretty_hotkey(config.translate_region_hotkey))
         self.translate_region_hotkey_edit.setToolTip("e.g. ctrl+alt+r (Windows only)")
@@ -773,16 +843,13 @@ class SettingsDialog(QDialog):
         about_layout = QVBoxLayout(self.tab_about)
         about_group = QGroupBox(f"{APP_NAME} {APP_VERSION}")
         about_inner = QVBoxLayout()
-        about_text = QLabel(
-            f"Screen OCR popup dictionary and translator for Japanese, Chinese and Korean.<br><br>"
-            f"Based on {BASED_ON} by rtr46 "
-            f"(<a href='https://github.com/rtr46/meikipop'>github.com/rtr46/meikipop</a>).<br>"
-            f"Licensed under the GNU General Public License v3.")
+        self.about_text = about_text = QLabel()
         about_text.setWordWrap(True)
         about_text.setOpenExternalLinks(True)
         about_inner.addWidget(about_text)
         about_group.setLayout(about_inner)
         about_layout.addWidget(about_group)
+        about_layout.addWidget(self._report_card())
         about_layout.addStretch()
         self.tabs.addTab(self.tab_about, "About")
         main_layout.addWidget(self.tabs)
@@ -798,7 +865,7 @@ class SettingsDialog(QDialog):
         button_bar_layout.setContentsMargins(24, 10, 18, 16)
         button_bar_layout.addWidget(buttons)
         main_layout.addWidget(button_bar)
-        self.setStyleSheet(settings_stylesheet(config.app_theme))
+        self._show_theme(config.app_theme)
 
         # Calculate Layout Alignment
         self._finalize_layout_styling()
@@ -812,6 +879,58 @@ class SettingsDialog(QDialog):
         self._update_translate_display_state()
         self._update_translate_style_state()
         self._update_local_ai_state(self.local_ai_enabled_check.isChecked())
+
+    def _show_theme(self, name):
+        self.setStyleSheet(settings_stylesheet(name))
+        self.about_text.setText(  # links don't take their color from the style sheet
+            f"Shows the meaning of Japanese words on your screen, and translates Japanese, Chinese and Korean.<br><br>"
+            f"Based on {BASED_ON} by rtr46 (<a style='color: {resolve_theme(name)['accent_text']}' "
+            f"href='https://github.com/rtr46/meikipop'>github.com/rtr46/meikipop</a>).<br>"
+            f"Licensed under the GNU General Public License v3.")
+
+    def _report_card(self):
+        card = QGroupBox("Something Doesn't Work?")
+        inner = QVBoxLayout(card)
+        text = QLabel("Moji can save a file that helps to find the problem. It has Moji's messages, your settings without any keys, "
+                      "and how long things took. It has no text from your screen, and it is not sent anywhere.")
+        text.setObjectName("muted")
+        text.setWordWrap(True)
+        inner.addWidget(text)
+        row = QHBoxLayout()
+        self.report_picture_check = QCheckBox()
+        self.report_picture_check.setObjectName("tick")
+        picture_label = QLabel("Also add a picture of my screen")
+        picture_label.setBuddy(self.report_picture_check)
+        self.report_picture_check.setAccessibleName(picture_label.text())
+        self.report_button = QPushButton("Save Problem Report...")
+        self.report_button.setAutoDefault(False)
+        self.report_button.clicked.connect(self._save_report)
+        row.addWidget(self.report_picture_check)
+        row.addWidget(picture_label, 1)
+        row.addWidget(self.report_button)
+        inner.addLayout(row)
+        return card
+
+    def _save_report(self):
+        start = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+        folder = QFileDialog.getExistingDirectory(self, "Where should the problem report go?", start)
+        if not folder:
+            return
+        picture = b""
+        if self.report_picture_check.isChecked():
+            data = QBuffer()
+            data.open(QBuffer.OpenModeFlag.WriteOnly)
+            self.screen().grabWindow(0).save(data, "PNG")
+            picture = bytes(data.data())
+        monitors = [(round(s.size().width() * s.devicePixelRatio()), round(s.size().height() * s.devicePixelRatio()), s.devicePixelRatio())
+                    for s in QApplication.screens()]
+        try:
+            path = problem_report.save(folder, monitors, picture)
+        except OSError as e:
+            logger.error(f"Could not save the problem report: {e}")
+            dialogs.tell("The report wasn't saved", "Moji can't write to that folder. Please choose another one.", self)
+            return
+        dialogs.tell("The report is saved", f"{os.path.basename(path)}\n\nYou can open it to see what is in it before you send it to anyone.", self)
 
     def _update_local_ai_state(self, enabled):
         """Local AI only appears in the Translation Engine list once enabled on the Advanced page."""
@@ -927,13 +1046,18 @@ class SettingsDialog(QDialog):
         for layout in self.form_layouts:
             # Important: AllNonFixedFieldsGrow ensures combo boxes fill the space
             layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-            layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+            layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             layout.setHorizontalSpacing(15)  # Unified gap size
+            layout.setVerticalSpacing(6)
 
             for i in range(layout.rowCount()):
                 item = layout.itemAt(i, QFormLayout.ItemRole.LabelRole)
                 if item and item.widget():
                     item.widget().setMinimumWidth(widths.get(page_of(layout), 0))
+                    item.widget().setMinimumHeight(ROW_HEIGHT)  # so switches, lists and sliders stand in even rows
+                    field = layout.itemAt(i, QFormLayout.ItemRole.FieldRole)
+                    if field and field.widget():
+                        field.widget().setMinimumHeight(ROW_HEIGHT)
 
     def _update_auto_scan_state(self, is_checked):
         """Grays out auto scan options if the main toggle is off."""
@@ -983,6 +1107,34 @@ class SettingsDialog(QDialog):
             self._update_color_buttons()
             self._mark_as_custom()
 
+    def _use_preset(self, name):
+        if self.translate_controller and presets.use(name, self.translate_controller, self):
+            self._show_preset_settings()
+        self.presets.show_chosen(presets.current())
+
+    def _show_preset_settings(self):
+        """The preset is already in use. The rest of this window has to show it too, or Save would undo it."""
+        self.translate_enabled_check.setChecked(config.translate_enabled)
+        self.translate_area_combo.setCurrentIndex(max(self.translate_area_combo.findData(config.translate_area), 0))
+        self.translate_display_combo.setCurrentIndex(max(self.translate_display_combo.findData(config.translate_display), 0))
+        self.translate_style_combo.setCurrentIndex(max(self.translate_style_combo.findData(config.translate_style), 0))
+        self.translate_hide_empty_check.setChecked(config.translate_hide_when_empty)
+        self.translate_interval_spin.setValue(config.translate_interval_seconds)
+        self.auto_scan_check.setChecked(config.auto_scan_mode)
+        self.auto_scan_no_hotkey_check.setChecked(config.auto_scan_mode_lookups_without_hotkey)
+        self.popup_position_combo.setCurrentText(next(k for k, v in self.popup_mode_map.items() if v == config.popup_position_mode))
+
+    def _open_guide(self):
+        self.reject()
+        if self.translate_controller:
+            guide.show(self.translate_controller)
+
+    def _preview_bar_opacity(self, percent):
+        """The real bar shows it at once. It is only kept with Save."""
+        self.bar_opacity_label.setText(f"{percent}%")
+        if self.translate_controller:
+            self.translate_controller.bar_opacity_previewed.emit(percent)
+
     def save_and_accept(self):
         # Update OCR Provider
         selected_provider = self.ocr_provider_combo.currentData()
@@ -1023,6 +1175,7 @@ class SettingsDialog(QDialog):
         if self.control_bar_check.isChecked() and not config.control_bar_enabled:
             config.control_bar_hidden = False  # someone who turns it on wants to see it
         config.control_bar_enabled = self.control_bar_check.isChecked()
+        config.control_bar_opacity = self.bar_opacity_slider.value()
         config.translate_enabled = self.translate_enabled_check.isChecked()
         config.translate_engine = self.translate_engine_combo.currentData()
         if self.quality_picker.level() != offline_translator.level():
@@ -1047,6 +1200,7 @@ class SettingsDialog(QDialog):
         config.translate_font_size = self.translate_font_spin.value()
         config.translate_interval_seconds = self.translate_interval_spin.value()
         config.translate_toggle_hotkey = self.translate_toggle_hotkey_edit.text().strip().lower()
+        config.peek_key = self.peek_key_combo.currentData()
         config.translate_region_hotkey = self.translate_region_hotkey_edit.text().strip().lower()
         config.mode_cycle_hotkey = self.mode_cycle_hotkey_edit.text().strip().lower()
         config.control_bar_hotkey = self.control_bar_hotkey_edit.text().strip().lower()

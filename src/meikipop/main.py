@@ -11,11 +11,13 @@ import sys
 import threading
 
 from PyQt6.QtCore import qInstallMessageHandler
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication
 
 from meikipop.config.config import APP_NAME, APP_VERSION, config
 from meikipop.dictionary.lookup import DICT_PATH, Lookup
 from meikipop.gui.control_bar import ControlBar
+from meikipop.gui.guide import show_on_first_start
 from meikipop.gui.dictionary_setup import ensure_dictionary
 from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
@@ -25,6 +27,7 @@ from meikipop.ocr.ocr import OcrProcessor
 from meikipop.screenshot.screenmanager import ScreenManager
 from meikipop.utils.downloads import moji_files, remove_pending
 from meikipop.utils.lastest_queue import LatestValueQueue
+from meikipop.utils.paths import paths
 from meikipop.translate.worker import TranslateWorker
 from meikipop.gui.translate_overlay import TranslateController
 
@@ -65,6 +68,7 @@ def run_gui():
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(QIcon(paths.get_resource_path("icon.ico")))  # for every window that has none of its own
     app.setStyle("Fusion")  # consistent base for Moji's own styled windows
 
     if not ensure_dictionary(DICT_PATH):
@@ -82,7 +86,9 @@ def run_gui():
     translate_controller = TranslateController(translate_worker, shared_state)
     tray_icon = TrayIcon(screen_manager, ocr_processor, popup_window, input_loop, lookup, translate_controller)
     control_bar = ControlBar(translate_controller, screen_manager, tray_icon)
+    input_loop.on_peek = translate_controller.peek_changed.emit
     popup_window.is_blocked = control_bar.is_under_mouse
+    show_on_first_start(translate_controller)
     ocr_processor.signals.status.connect(translate_controller.show_status)
     ocr_processor.signals.status.connect(tray_icon.show_status)
 

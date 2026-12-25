@@ -13,6 +13,8 @@ from meikipop.config.config import config, IS_MACOS
 from meikipop.dictionary.lookup import DictionaryEntry, KanjiEntry
 from meikipop.gui.magpie_manager import magpie_manager
 from meikipop.gui.entry_render import MAX_SENSES, render_word_entry
+from meikipop.gui.translate_overlay import hide_from_screen_capture
+from meikipop.utils import open_windows
 
 # macOS-specific imports for focus management
 if IS_MACOS:
@@ -40,6 +42,7 @@ class Popup(QWidget):
         self.input_loop = input_loop
 
         self.is_visible = False
+        self._left_out = False  # of screenshots
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.process_latest_data_loop)
         self.timer.start(10)
@@ -181,7 +184,7 @@ class Popup(QWidget):
         self._last_max_height = max_height
 
         if self._latest_data and self.input_loop.is_virtual_hotkey_down() and config.is_enabled \
-                and not config.translate_enabled and not self.is_blocked():
+                and not config.lookups_paused and not self.is_blocked():
             self.show_popup()
         else:
             self.hide_popup()
@@ -515,11 +518,21 @@ class Popup(QWidget):
         logger.debug("...successfully acquired lock by show_popup")
 
         self._store_active_window_on_mac()
+        self._leave_out_of_screenshots(config.peeking)
         self.show()
         if IS_MACOS:
             self.raise_()
 
         self.is_visible = True
+
+    def _leave_out_of_screenshots(self, left_out: bool):
+        """Translate mode goes on reading while someone looks at the original. To it, the popup would be a window that
+        covers the text."""
+        if left_out == self._left_out:
+            return
+        self._left_out = left_out
+        hide_from_screen_capture(self, left_out)
+        (open_windows.see_through.add if left_out else open_windows.see_through.discard)(int(self.winId()))
 
     def reapply_settings(self):
         logger.debug("Popup: Re-applying settings and triggering font recalibration.")

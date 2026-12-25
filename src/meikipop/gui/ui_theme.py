@@ -12,37 +12,38 @@ from PyQt6.QtGui import QGuiApplication
 
 from meikipop.utils.paths import paths
 
-# Each theme: window background, card surface, input field, border, text, muted text, accent, accent text
+# Each theme: window background, card surface, input field, border, text, muted text, accent and the text on it, and text
+# in the accent color. Every text has a contrast of at least 4.5 with what is behind it (tests/test_control_bar.py)
 APP_THEMES = {
     "Light":     dict(bg="#F5F5F7", surface="#FFFFFF", field="#FFFFFF", border="#E2E2E7", text="#1C1C1F",
-                      muted="#6E6E78", accent="#2F6FEB", on_accent="#FFFFFF", hover="#ECECF1"),
+                      muted="#6E6E78", accent="#2B69E3", accent_text="#2461D8", on_accent="#FFFFFF", hover="#ECECF1"),
     "Dark":      dict(bg="#1B1B1E", surface="#242428", field="#2C2C31", border="#36363C", text="#ECECEF",
-                      muted="#A1A1AA", accent="#5B8DEF", on_accent="#FFFFFF", hover="#303036"),
+                      muted="#A1A1AA", accent="#3A6FDB", accent_text="#7BA4F4", on_accent="#FFFFFF", hover="#303036"),
     "OLED Dark": dict(bg="#000000", surface="#0B0B0C", field="#121214", border="#202024", text="#E8E8EA",
-                      muted="#8D8D95", accent="#5B8DEF", on_accent="#FFFFFF", hover="#17171A"),
+                      muted="#8D8D95", accent="#3A6FDB", accent_text="#7BA4F4", on_accent="#FFFFFF", hover="#17171A"),
     # Subtle, creative ones: same clarity, just a different mood
     "Sakura":    dict(bg="#FAF6F6", surface="#FFFFFF", field="#FFFFFF", border="#EEE2E3", text="#2A2224",
-                      muted="#7D6B6E", accent="#C2577A", on_accent="#FFFFFF", hover="#F5ECED"),
+                      muted="#7D6B6E", accent="#BC4C70", accent_text="#B0446A", on_accent="#FFFFFF", hover="#F5ECED"),
     "Midnight":  dict(bg="#10141D", surface="#171C28", field="#1D2331", border="#262E3F", text="#E5E9F2",
-                      muted="#95A0B6", accent="#8291F7", on_accent="#0E1220", hover="#202838"),
+                      muted="#95A0B6", accent="#8291F7", accent_text="#97A4FA", on_accent="#0E1220", hover="#202838"),
     "Sumi":      dict(bg="#1A1917", surface="#23221F", field="#2A2925", border="#35332E", text="#EEEAE2",
-                      muted="#A8A196", accent="#E0663F", on_accent="#FFFFFF", hover="#2E2C28"),
+                      muted="#A8A196", accent="#C54A22", accent_text="#EE8360", on_accent="#FFFFFF", hover="#2E2C28"),
 }
 THEME_CHOICES = ["System"] + list(APP_THEMES.keys())
 
 # Nicer, title-cased names for things whose internal names are stored in settings
 DISPLAY_NAMES = {
-    "meikiocr (local)": "Meiki OCR (Local)",
+    "meikiocr (local)": "Meiki OCR (On This PC)",
     "Google Lens (remote)": "Google Lens (Online)",
-    "Chrome Screen AI (local)": "Chrome Screen AI (Local)",
-    "mida + VOCR6 (local)": "Mida + VOCR6 (Local)",
+    "Chrome Screen AI (local)": "Chrome Screen AI (On This PC)",
+    "mida + VOCR6 (local)": "Mida + VOCR6 (On This PC)",
     "owocr (Websocket)": "OWOCR (WebSocket)",
-    "Google Translate (free, no key)": "Google Translate (Free, No Key)",
-    "Microsoft Translator (free, no key)": "Microsoft Translator (Free, No Key)",
-    "Offline (free, on this PC)": "Offline (Free, Local)",
-    "Local AI (Ollama / LM Studio)": "Local AI (Ollama / LM Studio)",
-    "DeepL (your API key)": "DeepL (Your API Key)",
-    "Google Cloud (your API key)": "Google Cloud (Your API Key)",
+    "Google Translate (free, no key)": "Google Translate (Free, Online)",
+    "Microsoft Translator (free, no key)": "Microsoft Translator (Free, Online)",
+    "Offline (free, on this PC)": "Offline (Free, On This PC)",
+    "Local AI (Ollama / LM Studio)": "My Own AI App (Ollama or LM Studio)",
+    "DeepL (your API key)": "DeepL (Needs Your Own Key)",
+    "Google Cloud (your API key)": "Google Cloud (Needs Your Own Key)",
 }
 
 
@@ -118,13 +119,13 @@ def settings_stylesheet(theme_name: str) -> str:
         color: {t['muted']}; border: 1px solid {t['muted']}; border-radius: 9px;
         font-size: 11px; font-weight: 700; font-family: Georgia, serif; font-style: italic;
     }}
-    QToolButton#info:hover, QToolButton#info:focus {{ color: {t['accent']}; border-color: {t['accent']}; }}
+    QToolButton#info:hover, QToolButton#info:focus {{ color: {t['accent_text']}; border-color: {t['accent']}; }}
     QToolButton#info:focus {{ background: {t['hover']}; }}
     QFrame#infoBubble {{ background: {t['surface']}; border: 1px solid {t['muted']}; border-radius: 9px; }}
     QFrame#infoBubble QLabel {{ color: {t['text']}; font-family: {font}; font-size: 13px; font-weight: 400; }}
     QFrame#infoBubble QLabel#infoTitle {{ font-weight: 600; }}
     QLabel:disabled {{ color: {t['muted']}; }}
-    QLabel#recommended {{ color: #3B82F6; font-size: 11px; font-weight: 600; }}
+    QLabel#recommended {{ color: {t['accent_text']}; font-size: 11px; font-weight: 600; }}
 
     /* Sidebar */
     QListWidget#sidebar {{
@@ -191,6 +192,10 @@ def settings_stylesheet(theme_name: str) -> str:
     QFrame#levelCard {{ background: {t['field']}; border: 1px solid {t['border']}; border-radius: 9px; }}
     QFrame#levelCard:hover {{ border-color: {t['muted']}; }}
     QFrame#levelCard[selected="true"] {{ border: 1px solid {t['accent']}; }}
+    QPushButton#preset {{ background: {t['field']}; border: 1px solid {t['border']}; border-radius: 10px; padding: 0; }}
+    QPushButton#preset:hover {{ border-color: {t['muted']}; }}
+    QPushButton#preset:checked {{ border: 2px solid {t['accent']}; }}
+    QLabel#presetName {{ font-size: 14px; font-weight: 600; }}
     QRadioButton {{ color: {t['text']}; background: transparent; spacing: 8px; font-weight: 600; }}
     QRadioButton::indicator {{ width: 18px; height: 18px; }}
     QRadioButton::indicator:unchecked {{ image: url({icons}/radio_off.svg); }}

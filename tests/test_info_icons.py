@@ -103,7 +103,7 @@ class TestInfoIcons(SettingsCase):
         self.assertEqual(len(titles), len(set(titles)))
 
     def test_stays_open_until_a_click_elsewhere(self):
-        icon = self.icon("Refresh Interval")
+        icon = self.icon("Look for New Text Every")
         self.bring_into_view(icon)
         for _ in range(3):
             QTest.mouseClick(icon, Qt.MouseButton.LeftButton)
@@ -119,15 +119,15 @@ class TestInfoIcons(SettingsCase):
         self.assertTrue(self.bubble().isVisible())
 
     def test_one_click_goes_straight_to_another_icon(self):
-        first, second = self.icon("Refresh Interval"), self.icon("Overlay Font Size")
+        first, second = self.icon("Look for New Text Every"), self.icon("Text Size")
         self.bring_into_view(first)
         QTest.mouseClick(first, Qt.MouseButton.LeftButton)
         QTest.mouseClick(second, Qt.MouseButton.LeftButton)
-        self.assertEqual(self.bubble().title.text(), "Overlay Font Size")
+        self.assertEqual(self.bubble().title.text(), "Text Size")
         self.assertTrue(self.bubble().isVisible())
 
     def test_escape_closes_the_text_and_not_settings(self):
-        icon = self.icon("Refresh Interval")
+        icon = self.icon("Look for New Text Every")
         self.bring_into_view(icon)
         QTest.mouseClick(icon, Qt.MouseButton.LeftButton)
         QTest.keyClick(self.dialog, Qt.Key.Key_Escape)
@@ -137,7 +137,7 @@ class TestInfoIcons(SettingsCase):
         self.assertFalse(self.dialog.isVisible())
 
     def test_keyboard(self):
-        icon = self.icon("Refresh Interval")
+        icon = self.icon("Look for New Text Every")
         self.bring_into_view(icon)
         self.assertTrue(icon.focusPolicy() & Qt.FocusPolicy.TabFocus)
         self.dialog.translate_interval_spin.setFocus()
@@ -152,7 +152,7 @@ class TestInfoIcons(SettingsCase):
             accept.assert_not_called()
 
     def test_hovering_shows_it_only_while_the_mouse_is_there(self):
-        icon, other = self.icon("Refresh Interval"), self.icon("Overlay Font Size")
+        icon, other = self.icon("Look for New Text Every"), self.icon("Text Size")
         self.bring_into_view(icon)
 
         def enter(widget):
@@ -164,10 +164,10 @@ class TestInfoIcons(SettingsCase):
         self.assertFalse(self.bubble().isVisible())
         QTest.mouseClick(icon, Qt.MouseButton.LeftButton)
         enter(other)  # what was clicked open is not replaced by hovering
-        self.assertEqual(self.bubble().title.text(), "Refresh Interval")
+        self.assertEqual(self.bubble().title.text(), "Look for New Text Every")
 
     def test_disappears_with_its_setting(self):
-        QTest.mouseClick(self.icon("OCR Engine"), Qt.MouseButton.LeftButton)
+        QTest.mouseClick(self.icon("Text Reader"), Qt.MouseButton.LeftButton)
         self.assertTrue(self.bubble().isVisible())
         self.dialog.tabs.setCurrentIndex(3)
         QTest.qWait(80)
@@ -188,7 +188,7 @@ class TestShowOriginal(SettingsCase):
             self.assertEqual(d.translate_show_original_note.isHidden(), works)
             self.assertTrue(self.icon("Show Original Text").isEnabled())
             self.assertTrue(d.translate_show_original_check.isChecked())  # the choice isn't lost
-        self.assertIn("Panel Below Region", d.translate_show_original_note.text())
+        self.assertIn("In a Box Below", d.translate_show_original_note.text())
 
 
 class TestModelCards(SettingsCase):

@@ -31,7 +31,7 @@ class Config:
     _SCHEMA = {
         'Settings': {
             'hotkey': 'shift',
-            'scan_region': '1',  # a screen number, 0 for all screens, or 'region'
+            'scan_region': '1',  # a screen number, 0 for all screens, 'region' or 'window' (the one in translate_window)
             'max_lookup_length': 25,
             'glens_low_bandwidth': False,
             'ocr_provider': 'Chrome Screen AI (local)',
@@ -42,6 +42,8 @@ class Config:
             'magpie_compatibility': True,
             'validated_dict_ts': -1,
             'app_theme': 'System',
+            'guide_seen': False,  # the guide opens by itself only once
+            'preset': '',  # the last one that was chosen, see gui/presets.py
             'remove_at_next_start': ''  # downloads that were in use when the user removed them
         },
         'Theme': {
@@ -69,7 +71,8 @@ class Config:
         'Translate': {
             'translate_enabled': False,
             'translate_region': '',
-            'translate_area': 'region',
+            'translate_area': 'region',  # 'region', 'window' or a screen number
+            'translate_window': '',  # see utils/followed_window.py
             'translate_display': 'inplace',
             'translate_style': 'blend',  # how translations on top of the text look: blend or solid
             'translate_engine': 'Google Translate (free, no key)',
@@ -90,8 +93,11 @@ class Config:
             'translate_region_hotkey': 'ctrl+alt+r',
             'mode_cycle_hotkey': 'ctrl+alt+m',
             'control_bar_hotkey': 'ctrl+alt+b',
+            'peek_key': 'right ctrl',  # held down, it shows the original text; empty: off. See gui/input.py
             'control_bar_enabled': True,  # when off, not even the tab is there
-            'control_bar_hidden': False,  # only its small tab is left at the top of the screen
+            'control_bar_hidden': False,  # only its small tab is left at the edge of the screen
+            'control_bar_place': '',  # where it was dragged to, see gui/bar_place.py; empty: at the top, in the middle
+            'control_bar_opacity': 100,  # in percent, 10 to 100. Under the mouse it is always fully visible
             'always_show_mode_label': False
         }
     }
@@ -101,6 +107,11 @@ class Config:
             cls._instance = super().__new__(cls)
             cls._instance._load()
         return cls._instance
+
+    @property
+    def lookups_paused(self) -> bool:
+        """While Moji translates, there is no dictionary. Except while the user looks at the original."""
+        return self.translate_enabled and not self.peeking
 
     def _load(self):
         parser = configparser.ConfigParser()
@@ -122,6 +133,9 @@ class Config:
                 setattr(self, key, val)
 
         self.is_enabled = True
+        self.peeking = False  # whether the key that shows the original is held down
+        if found and not parser.has_option('Settings', 'guide_seen'):
+            self.guide_seen = True  # someone who used Moji before there was a guide
         if found:
             logger.info(f"Configuration loaded from '{CONFIG_PATH}'.")
         else:

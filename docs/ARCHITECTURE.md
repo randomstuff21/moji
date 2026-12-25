@@ -53,6 +53,10 @@ OCR and engine `NAME` strings are saved in users' configs, so never rename them.
 
 App window themes are `APP_THEMES` in `gui/ui_theme.py`. Popup and overlay color presets are the separate `THEMES` in `gui/settings_dialog.py`.
 
+## Problem report
+
+Settings > About saves a zip (`utils/problem_report.py`) with the log, the settings and how long things took (`utils/timings.py`, only numbers). It is never sent anywhere. A new setting that holds something private must be added to `PRIVATE` there. A picture of the screen is only added if the user ticks the box.
+
 ## Screen coordinates
 
 Screenshots (`mss`), saved regions and `InputLoop.get_mouse_pos()` use physical pixels. Qt geometry and `QCursor.pos()` use logical pixels. Convert with `physical_to_logical` (`gui/translate_overlay.py`), or windows land in the wrong place on scaled displays. `mss` monitor 0 is all screens combined, and real screens start at 1.
