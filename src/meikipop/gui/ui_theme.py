@@ -35,9 +35,9 @@ THEME_CHOICES = ["System"] + list(APP_THEMES.keys())
 DISPLAY_NAMES = {
     "meikiocr (local)": "Meiki OCR (On This PC)",
     "Google Lens (remote)": "Google Lens (Online)",
-    "Chrome Screen AI (local)": "Chrome Screen AI (On This PC)",
-    "mida + VOCR6 (local)": "Mida + VOCR6 (On This PC)",
-    "owocr (Websocket)": "OWOCR (WebSocket)",
+    "Chrome Screen AI (local)": "Chrome Screen AI (Recommended, On This PC)",
+    "mida + VOCR6 (local)": "Mida + VOCR6 (For Experts)",
+    "owocr (Websocket)": "OWOCR (For Experts)",
     "Google Translate (free, no key)": "Google Translate (Free, Online)",
     "Microsoft Translator (free, no key)": "Microsoft Translator (Free, Online)",
     "Offline (free, on this PC)": "Offline (Free, On This PC)",

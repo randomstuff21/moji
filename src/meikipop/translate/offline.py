@@ -26,7 +26,7 @@ import threading
 import time
 import zipfile
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 
 import requests
@@ -88,7 +88,7 @@ SPARE_SPACE = 1024 ** 3  # must stay free on the disk after the download
 PARALLEL = 24           # text blocks translated at the same time. They share the same memory, so this costs nothing extra
 ROOM = 8192             # tokens (parts of words) that all of them have together, with their contexts and answers
 FIRST_LABELS = 3        # of a menu, which get a head start next to a demanding game
-HEAD_START = 0.05       # seconds
+HEAD_START = 0.25       # seconds at most: the others start as soon as one of the first is done
 HELD_UP = 0.4           # seconds for the tiny task in wake(). Longer than this: a game needs the graphics card too
 WARM_UP = ("設定", "装備を強化する", "夜になると森に霧が出ます", "はい")
 START_TIMEOUT = 120     # seconds for the model to load
@@ -637,15 +637,15 @@ class OfflineTranslator:
             self._busy += 1
         try:
             with ThreadPoolExecutor(min(PARALLEL, max(1, len(texts)))) as pool:
-                if len(texts) <= 2 * FIRST_LABELS or not self.held_up:
+                if len(texts) <= 2 * FIRST_LABELS:
                     return list(pool.map(one, texts, contexts))
-                # A menu next to a game. The shortest labels go first, so something is there soon. Then the longest, which take the most time
+                # A menu. The shortest labels go first, so something is there soon. Then the longest, which take the most time
                 order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
                 order = order[:FIRST_LABELS] + order[FIRST_LABELS:][::-1]
                 answers = {}
                 for n, i in enumerate(order):
                     if n == FIRST_LABELS:
-                        time.sleep(HEAD_START)
+                        wait(answers.values(), HEAD_START, FIRST_COMPLETED)
                     answers[i] = pool.submit(one, texts[i], contexts[i])
                 return [answers[i].result() for i in range(len(texts))]
         finally:

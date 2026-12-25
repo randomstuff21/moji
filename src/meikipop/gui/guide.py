@@ -131,7 +131,7 @@ class Guide(QDialog):
                 (_hotkey(config.translate_toggle_hotkey), "Turns translating on or off, also inside a game."),
                 *([(f"Hold {_hotkey(config.peek_key)}", "Shows the original text. Point at a Japanese word to see its meaning.")]
                   if config.peek_key else []),
-                (f"Hold {_hotkey(config.hotkey)}", "The same while Moji doesn't translate.")):
+                (f"Hold {_hotkey(config.hotkey)}", "When translating is off: point at a Japanese word to see its meaning.")):
             card = QFrame()
             card.setObjectName("levelCard")
             row = QHBoxLayout(card)

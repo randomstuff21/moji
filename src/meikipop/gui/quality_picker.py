@@ -58,7 +58,7 @@ class LevelCard(QFrame):
 
         text = QLabel(description)
         text.setWordWrap(True)
-        facts = QLabel(f"Download: {readable_size(model.size)}   •   Graphics memory: {model.memory}   •   "
+        facts = QLabel(f"Download: {readable_size(model.size)}   •   Needs {model.memory} of graphics card memory   •   "
                        f"Speed: {model.speed}")
         facts.setWordWrap(True)
         facts.setObjectName("muted")

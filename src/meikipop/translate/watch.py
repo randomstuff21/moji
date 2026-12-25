@@ -489,6 +489,18 @@ class Watched:
         self.sway, self.recolored = sway, recolored
         return complete
 
+    def is_cut_by(self, frame, window, dx, dy, moving=False) -> bool:
+        """Whether the letters under this part of a window aren't there any more."""
+        x0, y0, x1, y1 = self.rect
+        a, b, c, d = max(window[0] - dx, x0), max(window[1] - dy, y0), min(window[2] - dx, x1), min(window[3] - dy, y1)
+        if a >= c or b >= d or self.letters is None:
+            return False
+        letters = self.letters[b - y0:d - y0, a - x0:c - x0]
+        now = cut(frame, (a + dx, b + dy, c + dx, d + dy))
+        if np.count_nonzero(letters) < 4 or now.shape[:2] != letters.shape:
+            return False
+        return moving or float((difference(self.first[b - y0:d - y0, a - x0:c - x0], now) > NOTICEABLE).mean()) > 0.7
+
     def move(self, frame, dx, dy):
         self.rect = shifted(self.rect, dx, dy)
         self.last, self.sway = cut(frame, self.rect).copy(), (0, 0)

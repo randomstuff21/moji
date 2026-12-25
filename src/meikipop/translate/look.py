@@ -254,10 +254,15 @@ def _missed_letters(crop, lines, color, outline, size):
 def follow_background(image, look, letters, at) -> Optional[Look]:
     """A new cover for the same text while a film or a game moves behind it. Much quicker than read_look, so it can keep
     up. `letters` is a mask of the letters, `at` is where it lies. None: the letters stick out of the cover, so the
-    whole look has to be read again. Returns `look` itself if the background is still about the same."""
+    whole look has to be read again. Returns `look` itself if the background is still about the same.
+    Without `letters`, other text is there now, and only what is around the cover counts."""
     height, width = look.patch.shape[:2]
     x, y = look.patch_at
     crop, mask = image[y:y + height, x:x + width], np.zeros((height, width), bool)
+    if letters is None:
+        if crop.shape[:2] != mask.shape:
+            return look
+        return _with_behind(look, _behind(crop, look.patch[..., 3] > 250, look.size))
     dx, dy = at[0] - x, at[1] - y
     part = letters[max(0, -dy):max(0, height - dy), max(0, -dx):max(0, width - dx)]
     if crop.shape[:2] != mask.shape or not part.size:
@@ -266,7 +271,11 @@ def follow_background(image, look, letters, at) -> Optional[Look]:
     alpha = look.patch[..., 3]
     if np.count_nonzero(mask) < 0.95 * np.count_nonzero(letters) or np.count_nonzero(mask & (alpha < 200)) > 0.05 * np.count_nonzero(mask):
         return None
-    behind = _behind(crop, mask, look.size)
+    return _with_behind(look, _behind(crop, mask, look.size))
+
+
+def _with_behind(look, behind):
+    alpha = look.patch[..., 3]
     if float(cv2.absdiff(behind, look.patch[..., :3].copy()).mean()) <= SAME_MOVING:
         return look
     patch = np.dstack([behind, alpha])

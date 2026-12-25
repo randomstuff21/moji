@@ -769,10 +769,10 @@ class TranslateWorker(threading.Thread):
         return tuple(found), ""
 
     def _cut_out(self, changed, b, area, frame) -> tuple:
-        """Which parts of `area` a translation must leave free. Where another window came up, that is exactly the window
-        and not its shadow. `changed` are the places where something looks different."""
+        """Which parts of `area` a translation must leave free: the windows that came up there, and the rest. A window is
+        cut out exactly, without its shadow. `changed` are the places where something looks different."""
         if not changed:
-            return ()
+            return (), ()
         left, top = self.area["left"], self.area["top"]
         x0, y0, x1, y1 = looks.union(b.lines)
         clip = []
@@ -786,7 +786,7 @@ class TranslateWorker(threading.Thread):
                 clip.append(looks.union(inside))  # a window that is only just opening may still be smaller
                 shadow = round(2 * b.size)
                 changed = watch.outside(changed, [(a - shadow, c - shadow, d + shadow, e + shadow)])
-        return tuple(clip) + tuple(changed)
+        return tuple(clip), tuple(changed)
 
     def _title(self, w):
         """Without numbers, and "" for a program that keeps changing its title, for example to show its speed."""
@@ -823,6 +823,8 @@ class TranslateWorker(threading.Thread):
     def _is_covered(self, b, state, now):
         """The letters are not what they were. Did another window or tab come up there? Then what is there now has
         nothing to do with the old translation, even if it is text too."""
+        if state != watch.GONE and not b.outgoing and self._is_cut_off(b, self.frame):
+            return True
         if state in (watch.KEPT, watch.PARTLY) and not b.outgoing:
             # A new window fades in, so the first sign of it is enough. Over a video there are always such signs
             return b.window_came > now - ALERT_FOR and not self._is_busy(b, now)
@@ -830,6 +832,15 @@ class TranslateWorker(threading.Thread):
             return False
         since = b.outgoing or b.doubt_since or now
         return bool(b.on_top_changed) and b.on_top_changed > since - COVER_TIME
+
+    def _is_cut_off(self, b, frame, shift=(0, 0)):
+        """Whether another window covers a part of the letters, even if it is only their lower ends."""
+        lines = looks.union([watch.shifted(r, *shift) for r in b.lines])
+        windows = self._windows_over(replace(b, lines=[lines]), frame.windows)[0] if b.hidden_since else b.on_top[0] if b.on_top else ()
+        # It takes a moment until a window is drawn where Windows says it is. Meanwhile a hidden text stays hidden
+        recent = {id for id, t in self.moved_windows.items() if b.hidden_since and t > frame.taken_at - ALERT_FOR}
+        return any(id != self.window and not (r[0] <= lines[0] and r[1] <= lines[1] and r[2] >= lines[2] and r[3] >= lines[3]) and
+                   b.watched.is_cut_by(frame.pixels, r, *shift, id in recent) for id, r in windows)
 
     def _has_scrolled(self, changed, frame, before, now):
         """Whether the page moved so far that the old text is no longer on it."""
@@ -910,27 +921,31 @@ class TranslateWorker(threading.Thread):
             clip = watch.changed_areas(b.around[1], pixels, area)
             if b.caption and watch.are_strokes(b.around[1], pixels, clip, area):
                 clip = ()  # the next words of a live caption, which the cover hides until they are translated too
-            clip = self._cut_out(clip, b, area, frame)
+            windows, clip = self._cut_out(clip, b, area, frame)
             if _covered_by(b.lines, clip) > 0.5:  # its own background changed: a highlight, not something on top
                 b.around, clip = (area, pixels.copy()), ()
             # The letters are all still there, so nothing lies on them: at most a window's shadow. Without this
             # the original text would show through the translation there
             edge = max(2, round(0.15 * b.size))
             clip = watch.outside(clip, [(r[0] - edge, r[1] - edge, r[2] + edge, r[3] + edge) for r in b.lines])
+            clip = windows + tuple(clip)
             if clip != b.clip:
                 b, self.dirty = replace(b, clip=clip), True
+            if windows:
+                return b  # a window rests against the text. Its colors aren't the background of the text
         if (b.doubt_since or b.outgoing) and not busy:
             return b  # what is here now may be a window or other text, so its colors say nothing
         if not calm and not busy and state != watch.SAME:
             # Wait until things stand still here: the text itself may be gone at the next look. Elsewhere a video may
             # go on for hours, and a cover that was read through a window that fades out must not stay that long
             return b
-        if busy and b.look and b.look.patch is not None and b.outdated and not b.doubt_since and \
-                (not b.watched.recolored or now - b.look_read_at < 0.5):  # letters in another color: read everything now and then
-            if now - b.looked_at < COVER_EVERY * (8 if self._is_filling() else 1) or time.perf_counter() > self.covers_until:
+        other = bool(b.doubt_since or b.outgoing)  # its text is gone, but its translation stays until the new one is ready
+        if busy and b.look and b.look.patch is not None and (b.outdated or other) and \
+                (other or not b.watched.recolored or now - b.look_read_at < 0.5):  # letters in another color: read everything now and then
+            if now - b.looked_at < COVER_EVERY * (3 if self._is_filling() else 1) or time.perf_counter() > self.covers_until:
                 return b
             x, y, *_ = watch.shifted(b.watched.rect, *b.watched.sway)
-            new = looks.follow_background(frame.rgb, b.look, b.watched.letters, (x, y))
+            new = looks.follow_background(frame.rgb, b.look, None if other else b.watched.letters, (x, y))
             if new is not None:
                 b.outdated, b.looked_at = False, now
                 if new is b.look:
@@ -957,7 +972,8 @@ class TranslateWorker(threading.Thread):
     def _bring_back(self, frame, calm, now, before):
         """Text only counts as found once it stands still: it must be in the same place in two screenshots."""
         def is_at(b, shift):
-            return b.watched.is_at(frame.pixels, *shift) and b.watched.is_at(before.pixels, *shift)
+            return b.watched.is_at(frame.pixels, *shift) and b.watched.is_at(before.pixels, *shift) and \
+                not self._is_cut_off(b, frame, shift) and not self._is_cut_off(b, frame)
         waiting, found, searches = [], [], 0
         self.shifts = [(s, t) for s, t in self.shifts if now - t < 1]  # how far other texts moved just now
         started = time.perf_counter()
@@ -1353,6 +1369,8 @@ class TranslateWorker(threading.Thread):
             back = next((h for h in self.hidden if h.translated and same_place(h, f) and
                          (_only_letters(h.original) == _only_letters(f.original) or  # or only misread
                           _same_text(h.original, f.original) and h.watched.is_at(self.frame.pixels, 0, 0))), None)
+            if back and self._is_cut_off(back, self.frame):
+                continue  # a window covers a part of its letters
             fading_in = back and self.frame.taken_at - back.window_came < ALERT_FOR  # still readable through a window
             if back and not fading_in and self._is_fading_out(back, self.frame, self.frame.taken_at):
                 continue  # _bring_back does it in a moment

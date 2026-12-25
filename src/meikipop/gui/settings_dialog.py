@@ -89,7 +89,7 @@ THEME_LABELS = {"Nazeka": "Soft Dark", "Celestial Indigo": "Dark Purple", "Neutr
 # know what OCR, an overlay or an engine is.
 LABELS = {
     # General
-    "App Theme": "Colors of Moji",
+    "App Theme": "Look of Moji",
     "Show Control Bar": "Show the Bar",
     "Hotkey": "Key to Hold",
     "OCR Provider": "Text Reader",
@@ -100,12 +100,12 @@ LABELS = {
     "Only Scan on Mouse Move": "Only When the Mouse Moves",
     "Scan Interval (Cooldown)": "Pause Between Readings",
     "Show Popup without Hotkey": "Show Popup Without a Key",
-    "Google Lens Compression": "Send Smaller Pictures",
+    "Google Lens Compression": "Send Google Smaller Pictures",
     "Max Lookup Length": "Longest Word to Find",
-    "Magpie Compatibility": "Works With Magpie",
+    "Magpie Compatibility": "I Use the Program Magpie",
     "Enable Local AI Engine": "Use My Own AI App",
     "Local AI Address": "Address of the App",
-    "Local AI Model": "AI Model in the App",
+    "Local AI Model": "Name of the AI Model",
     # Popup content
     "Show All Glosses": "Show All Meanings",
     "Show Deconjugation": "Explain Word Endings",
@@ -116,7 +116,7 @@ LABELS = {
     "Show Examples": "Show Example Words",
     "Show Components": "Show Kanji Parts",
     # Popup appearance
-    "Preset": "Color Theme",
+    "Preset": "Popup Colors",
     "Popup Layout": "Layout",
     "Font Family": "Font",
     "Font Size (Header)": "Size of the Word",
@@ -162,7 +162,10 @@ HELP = {
                    "• Chrome Screen AI (recommended): the most accurate, also for fancy game letters, and it reads Korean too. "
                    "Works on this PC. Downloads about 77 MB the first time.\n"
                    "• Meiki OCR: fast, and only for Japanese. Works on this PC.\n"
-                   "• Google Lens: very accurate, but pictures of your screen are sent to Google.",
+                   "• Google Lens: very accurate, but pictures of your screen are sent to Google.\n"
+                   "• For experts: other programs that read text. You have to install and start them yourself.",
+    "Look of Moji": "The colors of this window, the bar and the menu. System follows light or dark in Windows.",
+    "Popup Colors": "The colors of the popup with the meaning of a word, and of translations in a Solid Box.",
     "Show the Bar": "The bar on your screen that switches between looking up and translating, sets the languages, and pauses Moji. "
                     "You can drag it anywhere.\n\n"
                     "When off, its small tab is gone too. You can still do all of this from the Moji icon in "
@@ -174,10 +177,10 @@ HELP = {
                       "and visual novels.\n"
                       "• Below, Beside or Diagonal to Cursor: goes along with the mouse.",
     "Small Popup": "Writes the meanings one after another, so the popup covers less. When off, each one gets its own line.",
-    "Send Smaller Pictures": "Only for Google Lens. Sends smaller pictures. Faster with a slow internet connection, but a little less accurate.",
+    "Send Google Smaller Pictures": "Only for Google Lens. Sends smaller pictures. Faster with a slow internet connection, but a little less accurate.",
     "Longest Word to Find": "How many letters after the mouse Moji looks at to find a word. Higher finds longer expressions. "
                     "25 is enough for nearly everything.",
-    "Works With Magpie": "Magpie is a program that makes small game windows larger. If you use it, keep this on, so the popup "
+    "I Use the Program Magpie": "Magpie is a program that makes small game windows larger. If you use it, keep this on, so the popup "
                          "appears in the right place.",
     "Keep Reading the Screen": "Reads the screen all the time, so a meaning appears instantly. This uses more of your PC's power.\n\n"
                                "When off, Moji only reads while you hold the key. Better for games.",
@@ -203,7 +206,7 @@ HELP = {
                          "and need a strong graphics card.",
     "Address of the App": "Where Moji finds the other program.\n"
                           "Ollama: http://localhost:11434/v1\nLM Studio: http://localhost:1234/v1",
-    "AI Model in the App": "The name of the model as the other program shows it, such as qwen2.5:7b. Qwen models are good "
+    "Name of the AI Model": "The name of the model as the other program shows it, such as qwen2.5:7b. Qwen models are good "
                  "with Japanese, Chinese and Korean.",
     "Part of the Screen": "• Region: only a box that you draw. Best for subtitles and dialogue.\n"
                           "• Full Screen: everything on that screen.\n"
@@ -212,7 +215,7 @@ HELP = {
                          "• In a Box Below: the translation appears below the region, and you still see the original.",
     "Translation Style": "How translations on top of the text look.\n\n"
                          "• Blend In: the same color and size as the original, as if it had always been there.\n"
-                         "• Solid Box: always the same box in your Color Theme. Easy to read on anything.",
+                         "• Solid Box: always the same box, in your Popup Colors. Easy to read on anything.",
     "Text Size": "For Solid Box and In a Box Below. Blend In uses the size of the original text.",
     "Show Original Text": "Shows the original text above the translation.\n\n"
                           "Only works with In a Box Below, which needs a Region. On Top of the Text covers the original instead.",
@@ -427,7 +430,13 @@ class SettingsDialog(QDialog):
         self.glens_compression_check.setToolTip(
             "Compresses screenshots before sending them to Google Lens\nSignificantly improves ocr latency on slow internet connections, but slightly worsens ocr accuracy and system load"
         )
-        adv_layout.addRow(self.glens_compression_check_label, self.glens_compression_check)
+        self.glens_note = QLabel("Only with Google Lens")
+        self.glens_note.setObjectName("muted")
+        glens_row = QHBoxLayout()
+        glens_row.setSpacing(12)
+        glens_row.addWidget(self.glens_compression_check)
+        glens_row.addWidget(self.glens_note, 1)
+        adv_layout.addRow(self.glens_compression_check_label, glens_row)
 
         self.max_lookup_spin = QSpinBox()
         self.max_lookup_spin.setRange(5, 100)
@@ -458,6 +467,7 @@ class SettingsDialog(QDialog):
         self.auto_scan_check.toggled.connect(self._update_auto_scan_state)
         auto_layout.addRow("Enable Auto Scan:", self.auto_scan_check)
 
+        self.auto_scan_note = self._reason(auto_layout, "Turn on Keep Reading the Screen to change these.")
         self.auto_scan_mouse_move_check_label = QLabel("Only Scan on Mouse Move:")
         self.auto_scan_mouse_move_check = QCheckBox()
         self.auto_scan_mouse_move_check.setChecked(config.auto_scan_on_mouse_move)
@@ -557,6 +567,7 @@ class SettingsDialog(QDialog):
         self.show_kanji_check.toggled.connect(self._update_kanji_options_state)
         kanji_layout.addRow("Show Kanji Entries:", self.show_kanji_check)
 
+        self.kanji_note = self._reason(kanji_layout, "Turn on Show Kanji Meanings to change these.")
         self.show_examples_check = QCheckBox()
         self.show_examples_check.setChecked(config.show_examples)
         kanji_layout.addRow("Show Examples:", self.show_examples_check)
@@ -715,13 +726,14 @@ class SettingsDialog(QDialog):
         self.local_ai_enabled_check.setChecked(config.local_ai_enabled)
         self.local_ai_enabled_check.toggled.connect(self._update_local_ai_state)
         local_layout.addRow("Enable Local AI Engine:", self.local_ai_enabled_check)
+        self.local_ai_note = self._reason(local_layout, "Turn on Use My Own AI App to change these.")
         self.local_ai_url_label = QLabel("Local AI Address:")
         self.local_ai_url_edit = QLineEdit(config.local_ai_url)
         self.local_ai_url_edit.setPlaceholderText("http://localhost:11434/v1")
         local_layout.addRow(self.local_ai_url_label, self.local_ai_url_edit)
         self.local_ai_model_label = QLabel("Local AI Model:")
         self.local_ai_model_edit = QLineEdit(config.local_ai_model)
-        self.local_ai_model_edit.setPlaceholderText("qwen2.5:7b")
+        self.local_ai_model_edit.setPlaceholderText("For example qwen2.5:7b")
         local_layout.addRow(self.local_ai_model_label, self.local_ai_model_edit)
         local_group.setLayout(local_layout)
         self.tab_advanced_layout.insertWidget(self.tab_advanced_layout.count() - 1, local_group)
@@ -836,8 +848,8 @@ class SettingsDialog(QDialog):
 
         # Add tabs to main layout
         self.tabs.addTab(self.tab_general, "General")
-        self.tabs.addTab(self.tab_content, "Popup Content")
-        self.tabs.addTab(self.tab_appearance, "Popup Appearance")
+        self.tabs.addTab(self.tab_content, "Word Popup")
+        self.tabs.addTab(self.tab_appearance, "Word Popup Look")
         self.tabs.addTab(self.tab_translate, "Translate")
         self.tabs.addTab(self.tab_advanced, "Advanced")
 
@@ -938,10 +950,19 @@ class SettingsDialog(QDialog):
             return
         dialogs.tell("The report is saved", f"{os.path.basename(path)}\n\nYou can open it to see what is in it before you send it to anyone.", self)
 
+    @staticmethod
+    def _reason(layout, text):
+        """Why the settings below it can't be changed right now."""
+        note = QLabel(text)
+        note.setObjectName("muted")
+        layout.addRow(note)
+        return note
+
     def _update_local_ai_state(self, enabled):
         """Local AI only appears in the Translation Engine list once enabled on the Advanced page."""
         for w in (self.local_ai_url_label, self.local_ai_url_edit, self.local_ai_model_label, self.local_ai_model_edit):
             w.setEnabled(enabled)
+        self.local_ai_note.setVisible(not enabled)
         combo = self.translate_engine_combo
         idx = combo.findData(LocalAI.NAME)
         if enabled and idx == -1:
@@ -1067,6 +1088,7 @@ class SettingsDialog(QDialog):
 
     def _update_auto_scan_state(self, is_checked):
         """Grays out auto scan options if the main toggle is off."""
+        self.auto_scan_note.setVisible(not is_checked)
         self.auto_scan_interval_spin.setEnabled(is_checked)
         self.auto_scan_no_hotkey_check.setEnabled(is_checked)
         self.auto_scan_mouse_move_check.setEnabled(is_checked)
@@ -1079,9 +1101,11 @@ class SettingsDialog(QDialog):
         is_glens = "Google Lens (remote)" in current_provider
         self.glens_compression_check.setEnabled(is_glens)
         self.glens_compression_check_label.setEnabled(is_glens)
+        self.glens_note.setVisible(not is_glens)
 
     def _update_kanji_options_state(self, is_checked):
         """Enables/Disables kanji specific sub-options."""
+        self.kanji_note.setVisible(not is_checked)
         self.show_examples_check.setEnabled(is_checked)
         self.show_components_check.setEnabled(is_checked)
         self.lookup.clear_cache()

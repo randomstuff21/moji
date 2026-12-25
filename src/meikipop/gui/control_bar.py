@@ -312,7 +312,7 @@ class _Bar(_TopWindow):
 
     def apply_theme(self):
         t = self.theme = resolve_theme(config.app_theme)
-        dim = _mix(t["muted"], t["surface"], 0.6).name()
+        dim = _mix(t["muted"], t["surface"], 0.3).name()
         chosen, on_chosen = t["accent"], t["on_accent"]
         if not config.is_enabled:  # nothing is active, so nothing lights up except "Paused"
             chosen, on_chosen = _mix(t["muted"], t["surface"], 0.7).name(), t["text"]
