@@ -247,6 +247,18 @@ class TestControlBar(unittest.TestCase):
             self.control.refresh()
             self.assertEqual(self.color(self.bar, self.bar.width() / 2, 14), APP_THEMES[theme]["surface"].upper())
 
+    def test_text_can_be_read_in_every_theme(self):
+        def light(color):
+            c = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            c = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+        for name, t in APP_THEMES.items():
+            for text, behind in (("on_accent", ("accent",)), ("text", ("bg", "surface", "field", "hover")), ("muted", ("bg", "surface", "field")),
+                                 ("accent_text", ("bg", "surface", "field"))):
+                for b in behind:
+                    dark, bright = sorted((light(t[text]), light(t[b])))
+                    self.assertGreaterEqual((bright + 0.05) / (dark + 0.05), 4.5, f"{name}: {text} on {b}")
+
     def test_is_centered_at_the_top(self):
         area, screen = self.control.area(), QApplication.primaryScreen().availableGeometry()
         self.assertLessEqual(abs(area.center().x() - screen.center().x()), 1)
