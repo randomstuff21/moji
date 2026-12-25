@@ -330,6 +330,19 @@ class TestCovered(FollowCase):
             self.look()
             self.assertLessEqual(self.texts(), {"装備を強化する"})
 
+    def test_a_line_that_comes_out_from_under_a_window_that_is_dragged(self):
+        """The piece that can be read meanwhile would get a translation of its own."""
+        self.start()
+        for i in range(14):
+            edge = 100 + 4 * SIZE + 2 + i  # still over the end of the line
+            self.windows[:-1] = [Window(2, (edge, 280, 600, 340), "Another window")]
+            if i > 1:  # already moving
+                self.screen.texts[2:] = [("町の図書", 100, 300)]
+            self.look()
+        self.assertNotIn("町の図書", self.asked)
+        self.look(6)  # left there, that piece is all there is
+        self.assertIn("町の図書", self.texts())
+
     def test_a_line_of_the_page_with_one_of_a_window_that_fades_out(self):
         """For a moment both can be read, and the OCR takes them for one paragraph."""
         self.start()

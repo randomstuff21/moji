@@ -66,6 +66,7 @@ REMEMBER = 12              # seconds to remember hidden text, which may only be 
 SEARCH_TIME = 0.015        # seconds to spend on finding moved text before looking at the screen again
 READ_AGAIN = 0.1           # when a shown text may have changed, read the screen again this soon
 CUT_OFF_FOR = 3.0          # seconds that the visible rest of a half covered text isn't translated by itself
+MOVES_FOR = 0.15           # seconds without moving until a window is no longer being dragged
 COVER_TIME = 1.0           # letters that change this soon after another window or tab came up are covered by it
 REMEMBERED_TEXTS = 200     # texts of earlier menus whose looks are kept in memory, about 0.1 MB each
 RECALL_FOR = 1.0           # seconds after something came up in which they are compared with the screen
@@ -424,6 +425,7 @@ class TranslateWorker(threading.Thread):
         self.window = None         # the only one that is translated, if one was chosen
         self.moved_at = 0.0        # when it moved last
         self.open_windows = {}     # id -> rect in the area
+        self.moved_windows = {}    # id -> when it was last seen moving
         self.closed_windows = []   # (when, rect) of those that were closed just now
         self.told_closed = False
         self.warning = ""  # shown instead of translations, because the OCR engine can't read the language
@@ -786,6 +788,10 @@ class TranslateWorker(threading.Thread):
         there = {w.id: watch.shifted(w.rect, -area["left"], -area["top"]) for w in frame.windows} if area else {}
         self.closed_windows = [c for c in self.closed_windows if now - c[0] < 3] + \
             [(now, rect) for window, rect in self.open_windows.items() if window not in there]
+        for window, rect in there.items():
+            if self.open_windows.get(window, rect) != rect:
+                self.moved_windows[window] = now
+        self.moved_windows = {window: t for window, t in self.moved_windows.items() if window in there}
         self.open_windows = there
         for w in frame.windows:
             title = re.sub(r"\d+", "", w.title)
@@ -1344,6 +1350,9 @@ class TranslateWorker(threading.Thread):
                 continue
             if f.watched.compare(self.frame.pixels) == watch.GONE:
                 continue  # it is already gone again
+            if self._ends_at_a_moving_window(f, frame):
+                self.read_frame = None  # there is more of this line by now, or less
+                continue
             if any(f.size < 0.75 * h.size and _covered_by(f.lines, h.lines) > 0.6 and self._may_be_cut_off(h)
                    for h in self.hidden) or any(self._is_cut_through(h, f) for h in self.hidden):
                 continue  # what sticks out from under a window: only a part of the letters, so it reads as nonsense
@@ -1596,6 +1605,19 @@ class TranslateWorker(threading.Thread):
         return bool(h.translated) and length(f) < length(h) - 0.4 * h.size and _covered_by(f.lines, h.lines) > 0.7 and \
             (part in whole or _same_text(f.original, h.original) or
              difflib.SequenceMatcher(None, part, whole).find_longest_match().size >= 0.6 * len(part))
+
+    def _ends_at_a_moving_window(self, f, shot) -> bool:
+        """Whether the line stopped at the edge of a window that was being dragged when the picture was taken."""
+        x0, y0, x1, y1 = looks.union(f.lines)
+        near = 1.2 * f.size
+        for w in shot.windows:
+            left, top, right, bottom = watch.shifted(w.rect, -self.area["left"], -self.area["top"])
+            if w.id == self.window or left <= x0 and top <= y0 and right >= x1 and bottom >= y1:
+                return False  # the window that the text is in
+            if self.moved_windows.get(w.id, 0) >= shot.taken_at - MOVES_FOR and \
+                    left < x1 + near and right > x0 - near and top < y1 + near and bottom > y0 - near:
+                return True
+        return False
 
     def _is_cut_through(self, h, f) -> bool:
         """Whether `f` is what sticks out of the hidden text `h` above, below or beside the edge of a window that
