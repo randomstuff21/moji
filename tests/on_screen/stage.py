@@ -44,6 +44,13 @@ CHINESE = dict(language="zh", font="Microsoft YaHei UI",
                window=["请在这里注册会员", "查看常见问题解答"],
                subtitles=["今天天气很好我们去散步吧", "我在车站前面的咖啡店等你", "你忘记昨天的约定了吗", "对不起我完全忘记了"],
                caption=["大家好", "今天", "我要", "介绍", "一道", "新菜"])
+# A game's main menu and its settings: many short labels
+MENU_PAGES = [["対戦を始める", "練習場に入る", "仲間を招待する", "英雄を選択する", "衣装を変更する", "商店を開く", "報酬を受け取る",
+               "任務を確認する", "戦績を見る", "順位表を見る", "お知らせを読む", "友達の一覧", "倉庫を整理する", "設定を変更する",
+               "今日の任務を三回達成しよう", "新しい季節の戦いが始まりました", "期間限定の衣装が登場しました", "予約した仲間を待っています"],
+              ["画面の明るさ", "音楽の音量", "効果音の大きさ", "言葉の設定", "字幕を表示する", "操作方法の変更", "照準の感度",
+               "振動を止める", "画質を上げる", "影の品質", "垂直同期を使う", "通信の状態", "初期設定に戻す", "変更を保存する",
+               "色の見え方を調整できます", "音声の会話を無効にします", "変更は再起動の後に反映されます", "敵の輪郭の色を選べます"]]
 TALK = ["北の森には魔物が出るらしい", "気をつけて行くんだぞ", "王様がお前を呼んでいる"]
 
 
@@ -167,7 +174,7 @@ class Stage(QObject):
             self.over.texts, self.page.texts = {}, {}
             self.page.back, self.page.behind = "#ffffff", None
             self.animation.stop()
-            self.page.setGeometry(self.at if scene == "screen" else self.place)
+            self.page.setGeometry(self.at if scene in ("screen", "menu") else self.place)
             self.region = QRect(*STRIP) if scene.endswith(("subtitles", "captions")) else self.page.rect()
             self.script = getattr(self, scene)()
             next(self.script)  # draws the background
@@ -411,6 +418,29 @@ class Stage(QObject):
         yield 3
         self.show_texts(down0=None, down1=None)
         yield 1.2
+
+    def menu(self):
+        """The whole screen: a game's menu with moving pictures behind all of it. Another page, and back again."""
+        w, h = self.page.width(), self.page.height()
+
+        def behind(p, t):
+            p.drawImage(QRectF(0, 0, w, h), self.film, QRectF(W / 2 + 400 * np.sin(t * .5), H / 2 + 200 * np.cos(t * .4), W, H))
+            p.fillRect(QRectF(0, 0, w, h), QColor(10, 14, 30, 130))
+            for i in range(14):  # sparks
+                p.fillRect(QRectF((i * 137 + t * (40 + 9 * i)) % w, h - (i * 71 + t * (90 + 13 * i)) % h, 5, 5), QColor("#ffd890"))
+        self.move_behind(behind)
+        yield
+        pages = [{f"label{i}": Text(t, w * (.05 + .32 * (i % 3)), h * (.13 + .145 * (i // 3)), 26, "#ffffff", plain=False,
+                                     slot=f"label{i}")
+                  for i, t in enumerate(page)} for page in MENU_PAGES]
+        self.show_texts(**pages[0])
+        yield 9
+        self.show_texts(**pages[1])
+        yield 9
+        self.show_texts(**pages[0])
+        yield 4
+        self.show_texts(**dict.fromkeys(pages[0]))
+        yield 1.5
 
     def game(self):
         """A menu that stays, a countdown, and dialogue that is typed letter by letter."""

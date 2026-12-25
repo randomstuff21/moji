@@ -9,7 +9,7 @@ Shows changing Japanese text in a test window, runs Moji's real screenshots, OCR
 
 ## Before you run it
 
-- Tell the user first: a test window opens on their second screen (or the only one) for about 4 minutes, and fills that screen in the last scene. It stays on top but takes no focus. They can keep working on another screen, as long as nothing covers it, not even a taskbar preview.
+- Tell the user first: a test window opens on their second screen (or the only one) for about 5 minutes, and fills that screen in the last two scenes. It stays on top but takes no focus. They can keep working on another screen, as long as nothing covers it, not even a taskbar preview.
 - It never uses the real mouse, the keyboard or the real settings. It is Windows only and needs Chrome Screen AI in `~/.config/screen_ai`.
 - Run only one at a time: two would cover each other. Other heavy work at the same time makes the delays wrong.
 
@@ -18,7 +18,7 @@ Shows changing Japanese text in a test window, runs Moji's real screenshots, OCR
 From the repo root:
 
 ```bash
-venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check                      # all scenes, about 4 minutes
+venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check                      # all scenes, about 5 minutes
 venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check captions still       # only these, 10 to 40 s each
 venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check game --runs 5        # for something that happens only sometimes
 venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check --translator balanced  # the real offline translator
@@ -40,6 +40,9 @@ venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check --style solid    
 | `korean`, `chinese` | a page, subtitles over a video, and a window on top |
 | `korean_captions`, `chinese_captions` | subtitles over a film, then a caption that grows word by word |
 | `screen` | whole-screen translation: a page with a video, another window that cuts through a line, a new page |
+| `menu` | a full-screen game menu: 18 labels over moving pictures, another page, and back |
+
+Add `--steps` to see how long each step takes, from waiting for a reading to drawing. Texts whose translation is already known skip some steps, so measure `menu` with one run at a time.
 
 ## Read the results
 
@@ -55,7 +58,7 @@ venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check --style solid    
 - **PASS** (exit code 0): everything is within the limits. If a line is missing from the printout, look in `dist/verify/results.json`.
 - **FAIL**: each problem is listed with its time, length and text. `dist/verify/` has pictures from just before and during the first six problems of each scene, and `results.json`. Look at the pictures before deciding what is wrong. If the test is wrong rather than Moji, fix the test, and say so.
 - **UNSURE**: not a fair test. Even after three tries, another window or a taskbar preview was on top, the PC was too busy, or the recording didn't match the screen. Run it again. It is never a pass.
-- Usual numbers with the pretend translator (RTX 4070 SUPER PC): appears 0.1 to 0.6 s, longest about 1.7 s in the first full-size scenes while the OCR warms up. With whole-screen translation the first subtitle over a silent video can take up to 3 s, because Moji then reads less often to save power. Goes away in 0.02 to 0.08 s.
+- Usual numbers with the pretend translator (RTX 4070 SUPER PC): appears 0.1 to 0.6 s, longest about 1.7 s in the first full-size scenes while the OCR warms up. `menu` with Balanced: 1.2 s, longest about 2 s. Goes away in 0.02 to 0.08 s.
 - Never raise a limit or remove a scene to make it pass. Tell the user what fails.
 
 ## What it can't tell

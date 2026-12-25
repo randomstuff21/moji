@@ -18,6 +18,7 @@ import tests  # first: a temporary settings folder, and hands off the mouse
 
 import argparse
 import ctypes
+import functools
 import ctypes.wintypes
 import hashlib
 import json
@@ -60,9 +61,10 @@ SCENES = {
     "korean_captions": ("Korean subtitles and a growing caption", Limits(1.0, 0.3)),
     "chinese": ("Chinese: the same as the Korean page", Limits(2.0, 0.3)),
     "chinese_captions": ("Chinese subtitles and a growing caption", Limits(1.0, 0.3)),
-    # While only a video moves, Moji saves power and reads a whole screen every 2.8 s (see _read_if_needed)
-    "screen": ("whole-screen translation of a page with a video", Limits(3.5, 0.3)),
+    "screen": ("whole-screen translation of a page with a video", Limits(2.0, 0.3)),
+    "menu": ("a full-screen game menu with moving pictures behind it", Limits(2.0, 0.3)),
 }
+STEPS = ("waits for a reading", "reading", "confirming", "waits to be sent", "in the queue", "translator", "drawing")
 OUTPUT = Path(__file__).parents[2] / "dist" / "verify"
 TOO_BUSY = 150      # a pause of this many milliseconds makes the numbers unfair
 SAME_PICTURE = 6    # how far (0-255) the recording may be from a real screenshot, on average, where Moji draws
@@ -92,6 +94,42 @@ ENGLISH = {
     "今天天气很好我们去散步吧": "The weather is nice today, let's take a walk", "我在车站前面的咖啡店等你": "I'll wait at the coffee shop by the station",
     "你忘记昨天的约定了吗": "Did you forget what we agreed yesterday?", "对不起我完全忘记了": "I'm sorry, I forgot all about it",
     "大家好今天我要介绍一道新菜": "Hello everyone, today I will show you a new dish",
+    "対戦を始める": "Start a match",
+    "練習場に入る": "Enter the practice range",
+    "仲間を招待する": "Invite teammates",
+    "英雄を選択する": "Choose a hero",
+    "衣装を変更する": "Change outfit",
+    "商店を開く": "Open the shop",
+    "報酬を受け取る": "Claim rewards",
+    "任務を確認する": "Check missions",
+    "戦績を見る": "View match history",
+    "順位表を見る": "View the rankings",
+    "お知らせを読む": "Read the news",
+    "友達の一覧": "Friends list",
+    "倉庫を整理する": "Sort storage",
+    "設定を変更する": "Change settings",
+    "今日の任務を三回達成しよう": "Complete today's mission three times",
+    "新しい季節の戦いが始まりました": "A new season of battles has begun",
+    "期間限定の衣装が登場しました": "A limited-time outfit has arrived",
+    "予約した仲間を待っています": "Waiting for the reserved teammates",
+    "画面の明るさ": "Screen brightness",
+    "音楽の音量": "Music volume",
+    "効果音の大きさ": "Sound effect volume",
+    "言葉の設定": "Language settings",
+    "字幕を表示する": "Show subtitles",
+    "操作方法の変更": "Change controls",
+    "照準の感度": "Aim sensitivity",
+    "振動を止める": "Turn off vibration",
+    "画質を上げる": "Raise image quality",
+    "影の品質": "Shadow quality",
+    "垂直同期を使う": "Use vertical sync",
+    "通信の状態": "Connection status",
+    "初期設定に戻す": "Restore defaults",
+    "変更を保存する": "Save changes",
+    "色の見え方を調整できます": "You can adjust how colors look",
+    "音声の会話を無効にします": "Turns off voice chat",
+    "変更は再起動の後に反映されます": "Changes apply after a restart",
+    "敵の輪郭の色を選べます": "You can choose the enemy outline color",
     "気をつけて行くんだぞ": "Be careful out there", "王様がお前を呼んでいる": "The king is calling for you",
 }
 KNOWN = {letters(japanese): english for japanese, english in ENGLISH.items()}
@@ -176,6 +214,68 @@ class Recorder(translate_overlay.InPlaceOverlay):
         self.drawn.append(Drawn(time.perf_counter()))
 
 
+class StepTimer:
+    """When Moji read, asked for and got each text, to see which step takes how long."""
+
+    def __init__(self, worker):
+        self.reads, self.sure, self.asked, self.started, self.answered = [], [], [], [], []
+        translator = offline.offline_translator
+        merge, ask, one = worker._merge, worker._translate_all, translator._translate_one
+        send = worker._translate_if_needed
+
+        def merging(found, frame, moves):
+            self.reads.append((time.perf_counter(), frame.taken_at, [letters(f.original) for f in found]))
+            return merge(found, frame, moves)
+
+        @functools.wraps(ask)  # the worker knows its jobs by their names
+        def asking(texts, generation):
+            self.asked += [(time.perf_counter(), letters(t)) for t in texts]
+            return ask(texts, generation)
+
+        def translating(url, text, *more):
+            self.started.append((time.perf_counter(), letters(text)))
+            answer = one(url, text, *more)
+            self.answered.append((time.perf_counter(), letters(text)))
+            return answer
+
+        def sending():
+            result = send()
+            self.sure += [(time.perf_counter(), letters(b.original)) for b in worker.blocks if b.settled and not b.translated]
+            return result
+        worker._translate_if_needed = sending
+        worker._merge, worker._translate_all, translator._translate_one = merging, asking, translating
+
+    def steps(self, truth, appear):
+        """One row for each text that appeared: its name and the seconds of each step (None: skipped, for example
+        because the translation was still known)."""
+        rows, seen, before = [], [], set()
+        for t, texts in truth:
+            now = {(x["key"], x["text"]) for x in texts if not x["covered"]}
+            seen += [(t, text) for key, text in sorted(now - before)]
+            before = now
+        for text, seconds, _ in appear:
+            t = next((s for s in seen if s[1] == text), None)
+            if t is None:
+                continue
+            seen.remove(t)
+            start, end, name = t[0], t[0] + seconds, letters(text)
+            read = next(((taken, done) for done, taken, found in self.reads if taken >= start and name in found and done <= end), None)
+            marks = [start, *(read or (None, None))]
+            for events in (self.sure, self.asked, self.started, self.answered):
+                marks.append(next((s for s, known in events if known == name and start <= s <= end), None))
+            marks.append(end)
+            rows.append((text, seconds, [None if a is None or b is None else b - a for a, b in zip(marks, marks[1:])]))
+        return rows
+
+
+def report_steps(rows):
+    print("         seconds per step (median/longest):")
+    for i, step in enumerate(STEPS):
+        times = [r[2][i] for r in rows if r[2][i] is not None]
+        if times:
+            print(f"           {step:20} {np.median(times):.2f}/{max(times):.2f}  ({len(times)} texts)")
+
+
 class Check:
     def __init__(self, screen, translator):
         self.app = QApplication([])
@@ -204,6 +304,7 @@ class Check:
         self.overlay.frame = lambda: self.shots.get(tuple(map(id, self.overlay.blocks)), (None, None))[1]
         self.shots = {}  # blocks that were sent to the overlay -> the screenshot that they belong to
         self.worker.signals.result.connect(self._remember_shot, Qt.ConnectionType.DirectConnection)
+        self.timer = StepTimer(self.worker)
         self.worker.start()
         self.wait_for("ready")
 
@@ -283,7 +384,7 @@ class Check:
         ready = self.wait_for("area")
         area, windows = ready["area"], set(ready["windows"])
         config.translate_region = ",".join(str(area[k]) for k in ("left", "top", "width", "height"))
-        config.translate_area = self.number_of(area) if scene == "screen" else "region"
+        config.translate_area = self.number_of(area) if scene in ("screen", "menu") else "region"
         config.translate_source_lang = ready["language"]
         config.translate_enabled = True
         self.controller._after_change()
@@ -401,6 +502,7 @@ def main():
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--screen", type=int, default=0)
     parser.add_argument("--translator", default="pretend", choices=["pretend", *offline.MODELS])
+    parser.add_argument("--steps", action="store_true", help="also show how long each step takes")
     parser.add_argument("--style", default="blend", choices=["blend", "solid"])
     args = parser.parse_args()
     if unknown := [s for s in args.scenes if s not in SCENES]:
@@ -454,7 +556,10 @@ def main():
                 save_picture(next((d for d in reversed(drawn) if len(d.items) == max(len(x.items) for x in drawn)), None),
                              f"{scene}-{run}.png")
                 report(scene, run, result, told, doubts, not doubts)
-                results.append(dict(scene=scene, run=run, **result, problems=told, doubts=doubts,
+                steps = check.timer.steps(truth, appear)
+                if args.steps:
+                    report_steps(steps)
+                results.append(dict(scene=scene, run=run, **result, steps=steps, problems=told, doubts=doubts,
                                     screen_difference=notes["photo"], slowest_ms=notes["slowest_ms"]))
     finally:
         check.close()
