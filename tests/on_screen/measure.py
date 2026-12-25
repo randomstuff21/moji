@@ -16,6 +16,7 @@ COVERS = 0.5        # a translation counts as shown when Moji has drawn over at 
 MOVED = 1.0         # pixels
 # The same text drawn again is the same to the last pixel, so any real difference counts
 PIXEL_CHANGE, CHANGED_SHARE = 24, 0.002
+WINDOW_CHANGE = 24  # how much (0-255) the screen itself changes at least where another window comes or goes
 FOLLOWS = 0.6       # seconds in which a cover may still take on a background that changed, such as a window's shadow
 
 
@@ -115,8 +116,10 @@ def _background_change(a, b, rect) -> float:
     return float(np.percentile(np.abs(x - y).max(axis=2), 98)) if x.size else 0
 
 
-def _picture_change(a, b, rect) -> float:
-    """How much (0-255) what Moji drew looks different there. 0 if that is too little to see."""
+def _picture_change(a, b, rect, earlier=(), others=()) -> float:
+    """How much (0-255) what Moji drew looks different there. 0 if that is too little to see. Moji must not draw over
+    another window that comes over a part of the translation, so what it leaves free there doesn't count, and neither do
+    the places of the translations next to it (`others`). `earlier`: what was shown just before."""
     if a.picture is None or b.picture is None or a.picture is b.picture:
         return 0
     x, y = _cut(a.picture, rect).astype(np.int16), _cut(b.picture, rect).astype(np.int16)
@@ -124,6 +127,20 @@ def _picture_change(a, b, rect) -> float:
         return 255
     change = np.abs(x - y).max(axis=2)
     seen = change > PIXEL_CHANGE
+    if b.screen is not None and seen.any():
+        now, free = _cut(b.screen, rect).astype(np.int16), (x[..., 3] == 0) | (y[..., 3] == 0)
+        for d in earlier:
+            if d.screen is not None and d.screen.shape == b.screen.shape:
+                window = np.abs(_cut(d.screen, rect).astype(np.int16) - now).max(axis=2) > WINDOW_CHANGE
+                for _ in range(3):  # Moji compares pieces of 8 pixels, so it may leave that much more free
+                    window[:, :-2] |= window[:, 2:]
+                    window[:, 2:] |= window[:, :-2]
+                    window[:, :-1] |= window[:, 1:]
+                    window[:, 1:] |= window[:, :-1]
+                seen &= ~(free & window)
+    left, top = max(0, round(rect[0])), max(0, round(rect[1]))
+    for x0, y0, x1, y1 in others:
+        seen[max(0, round(y0) - top - 6):max(0, round(y1) - top + 6), max(0, round(x0) - left - 6):max(0, round(x1) - left + 6)] = False
     return float(np.median(change[seen])) if x.size and seen.mean() > CHANGED_SHARE else 0
 
 
@@ -226,8 +243,10 @@ def measure(truth, drawn, end):
                     whole = (*map(min, x["rect"][:2], item.place), *map(max, x["rect"][2:], item.place[2:]))
                     if life.last[1] is not shown:
                         life.before_now = [x for x in life.before_now if t - x[0] < FOLLOWS] + [(t, life.last[1])]
-                    background = max((_background_change(d, shown, whole) for _, d in life.before_now), default=0)
-                    what = _difference(life.last, (item, shown), x, background)
+                    earlier = [d for _, d in life.before_now]
+                    background = max((_background_change(d, shown, whole) for d in earlier), default=0)
+                    others = [i.place for d in (life.last[1], shown) for i in d.items if i.original not in (item.original, life.last[0].original)]
+                    what = _difference(life.last, (item, shown), x, background, earlier, others)
                     if what:
                         problems.append(Problem("changed", t, 0, x["text"], what))
                 life.last = item, shown
@@ -274,7 +293,7 @@ def _belongs_to_earlier(item, life):
     return False
 
 
-def _difference(before, now, text, background=0):
+def _difference(before, now, text, background=0, earlier=(), others=()):
     """What changed about a translation although its text didn't. "" if nothing did."""
     (a, drawn_a), (b, drawn_b) = before, now
     if a is b:
@@ -291,7 +310,7 @@ def _difference(before, now, text, background=0):
     if max(abs(x - y) for x, y in zip(a.place, b.place)) > MOVED and a.translated == b.translated:
         what.append(f"place: {_whole(a.place)} became {_whole(b.place)}")
     # A cover takes on the background, so it may change as much as that did
-    if not what and text["plain"] and _picture_change(drawn_a, drawn_b, a.place) > 2.5 * background:
+    if not what and text["plain"] and _picture_change(drawn_a, drawn_b, a.place, earlier, others) > 2.5 * background:
         what.append("it was drawn differently")
     return ", ".join(what)
 

@@ -75,6 +75,20 @@ class TestMeasure(unittest.TestCase):
         # Over a video it always changes
         self.assertEqual(self.check([(1, [text(HELLO, plain=False)])], drawn(picture(5), picture(5))), [])
 
+    def test_a_window_over_the_end_of_a_long_translation(self):
+        """Moji leaves the window alone there. That is only right where the window is, and nowhere else."""
+        place = (10, 10, 180, 30)
+
+        def drawn(window, free):
+            screens = [picture(5), picture(5)]
+            screens[1][:, window:, :3] = 60
+            covers = [picture(5), picture(5)]
+            covers[1][:, free:] = 0
+            return [Drawn(t, [item(HELLO, place=place)], *p) for t, *p in zip((1.4, 3), covers, screens)]
+        self.assertEqual(self.check([(1, [text(HELLO)])], drawn(150, 150)), [])
+        self.assertEqual(self.check([(1, [text(HELLO)])], drawn(150, 120)), ["changed"])
+        self.assertEqual(self.check([(1, [text(HELLO)])], drawn(200, 150)), ["changed"])
+
     def test_a_picture_with_nothing_on_the_text_is_a_flicker(self):
         drawn = [Drawn(1.4, [item(HELLO)], picture(0)), Drawn(3, [item(HELLO)], np.zeros((100, 200, 4), np.uint8)),
                  Drawn(3.1, [item(HELLO)], picture(0))]

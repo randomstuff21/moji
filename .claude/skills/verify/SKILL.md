@@ -54,7 +54,7 @@ Add `--steps` to see how long each step takes, from waiting for a reading to dra
 | Column | Meaning | Allowed |
 |---|---|---|
 | flickers | the translation was gone while its text was still there | 0 |
-| changed | wording, size, color, place or pixels changed although the text didn't | 0 |
+| changed | wording, size, color, place or pixels changed although the text didn't. Giving way to another window over a part of the translation doesn't count | 0 |
 | leftover | a translation was drawn where its text wasn't, or stayed too long | 0 |
 | missing | text that was there for over 1 s never got its translation, or a number wasn't updated | 0 |
 | late | took longer to appear than the scene's limit in `SCENES` | 0 |
