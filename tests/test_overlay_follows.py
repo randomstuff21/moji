@@ -326,6 +326,62 @@ class TestCovered(FollowCase):
         after = next(b for b in self.shown if b.original == "設定を変更する")
         self.assertEqual((after.spot, after.clip), (before, ()))
 
+    def start_long(self):
+        """A translation that is much longer than its text, which ends at x = 240."""
+        self.worker._translate = lambda texts: ["A much longer translation than the original text"] * len(texts)
+        self.start()
+
+    def cut(self):
+        return next(b for b in self.shown if b.original == "設定を変更する").clip
+
+    def test_an_opening_window_cuts_the_translation_only_once(self):
+        """Windows shows it a little smaller at first, but says at once where it will end."""
+        self.start_long()
+        spot = next(b for b in self.shown if b.original == "設定を変更する").spot
+        final = (300, 60, 760, 400)
+        self.windows.insert(0, Window(2, final, "Another window"))
+        cuts = []
+        for smaller in (22, 16, 9, 4, 0, 0, 0):
+            rect = final[0] + smaller, final[1] + smaller, final[2] - smaller, final[3] - smaller
+            self.screen.front = [(rect, (120, 60, 60))]
+            self.look(every=0.03)
+            cuts.append(self.cut())
+        self.assertEqual(len(set(cuts)), 1, cuts)
+        self.assertEqual({x0 for x0, _, _, _ in cuts[0]}, {300})  # its final edge, so nothing is ever drawn over it
+        self.assertEqual(next(b for b in self.shown if b.original == "設定を変更する").spot, spot)
+
+    def test_a_window_that_still_has_the_color_of_the_page(self):
+        """Many windows are blank for a moment when they open. Only their edge can be seen then."""
+        self.start_long()
+        x0, y0, x1, y1 = final = (300, 60, 760, 400)
+        self.windows.insert(0, Window(2, final, "Another window"))
+        edge = (120, 60, 60)
+        self.screen.front = [((x0, y0, x0 + 6, y1), edge), ((x1 - 6, y0, x1, y1), edge),
+                             ((x0, y0, x1, y0 + 6), edge), ((x0, y1 - 6, x1, y1), edge)]
+        self.look(every=0.03)
+        blank = self.cut()
+        self.screen.front = [(final, edge)]
+        self.look(3, every=0.03)
+        self.assertEqual(blank, self.cut())
+        self.assertEqual(len(blank), 1)
+        self.assertEqual(blank[0][0], 300)
+        self.assertGreater(blank[0][2], 600)  # up to the end of the translation
+
+    def test_a_see_through_window_cuts_only_where_something_can_be_seen(self):
+        self.start_long()
+        self.windows.insert(0, Window(2, (250, 0, W, H), "An overlay of another program"))
+        self.screen.front = [((400, 60, 600, 160), (120, 60, 60))]
+        self.look(3)
+        self.assertGreater(min(x0 for x0, _, _, _ in self.cut()), 385)
+
+    def test_the_original_never_shows_beside_a_window_that_opens(self):
+        """The window's frame reaches over the last letters, but nothing can be seen there."""
+        self.start_long()
+        self.windows.insert(0, Window(2, (232, 60, 700, 400), "Another window"))
+        self.screen.front = [((250, 60, 700, 400), (120, 60, 60))]
+        self.look(3)
+        self.assertGreaterEqual(min(x0 for x0, _, _, _ in self.cut()), 240)
+
     def test_a_shadow_on_the_text_does_not_cut_the_cover(self):
         """The shadow of a window next to the text isn't something in front of it: the original must stay covered."""
         self.start()

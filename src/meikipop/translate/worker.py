@@ -69,6 +69,7 @@ SEARCH_TIME = 0.015        # seconds to spend on finding moved text before looki
 READ_AGAIN = 0.1           # when a shown text may have changed, read the screen again this soon
 CUT_OFF_FOR = 3.0          # seconds that the visible rest of a half covered text isn't translated by itself
 MOVES_FOR = 0.15           # seconds without moving until a window is no longer being dragged
+GROWS_BY = 0.06            # an opening window still grows by up to this part of its size on each side
 COVER_TIME = 1.0           # letters that change this soon after another window or tab came up are covered by it
 NUDGE = 2                  # pixels that the picture is moved for a second opinion on a number
 REMEMBERED_TEXTS = 200     # texts of earlier menus whose looks are kept in memory, at most
@@ -796,10 +797,24 @@ class TranslateWorker(threading.Thread):
             inside = [(max(a, r[0]), max(c, r[1]), min(d, r[2]), min(e, r[3])) for r in changed]
             inside = [r for r in inside if r[0] < r[2] and r[1] < r[3]]
             if inside and _covered_by([looks.union(inside)], inside) > 0.6:
-                clip.append(looks.union(inside))  # a window that is only just opening may still be smaller
+                clip.append(self._final_edge(looks.union(inside), (a, c, d, e), area, b))
                 shadow = round(2 * b.size)
                 changed = watch.outside(changed, [(a - shadow, c - shadow, d + shadow, e + shadow)])
         return tuple(clip), tuple(changed)
+
+    @staticmethod
+    def _final_edge(seen, window, area, b) -> tuple:
+        """A window grows a little while it opens, but Windows says at once where it will end. Cutting there right away
+        means that the translation is cut only once. `seen` is the part of `area` where it can be seen already."""
+        final = max(window[0], area[0]), max(window[1], area[1]), min(window[2], area[2]), min(window[3], area[3])
+        grows = [8 + GROWS_BY * (window[2 + i % 2] - window[i % 2]) for i in range(4)]  # 8: how exactly `seen` is known
+        near = [abs(s - f) <= g for s, f, g in zip(seen, final, grows)]
+        # Its edge goes all the way across: what is behind it is the window, even if that still has the page's color
+        edges = [near[i] and near[1 - i % 2] and near[3 - i % 2] and final[i] == window[i] for i in range(4)]
+        if not all(near) and not any(edges):
+            return seen  # a large window that is mostly see-through, for example. Only what can be seen of it counts
+        # Letters that can still be read stay covered, or the original would show next to the window
+        return final if not _covered_by([final], b.lines) or _covered_by([seen], b.lines) else seen
 
     def _title(self, w):
         """Without numbers, and "" for a program that keeps changing its title, for example to show its speed."""
