@@ -61,7 +61,7 @@ Add `--steps` to see how long each step takes, from waiting for a reading to dra
 | appears / goes away | delay in seconds: median/longest | see `SCENES` |
 
 - **PASS** (exit code 0): everything is within the limits. If a line is missing from the printout, look in `dist/verify/results.json`.
-- **FAIL**: each problem is listed with its time, length and text. `dist/verify/` has pictures from just before and during the first six problems of each scene, and `results.json`. Look at the pictures before deciding what is wrong. If the test is wrong rather than Moji, fix the test, and say so.
+- **FAIL**: each problem is listed with its time, length and text. `dist/verify/` has pictures from just before and during the first six problems of each scene, and `results.json`. Look at the pictures before deciding what is wrong. If you think the test is wrong rather than Moji, leave it alone and tell the user at the end: tests and limits only change after their yes.
 - **UNSURE**: not a fair test. Even after three tries, another window or a taskbar preview was on top, the PC was too busy, or the recording didn't match the screen. Run it again. It is never a pass.
 - Usual numbers with the pretend translator (RTX 4070 SUPER PC): appears 0.1 to 0.6 s, longest about 1.7 s in the first full-size scenes while the OCR warms up. `menu` with Balanced: 1.2 s, longest about 2 s. Goes away in 0.02 to 0.08 s.
 - Never raise a limit or remove a scene to make it pass. Tell the user what fails.

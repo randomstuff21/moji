@@ -43,6 +43,7 @@ Ask for one when the measured score has risen by about 10 points since the last 
 
 ## Rules that are easy to break
 
+- **Never change a test, a limit or a target in `GOALS.md` without showing the user the change and getting a yes first.** Adding a new, stricter test is fine. If you think a test is wrong, leave it alone and tell the user at the end.
 - Everything under "Rules" in `GOALS.md`. Making the score go up without making Moji better is the worst result there is.
 - Ask the user before adding a feature that isn't in `GOALS.md` or changing a product decision, before anything that costs money, and before downloading anything large.
 - Push only if the user said so. Never merge into `main`, never push a tag.

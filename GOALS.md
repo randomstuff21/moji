@@ -147,7 +147,7 @@ Each has a test file in `tests/goals/features/`. Without the file it isn't built
 
 - Never loosen a target, remove a test, a scene or a line, or change the load.
 - Never write code in Moji that recognizes the test windows, texts or pictures.
-- A test may be corrected only if it is really wrong. That is a commit of its own that says why, and the score is measured again.
+- A test may be corrected only if it is really wrong, and only after the user has seen the change and said yes. That is a commit of its own that says why, and the score is measured again.
 - The reviewer uses new texts and scenes each time.
 - Never use the real mouse, the real settings or the user's games.
 - Work stays on its branch. Never merge into `main` or publish a release.

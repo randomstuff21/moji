@@ -9,6 +9,7 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 - I'm new to coding. Explain what you changed and why in plain English.
 - Finish the whole goal, including related bugs you find on the way. Ask before adding new features or changing a product decision.
 - Test what you changed, then run the full test suite once at the end. Check more thoroughly for risky changes and bugs that are hard to reproduce.
+- Never change a test, a limit or a target in `GOALS.md` without showing me the change and getting my yes first. Adding a new, stricter test is fine. If you think a test is wrong, leave it alone and tell me at the end.
 - After any change to translate mode or the overlay, run the verify skill before saying it's done.
 - Never move or click my real mouse, and never use my real Moji settings, when testing. This also counts for one-off scripts:
   - Every test file starts with `import tests`, which sets a temporary settings folder (`MOJI_DATA_DIR`) and makes code that moves the mouse fail. Click with `QTest` on the widget or with `button.click()`.
