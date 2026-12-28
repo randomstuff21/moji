@@ -1163,7 +1163,8 @@ class TranslateWorker(threading.Thread):
         self._start(0, self._read, frame, self.moves)
 
     def _note_known(self, frame):
-        frame.known = [(b.original, b.lines) for b in self.blocks if b.settled and not b.doubt_since and not b.outgoing]
+        # What was only read once is known too: if it reads exactly the same in the same place, its colors and size needn't be measured again
+        frame.known = [(b.original, b.lines) for b in self.blocks if (b.settled or not self.subtitles) and not b.doubt_since and not b.outgoing]
         frame.texts = {b.original for b in self.blocks + self.hidden}
 
     def _subtitle_due(self, frame, now) -> bool:
@@ -1357,6 +1358,7 @@ class TranslateWorker(threading.Thread):
                 old = next((b for b in self.blocks if is_sure(b) and b.original == f.original and same_place(b, f)), None)
                 if old:
                     old.confirmed |= now - old.read_at >= CONFIRM_AFTER
+                    old.settled = True  # read the same way twice
                     seen.add(old.uid)
                     continue
                 frame.known = ()

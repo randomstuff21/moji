@@ -130,7 +130,13 @@ def _color(pixels):
 
 
 def _difference(pixels, color):
-    return _largest(np.abs(pixels.astype(np.int16) - np.asarray(color, dtype=np.int16)))
+    """How far each pixel is from this color. For 36 labels this runs hundreds of times, so it stays in bytes and in OpenCV."""
+    shape = pixels.shape[:-1]
+    if not pixels.size:
+        return np.zeros(shape, np.uint8)
+    away = cv2.absdiff(pixels if pixels.ndim == 3 else pixels.reshape(-1, 1, 3), (*(float(int(v)) for v in color), 0.0))
+    reds, greens, blues = cv2.split(away)
+    return cv2.max(cv2.max(reds, greens), blues).reshape(shape)
 
 
 def _largest(rgb):
@@ -141,28 +147,32 @@ def _largest(rgb):
 def _letter_colors(crop, inside, around, background, plain):
     """Find the colors that the letters have and their surroundings don't.
     Returns the letter color, the outline color (or None) and a mask of all letter pixels."""
-    pixels = crop[inside]
-    sample = pixels[::max(1, len(pixels) // 3000)].astype(np.float32)
+    places = np.flatnonzero(inside)
+    sample = crop.reshape(-1, 3)[places[::max(1, len(places) // 3000)]].astype(np.float32)
     count = min(5, len(sample))
     cv2.setRNGSeed(1)  # the same picture must always give the same colors
     _, _, centers = cv2.kmeans(sample, count, None, (3, 12, 2.0), 1, cv2.KMEANS_PP_CENTERS)
-    flat = crop.reshape(-1, 3).astype(np.float32)
     # The nearest color for each pixel: |p - c|^2 = |p|^2 - 2pc + |c|^2, and |p|^2 is the same for every c
-    labels = ((centers ** 2).sum(axis=1) - 2 * flat @ centers.T).argmin(axis=1).reshape(crop.shape[:2])
-    share_inside = np.bincount(labels[inside], minlength=count) / max(inside.sum(), 1)
-    share_around = np.bincount(labels[around], minlength=count) / max(around.sum(), 1)
+    away = cv2.transform(crop.astype(np.float32), np.hstack([-2 * centers, (centers ** 2).sum(axis=1, keepdims=True)]))
+    labels = cv2.reduceArgMin(away.reshape(-1, count), 1).reshape(crop.shape[:2]).astype(np.uint8)
+
+    def shares(where):
+        return cv2.calcHist([labels], [0], where.astype(np.uint8), [count], [0, count]).ravel() / max(np.count_nonzero(where), 1)
+    share_inside, share_around = shares(inside), shares(around)
     extra = share_inside - share_around
     letters = [i for i in range(count) if extra[i] > 0.03 and
                (not plain or np.abs(centers[i] - background).max() > 30)]
     if not letters:
         return None, None, np.zeros(inside.shape, bool)
-    mask = np.isin(labels, letters) & inside
+    own = np.zeros(256, np.uint8)
+    own[letters] = 1
+    mask = cv2.LUT(labels, own).astype(bool) & inside
     # An outline lies around the letter, so the letter's own color is the one deepest inside
     depth = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3)
     biggest = max(extra[i] for i in letters)
     main = [i for i in letters if extra[i] >= 0.3 * biggest]
     # Soft edges look a lot like the background, so colors far from it count more
-    depths = {i: float(depth[mask & (labels == i)].mean()) *
+    depths = {i: cv2.mean(depth, (mask & (labels == i)).astype(np.uint8))[0] *
               min(np.abs(centers[i] - background).max(), 100) for i in main}
     fill = max(main, key=depths.get)
     chosen = mask & (labels == fill)
