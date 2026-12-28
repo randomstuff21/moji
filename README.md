@@ -1,14 +1,21 @@
+<img src="docs/icon.png" width="96" alt="Moji's icon: a black brush-painted 文 in front of a purple moon">
+
 # Moji
 
-Moji is a modified version of [meikipop](https://github.com/rtr46/meikipop) by rtr46, licensed under the GNU GPL v3 (see LICENSE). Changes so far: Yomitan-style popup layout, extra colour themes, and a fix for OCR misreading the katakana long-vowel mark.
+Moji reads the text on your screen, in games, shows, manga and web pages.
+
+- **Look up:** point at a Japanese word to see its reading and meaning.
+- **Translate:** see Japanese, Chinese and Korean in your language, right on top of the original text.
+
+It's free, and you don't need an account. **[Download Moji for Windows](https://github.com/randomstuff21/moji/releases/latest)**
+
+Moji is a modified version of [meikipop](https://github.com/rtr46/meikipop) by rtr46, licensed under the GNU GPL v3 (see LICENSE). It adds translating, the bar on the screen, presets, a first-start guide, a Yomitan-style popup, Korean and Chinese, and more themes.
 
 **Moji only supports Windows for now.** The Linux and macOS code from meikipop is still here, but Moji isn't tested on those systems.
 
----
+## how it started
 
-# moji - universal japanese ocr popup dictionary
-
-instantly look up japanese words anywhere on your screen. moji uses optical character recognition (ocr) to read text from websites, games, scanned manga, or even hard-coded video subtitles, giving you effortless dictionary lookups with the press of a key (or even without)!
+this video by meikipop's author shows looking up words:
 
 https://github.com/user-attachments/assets/a1834197-3059-438c-a2dc-716e8ec9078f
 
@@ -26,7 +33,7 @@ https://github.com/user-attachments/assets/a1834197-3059-438c-a2dc-716e8ec9078f
 
 ## philosophy & limitations
 
-moji is designed to do one thing and do it exceptionally well: provide fast, frictionless, on-screen dictionary lookups.
+moji reads what is on your screen, and shows you what it means: one word at a time, or everything at once.
 
 it is heavily inspired by the philosophy of [Nazeka](https://github.com/wareya/nazeka), a fantastic browser-based popup dictionary, and aims to bring that seamless experience to the entire desktop. it also draws inspiration from the ocr architecture of [owocr](https://github.com/AuroraWright/owocr/tree/master/owocr).
 
@@ -41,7 +48,11 @@ the first time moji starts, it downloads a dictionary and the files it needs to 
 
 ### easiest: the windows app
 
-moji doesn't have a finished app to download yet. when the first version is released, you'll find it on the [releases page](https://github.com/randomstuff21/moji/releases). the dictionary listed there is downloaded by moji itself, so you don't need to get it yourself.
+1. open the [newest release](https://github.com/randomstuff21/moji/releases/latest) and download **Moji.windows.x64.zip** under **Assets**. you don't need the other files.
+2. right-click the zip, choose **Extract All**, and open the new folder.
+3. double-click **Moji.exe**. if windows says "windows protected your pc", click **More info**, then **Run anyway**. it says that because moji isn't signed with a paid certificate.
+
+a short guide opens the first time. `dictionary-...` on the releases page is the dictionary: moji downloads it by itself.
 
 ### run from source
 
@@ -95,8 +106,13 @@ here are some tips and recommendations:
 2.  it scans your main screen by default. to scan only part of it, right-click the tray icon and choose `Area for Looking Up` > `Region (Draw a Box)...`. you will be asked to draw the area again each time the app starts.
 3.  move your mouse over any japanese text on your screen.
 4.  a popup with dictionary entries will appear.
-5.  use the **bar at the top of the screen** to switch between lookup and translate, choose the full screen or a region, pick the languages and open the settings. its arrow (or `ctrl+alt+b`) hides it to a small tab, and `pause` stops moji until you click it again. to remove the bar completely, turn off `Show Control Bar` in the settings.
-6.  **right-click the system tray icon** to open the settings, reselect the scan region, change the ocr provider or quit the application.
+5.  use the **bar at the top of the screen** to switch between lookup and translate, choose the full screen, one window or a region, and pick the languages. point at a picture on it to see what it does. its arrow (or `ctrl+alt+b`) hides it to a small tab. to remove the bar completely, turn off `Show the Bar` in the settings.
+6.  while translating, hold `right ctrl` to see the original text.
+7.  **right-click moji's icon near the clock** to open the settings, change the text reader or quit.
+
+## something doesn't work?
+
+open the settings, go to `About` and click `Save Problem Report...`. it saves a file with moji's messages and settings, without your keys or any text from your screen. nothing is sent by itself: you can look into the file first, and then send it to the person who gave you moji.
 
 ## configuration
 

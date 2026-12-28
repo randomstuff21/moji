@@ -26,7 +26,7 @@ venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check --style solid    
 venv/Scripts/python -W ignore -X utf8 -m tests.on_screen.check subtitles --vary 5  # other fonts, sizes and places. Any number
 ```
 
-- After changing how text is read, grouped, sized or placed, also run the two game menus. They show nothing on the screen, take 20 s each and must have 0 for everything but `labels`, `translated`, `right_at_the_end` and `appears`: `-m tests.on_screen.game_menu game_menu` and `korean_game_menu`, each also with `--misreads 0.3`.
+- After changing how text is read, grouped, sized or placed, also run the two game menus. They show nothing on the screen, take 20 s each and must have 0 for everything but `labels`, `translated`, `right_at_the_end` and `appears`: `-m tests.on_screen.game_menu game_menu` and `korean_game_menu`, each also with `--misreads 0.3`. Then the same with `-m tests.on_screen.art_menu art_menu` and `korean_art_menu`: slanted, outlined, glowing and brush letters beside icons over moving pictures.
 - While fixing something, run only the scene that shows it. Before saying it is done, run all scenes once.
 - The final run must be in a real PowerShell window (the Terminal panel, or ask the user), because a real console behaves differently from a tool that only collects the output.
 - The pretend translator is the default, so results can be repeated. Use the real one after changing `translate/offline.py`, prompts or timing. It only reads the user's downloaded model and never downloads one.
