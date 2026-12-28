@@ -47,7 +47,7 @@ class Config:
             'remove_at_next_start': ''  # downloads that were in use when the user removed them
         },
         'Theme': {
-            'theme_name': 'Nazeka',
+            'theme_name': 'Moji',
             'popup_layout': 'yomitan',
             'font_family': '',
             'font_size_definitions': 14,
@@ -61,11 +61,11 @@ class Config:
             'show_kanji': True,
             'show_examples': True,
             'show_components': True,
-            'color_background': '#2E2E2E',
-            'color_foreground': '#F0F0F0',
-            'color_highlight_word': '#88D8FF',
-            'color_highlight_reading': '#90EE90',
-            'background_opacity': 245,
+            'color_background': '#16111F',
+            'color_foreground': '#F2EEF9',
+            'color_highlight_word': '#C9B0FF',
+            'color_highlight_reading': '#A79DBB',
+            'background_opacity': 250,
             'popup_position_mode': 'visual_novel_mode'
         },
         'Translate': {
@@ -103,6 +103,10 @@ class Config:
         }
     }
 
+    # The popup colors from before the Moji theme, for settings files that don't say which ones they want
+    _OLD_POPUP_COLORS = {'theme_name': 'Nazeka', 'color_background': '#2E2E2E', 'color_foreground': '#F0F0F0',
+                         'color_highlight_word': '#88D8FF', 'color_highlight_reading': '#90EE90', 'background_opacity': 245}
+
     def __new__(cls):
         if not cls._instance:
             cls._instance = super().__new__(cls)
@@ -139,6 +143,10 @@ class Config:
             self.guide_seen = True  # someone who used Moji before there was a guide
         if found and not parser.has_option('Settings', 'app_theme'):
             self.app_theme = 'System'  # what someone who used Moji before the Moji theme has always seen
+        if found:
+            for key, old in self._OLD_POPUP_COLORS.items():
+                if not parser.has_option('Theme', key):
+                    setattr(self, key, old)
         if found:
             logger.info(f"Configuration loaded from '{CONFIG_PATH}'.")
         else:

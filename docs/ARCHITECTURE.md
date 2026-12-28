@@ -51,7 +51,7 @@ To add a setting:
 
 OCR and engine `NAME` strings are saved in users' configs, so never rename them. Change `DISPLAY_NAMES` in `gui/ui_theme.py` instead.
 
-App window themes are `APP_THEMES` in `gui/ui_theme.py`, together with the font, the corners (`CONTROL_RADIUS`, `CARD_RADIUS`) and the button and menu styles that every window shares. New users get the theme "Moji". A settings file without a theme means "System", so nobody's colors change. The small line icons are drawn in `gui/symbols.py`. `scripts/draw_icons.py` makes the app icon from `scripts/icon.svg`, with its own drawing up to 24 pixels.
+App window themes are `APP_THEMES` in `gui/ui_theme.py`, together with the font, the corners (`CONTROL_RADIUS`, `CARD_RADIUS`) and the button and menu styles that every window shares. New users get the theme "Moji", and popup colors with the same name. A settings file without a theme means "System", and one without popup colors means the old gray ones (`_OLD_POPUP_COLORS`), so nobody's colors change. The small line icons are drawn in `gui/symbols.py`. `scripts/draw_icons.py` makes the app icon from `scripts/icon.svg`, with its own drawing up to 24 pixels.
 
 Everyday settings are on General, Translate, Look Up Words and Shortcuts. Anything that most people never need goes on Advanced.
 

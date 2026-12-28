@@ -10,6 +10,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QMenu
 
 from meikipop.config import config as config_file
+from meikipop.gui.settings_dialog import THEMES
 from meikipop.gui.ui_theme import APP_THEMES, resolve_theme, style_menu
 
 _APP = QApplication.instance() or QApplication([])
@@ -39,6 +40,21 @@ class TestTheme(unittest.TestCase):
 
     def test_a_settings_file_from_before_there_were_themes(self):
         self.assertEqual(loaded("[Settings]\nhotkey = alt\n").app_theme, "System")
+
+    def test_new_users_get_the_purple_popup(self):
+        new = loaded()
+        self.assertEqual(new.theme_name, "Moji")
+        for key, value in THEMES["Moji"].items():  # the same colors as in the list in Settings
+            self.assertEqual(getattr(new, key), value, key)
+
+    def test_popup_colors_that_someone_already_has_stay(self):
+        chosen = loaded("[Theme]\ntheme_name = Custom\ncolor_background = #123456\nbackground_opacity = 100\n")
+        self.assertEqual((chosen.theme_name, chosen.color_background, chosen.background_opacity), ("Custom", "#123456", 100))
+        for text in ("[Settings]\nhotkey = alt\n", "[Theme]\ntheme_name = Nazeka\n"):  # nothing said about the colors
+            old = loaded(text)
+            self.assertEqual(old.theme_name, "Nazeka")
+            for key, value in THEMES["Nazeka"].items():
+                self.assertEqual(getattr(old, key), value, key)
 
     def test_menus_inside_a_menu_look_the_same(self):
         menu = QMenu()

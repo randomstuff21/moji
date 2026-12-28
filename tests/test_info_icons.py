@@ -223,7 +223,7 @@ class TestNames(SettingsCase):
         combo = self.dialog.theme_combo
         self.assertEqual([combo.itemData(i) for i in range(combo.count())], list(settings_dialog.THEMES))
         self.assertLessEqual(set(settings_dialog.THEME_LABELS), set(settings_dialog.THEMES))
-        self.assertEqual((config.theme_name, combo.currentData()), ("Nazeka", "Nazeka"))
+        self.assertEqual((config.theme_name, combo.currentData()), ("Moji", "Moji"))
         self.assertEqual(settings_dialog.LAYOUTS[self.dialog.layout_combo.currentText()], config.popup_layout)
         self.dialog._mark_as_custom()
         self.assertEqual(combo.currentData(), "Custom")
