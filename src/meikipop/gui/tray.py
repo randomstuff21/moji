@@ -44,26 +44,39 @@ class TrayIcon(QSystemTrayIcon):
 
         self.menu = QMenu()
 
-        # Settings Action
-        self.menu.addAction("Settings").triggered.connect(self.show_settings)
-
-        self.menu.addSeparator()
-
-        # OCR Provider Selection
-        ocr_menu = self.menu.addMenu("Text Reader")
-        self.ocr_action_group = QActionGroup(self)
-        self.ocr_action_group.setExclusive(True)
-        self.ocr_action_group.triggered.connect(self._on_ocr_provider_selected)
-
-        for provider_name in self.ocr_processor.available_providers.keys():
-            action = ocr_menu.addAction(display_name(provider_name))
-            action.setData(provider_name)
-            action.setCheckable(True)
-            if provider_name == config.ocr_provider:
-                action.setChecked(True)
-            self.ocr_action_group.addAction(action)
-
-        self.menu.addSeparator()
+        # Translate mode
+        if self.translate_controller:
+            self.translate_action = self.menu.addAction("Translate")
+            self.translate_action.setCheckable(True)
+            self.translate_action.setChecked(config.translate_enabled)
+            self.translate_action.triggered.connect(self._on_translate_toggled)
+            area_menu = self.menu.addMenu("Area to Translate")
+            self.translate_area_group = QActionGroup(self)
+            self.translate_area_group.setExclusive(True)
+            region_area = area_menu.addAction("Region (Draw a Box)...")
+            region_area.setData("region")
+            for i, res in enumerate(self.screen_manager.get_screens()):
+                if i == 0:
+                    continue  # mss screen 0 is all screens combined
+                a = area_menu.addAction(f"Screen {i} ({res['width']}×{res['height']})")
+                a.setData(str(i))
+            if IS_WINDOWS:
+                window_area = area_menu.addAction("One Window")
+                window_area.setData("window")
+            for a in area_menu.actions():
+                a.setCheckable(True)
+                self.translate_area_group.addAction(a)
+            if IS_WINDOWS:  # its menu is filled each time, with the windows that are open then
+                self.window_menu = QMenu()
+                style_menu(self.window_menu, config.app_theme)
+                window_area.setMenu(self.window_menu)
+                self.window_menu.aboutToShow.connect(self._list_windows)
+            self.translate_area_group.triggered.connect(
+                lambda a: (self.translate_controller.set_area(a.data()), self._refresh_translate_check()))
+            self.translate_controller.state_changed.connect(self._refresh_translate_check)
+            self.translate_controller.state_changed.connect(self._refresh_scan_mode_check)  # a preset may change it
+            self._refresh_translate_check()
+            self.menu.addSeparator()
 
         # Scan Mode Selection
         scan_mode_menu = self.menu.addMenu("Look Up Words")
@@ -106,39 +119,24 @@ class TrayIcon(QSystemTrayIcon):
 
         self.menu.addSeparator()
 
-        # Translate mode
-        if self.translate_controller:
-            self.translate_action = self.menu.addAction("Translate")
-            self.translate_action.setCheckable(True)
-            self.translate_action.setChecked(config.translate_enabled)
-            self.translate_action.triggered.connect(self._on_translate_toggled)
-            area_menu = self.menu.addMenu("Area to Translate")
-            self.translate_area_group = QActionGroup(self)
-            self.translate_area_group.setExclusive(True)
-            region_area = area_menu.addAction("Region (Draw a Box)...")
-            region_area.setData("region")
-            for i, res in enumerate(self.screen_manager.get_screens()):
-                if i == 0:
-                    continue  # mss screen 0 is all screens combined
-                a = area_menu.addAction(f"Screen {i} ({res['width']}×{res['height']})")
-                a.setData(str(i))
-            if IS_WINDOWS:
-                window_area = area_menu.addAction("One Window")
-                window_area.setData("window")
-            for a in area_menu.actions():
-                a.setCheckable(True)
-                self.translate_area_group.addAction(a)
-            if IS_WINDOWS:  # its menu is filled each time, with the windows that are open then
-                self.window_menu = QMenu()
-                style_menu(self.window_menu, config.app_theme)
-                window_area.setMenu(self.window_menu)
-                self.window_menu.aboutToShow.connect(self._list_windows)
-            self.translate_area_group.triggered.connect(
-                lambda a: (self.translate_controller.set_area(a.data()), self._refresh_translate_check()))
-            self.translate_controller.state_changed.connect(self._refresh_translate_check)
-            self.translate_controller.state_changed.connect(self._refresh_scan_mode_check)  # a preset may change it
-            self._refresh_translate_check()
-            self.menu.addSeparator()
+        # Settings, and what is rarely changed
+        self.menu.addAction("Settings").triggered.connect(self.show_settings)
+
+        # OCR Provider Selection
+        ocr_menu = self.menu.addMenu("Text Reader")
+        self.ocr_action_group = QActionGroup(self)
+        self.ocr_action_group.setExclusive(True)
+        self.ocr_action_group.triggered.connect(self._on_ocr_provider_selected)
+
+        for provider_name in self.ocr_processor.available_providers.keys():
+            action = ocr_menu.addAction(display_name(provider_name))
+            action.setData(provider_name)
+            action.setCheckable(True)
+            if provider_name == config.ocr_provider:
+                action.setChecked(True)
+            self.ocr_action_group.addAction(action)
+
+        self.menu.addSeparator()
 
         self.enable_action = self.menu.addAction(f"Pause {APP_NAME}")
         self.enable_action.setCheckable(True)

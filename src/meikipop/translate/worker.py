@@ -1163,8 +1163,11 @@ class TranslateWorker(threading.Thread):
         self._start(0, self._read, frame, self.moves)
 
     def _note_known(self, frame):
-        # What was only read once is known too: if it reads exactly the same in the same place, its colors and size needn't be measured again
-        frame.known = [(b.original, b.lines) for b in self.blocks if (b.settled or not self.subtitles) and not b.doubt_since and not b.outgoing]
+        # When a whole menu came up, what was only read once is known too: if it reads exactly the same in the same place, its
+        # colors and size needn't be measured again. Not for numbers, which may count, or a few texts, which may be being typed
+        menu = not self.subtitles and sum(not b.settled for b in self.blocks) >= 8
+        frame.known = [(b.original, b.lines) for b in self.blocks if (b.settled or menu and not re.search(r"\d", b.original))
+                       and not b.doubt_since and not b.outgoing]
         frame.texts = {b.original for b in self.blocks + self.hidden}
 
     def _subtitle_due(self, frame, now) -> bool:

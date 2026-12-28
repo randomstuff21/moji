@@ -61,10 +61,9 @@ def draw_symbol(painter, kind, center, color):
     elif kind == "translate":  # two speech bubbles, one behind the other
         path.addRoundedRect(QRectF(center.x() - 7.5, center.y() - 6.5, 10, 8), 2, 2)
         add((4.7, -2.5), (5.6, -2.5), (7.2, -1), (7.2, 4.5), (5.8, 5.8), (0, 5.8), (-2, 3.9))
-    elif kind == "word":  # a magnifying glass over a line of text
+    elif kind == "word":  # a magnifying glass. One line in it would look like "zoom out"
         path.addEllipse(center + QPointF(-1, -1), 5, 5)
         add((2.8, 2.8), (6.6, 6.6))
-        add((-3.2, -1), (1.2, -1))
     elif kind == "keyboard":
         path.addRoundedRect(QRectF(center.x() - 7.5, center.y() - 5, 15, 10), 2, 2)
         for x in (-4.2, -1.4, 1.4, 4.2):
