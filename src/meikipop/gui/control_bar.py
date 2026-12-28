@@ -12,7 +12,7 @@ import time
 from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
-                             QToolTip, QWidget)
+                             QSlider, QToolTip, QWidget, QWidgetAction)
 
 from meikipop.config.config import APP_NAME, config
 from meikipop.gui import bar_place, window_list
@@ -72,6 +72,12 @@ def _draw_symbol(painter, kind, center, color):
             path.lineTo(point)
         path.closeSubpath()
         path.addEllipse(center, 2.5, 2.5)
+    elif kind == "opacity":  # a circle that is half filled
+        half = QPainterPath(center + QPointF(0, -5.6))
+        half.arcTo(QRectF(center.x() - 5.6, center.y() - 5.6, 11.2, 11.2), 90, 180)
+        half.closeSubpath()
+        painter.fillPath(half, QColor(color))
+        path.addEllipse(center, 5.6, 5.6)
     elif kind == "pause":
         for x in (-2.5, 2.5):
             path.moveTo(center + QPointF(x, -4))
@@ -244,11 +250,13 @@ class _Bar(_TopWindow):
         row.addWidget(self._divider())
 
         self.pause = _Pause()
+        self.opacity = _Symbol("opacity", "Make this bar see-through", QSize(28, 28))
         self.settings = _Symbol("gear", "Settings", QSize(28, 28))
         self.hide_button = _Symbol("up", "Hide this bar", QSize(28, 28))
         icons = QHBoxLayout()
         icons.setSpacing(2)
         icons.addWidget(self.pause)
+        icons.addWidget(self.opacity)
         icons.addWidget(self.settings)
         icons.addWidget(self.hide_button)
         row.addLayout(icons)
@@ -335,7 +343,7 @@ class _Bar(_TopWindow):
             QPushButton#pause:checked {{ background: {PAUSED}; color: {ON_PAUSED}; font-weight: 600; }}
             QToolTip {{ background: {t['surface']}; color: {t['text']}; border: 1px solid {t['border']};
                         padding: 5px 8px; }}""")
-        for symbol in (self.settings, self.hide_button):
+        for symbol in (self.opacity, self.settings, self.hide_button):
             symbol.color, symbol.hover = t["muted"], t["hover"]
         for button in (self.lookup, self.translate, self.full_screen, self.window_button, self.region):
             button.setFixedWidth(self._bold_width(button, button.text()) + 26)
@@ -437,6 +445,7 @@ class ControlBar(QObject):
         bar.target.clicked.connect(lambda: self._open_languages(bar.target, TARGET_LANGUAGES, "translate_target_lang"))
         bar.pause.clicked.connect(lambda: self._do(tray_icon.toggle_enabled_state))
         bar.settings.clicked.connect(lambda: self._do(tray_icon.show_settings))
+        bar.opacity.clicked.connect(self._open_opacity)
         bar.hide_button.clicked.connect(self.toggle_hidden)
         self.tab.button.clicked.connect(self.toggle_hidden)
         bar.dragged.connect(self._drag_to)
@@ -499,6 +508,42 @@ class ControlBar(QObject):
             action.setChecked(code == getattr(config, setting))
             action.triggered.connect(lambda _, code=code: self._set_language(setting, code))
         self._show_menu(menu, button)
+
+    def _open_opacity(self):
+        """A small slider. The bar shows it at once, and it is kept when the slider closes, the same as in Settings."""
+        if time.monotonic() - self._menu_closed < 0.3:
+            return
+        QToolTip.hideText()
+        menu, t = self._new_menu(), resolve_theme(config.app_theme)
+        row = QWidget()
+        inside = QHBoxLayout(row)
+        inside.setContentsMargins(12, 8, 12, 8)
+        slider, label = QSlider(Qt.Orientation.Horizontal), QLabel(f"{config.control_bar_opacity}%")
+        slider.setAccessibleName("Bar Opacity")
+        slider.setRange(10, 100)
+        slider.setValue(config.control_bar_opacity)
+        slider.setFixedWidth(130)
+        slider.setStyleSheet(f"""QSlider::groove:horizontal {{ height: 4px; border-radius: 2px; background: {t['border']}; }}
+            QSlider::sub-page:horizontal {{ border-radius: 2px; background: {t['accent']}; }}
+            QSlider::handle:horizontal {{ width: 14px; margin: -5px 0; border-radius: 7px; background: {t['accent']}; }}""")
+        label.setFixedWidth(38)
+        label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        label.setStyleSheet(f"color: {t['text']}; font-family: {FONT}; font-size: 13px;")
+        inside.addWidget(slider)
+        inside.addWidget(label)
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(row)
+        menu.addAction(action)
+        slider.valueChanged.connect(lambda percent: (label.setText(f"{percent}%"), self.preview_opacity(percent)))
+        menu.aboutToHide.connect(lambda: self._keep_opacity(slider.value()))
+        self._show_menu(menu, self.bar.opacity)
+
+    def _keep_opacity(self, percent):
+        self._opacity_preview = None
+        if percent != config.control_bar_opacity:
+            config.control_bar_opacity = percent
+            config.save()
+            self.controller.bar_opacity_changed.emit(percent)
 
     def _open_window_list(self):
         """Which window? The one in front comes first."""

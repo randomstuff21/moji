@@ -82,6 +82,7 @@ class Config:
             'google_cloud_api_key': '',
             'offline_download': 'ask',  # may the offline translator be downloaded: ask, yes or no
             'offline_quality': '',  # best, balanced, lightweight or original; empty: nothing was chosen yet
+            'offline_keep': '',  # models that the user wanted to keep after switching to another one: "best,balanced"
             'local_ai_enabled': False,
             'local_ai_url': 'http://localhost:11434/v1',
             'local_ai_model': 'qwen2.5:7b',

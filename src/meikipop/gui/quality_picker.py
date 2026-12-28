@@ -19,11 +19,11 @@ TEXTS = {
         "Next to a demanding game, the game dropped from 60 to about 55 frames per second. The other levels didn't "
         "slow it down. Only tested on a 12 GB graphics card.\n\n" + MEASURED),
     "balanced": (
-        "Good accuracy with a medium download. Best for most games and everyday use.",
+        "Good accuracy with a medium download. Best for reading and shows.",
         "Model: Gemma 4 E4B\nMaker: Google\nLicense: Apache 2.0\n\n"
         "It scored 94 out of 100 in our own test of 110 lines.\n\n" + MEASURED),
     "lightweight": (
-        "The smallest download and the easiest to run. Best for menus and demanding games. May be less accurate.",
+        "The smallest download. Best for games, because it leaves the graphics card to the game. May be less accurate.",
         "Model: Gemma 4 E2B\nMaker: Google\nLicense: Apache 2.0\n\n"
         "It scored 83 out of 100 in our own test of 110 lines.\n\n"
         "Also the better choice for a PC without a gaming graphics card.\n\n" + MEASURED),

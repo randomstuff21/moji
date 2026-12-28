@@ -11,6 +11,7 @@ from meikipop.config.config import Config, config
 from meikipop.gui import dialogs
 from meikipop.gui.translate_overlay import screen_number_at
 from meikipop.gui.ui_theme import resolve_theme
+from meikipop.translate.offline import MODELS, offline_translator
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,7 @@ class Preset(NamedTuple):
     what: str        # shown below its name
     area: str        # "screen", "region", or "" if it doesn't translate
     settings: dict   # the same ones for every preset. Everything else, such as languages, always stays
+    model: str = ""  # of the offline translator, see _choose_model
 
 
 def _settings(style, interval, popup, hover=False):
@@ -28,11 +30,12 @@ def _settings(style, interval, popup, hover=False):
 
 PRESETS = {
     # A game needs its power itself, and a dictionary popup that comes up while playing would be in the way
-    "Game": Preset("Translates the whole screen and blends in.", "screen", _settings("blend", 0.5, "visual_novel_mode")),
-    "Subtitles": Preset("Translates a box that you draw, as fast as possible.", "region", _settings("blend", 0.2, "visual_novel_mode")),
+    "Game": Preset("Translates the whole screen. Uses Lightweight, so the game keeps the graphics card.", "screen",
+                   _settings("blend", 0.5, "visual_novel_mode"), "lightweight"),
+    "Subtitles": Preset("Translates a box that you draw, as fast as possible.", "region", _settings("blend", 0.2, "visual_novel_mode"), "balanced"),
     # A solid box can be read on any drawing. Pages stand still, and the text is vertical, so the popup goes beside it
-    "Manga": Preset("Translates pages, in boxes that are easy to read.", "screen", _settings("solid", 1.0, "flip_horizontally")),
-    "Reading": Preset("Point at a Japanese word to see its meaning.", "", _settings("blend", 0.7, "flip_vertically", True)),
+    "Manga": Preset("Translates pages, in boxes that are easy to read.", "screen", _settings("solid", 1.0, "flip_horizontally"), "balanced"),
+    "Reading": Preset("Point at a Japanese word to see its meaning.", "", _settings("blend", 0.7, "flip_vertically", True), "balanced"),
 }
 # What the question about own changes calls them, as in Settings
 NAMES = {
@@ -45,6 +48,15 @@ NAMES = {
     "auto_scan_mode": ("Keep Reading the Screen", {}),
     "auto_scan_mode_lookups_without_hotkey": ("Show Popup Without a Key", {}),
 }
+
+
+def _choose_model(preset) -> str:
+    """Which model the offline translator should use, or "" if nothing changes. A game gets the fastest one, because a slow
+    translation next to a game is worse than one with a small mistake. Everything else goes back to Balanced, if it is on this PC."""
+    now = offline_translator.level()
+    if preset.model == "lightweight":
+        return "lightweight" if now != "lightweight" else ""
+    return "balanced" if preset.model and now == "lightweight" and offline_translator.installed("balanced") else ""
 
 
 def current():
@@ -61,7 +73,9 @@ def own_changes(name) -> list:
     def words(value, known):
         return known.get(value, {True: "on", False: "off"}.get(value, str(value)) if isinstance(value, bool) else str(value))
     return [f"•  {NAMES[k][0]}: {words(getattr(config, k), NAMES[k][1])} → {words(new, NAMES[k][1])}"
-            for k, new in PRESETS[name].settings.items() if getattr(config, k) not in (new, last.get(k, defaults[k]))]
+            for k, new in PRESETS[name].settings.items() if getattr(config, k) not in (new, last.get(k, defaults[k]))] + \
+        [f"•  Translation Model: {MODELS[config.offline_quality].title} → {MODELS[model].title}"
+         for model in [_choose_model(PRESETS[name])] if model and config.offline_quality == "best"]
 
 
 def use(name, controller, parent=None) -> bool:
@@ -75,6 +89,11 @@ def use(name, controller, parent=None) -> bool:
         return False
     for key, value in preset.settings.items():
         setattr(config, key, value)
+    model = _choose_model(preset)
+    if model:
+        config.offline_quality = model
+        if config.offline_download == "yes" and not offline_translator.installed(model):
+            config.offline_download = "ask"  # that yes was about another download
     if preset.area:
         config.translate_area = "region" if preset.area == "region" else str(screen_number_at(QCursor.pos()))
     config.preset, config.translate_enabled = name, bool(preset.area)

@@ -372,6 +372,7 @@ class SettingsDialog(QDialog):
         self.bar_opacity_slider.setEnabled(config.control_bar_enabled)
         if translate_controller:
             self.finished.connect(lambda _: translate_controller.bar_opacity_previewed.emit(None))
+            translate_controller.bar_opacity_changed.connect(self.bar_opacity_slider.setValue)  # moved on the bar itself
         opacity_row = QWidget()
         opacity_row_layout = QHBoxLayout(opacity_row)
         opacity_row_layout.setContentsMargins(0, 0, 0, 0)
@@ -1152,6 +1153,7 @@ class SettingsDialog(QDialog):
         self.auto_scan_check.setChecked(config.auto_scan_mode)
         self.auto_scan_no_hotkey_check.setChecked(config.auto_scan_mode_lookups_without_hotkey)
         self.popup_position_combo.setCurrentText(next(k for k, v in self.popup_mode_map.items() if v == config.popup_position_mode))
+        self.quality_picker.reset()
 
     def _open_guide(self):
         self.reject()

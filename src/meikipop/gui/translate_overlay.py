@@ -21,7 +21,7 @@ from meikipop.config.config import config
 from meikipop.gui import blend, dialogs
 from meikipop.translate.engines import Offline
 from meikipop.translate.offline import MODELS, offline_translator
-from meikipop.utils.downloads import readable_size
+from meikipop.utils.downloads import InUse, moji_files, readable_size
 from meikipop.utils.followed_window import followed_window
 
 logger = logging.getLogger(__name__)
@@ -372,6 +372,7 @@ class TranslateController(QObject):
     region_requested = pyqtSignal()
     cycle_requested = pyqtSignal()
     bar_requested = pyqtSignal()    # the hotkey that hides or shows the control bar
+    bar_opacity_changed = pyqtSignal(int)  # percent, chosen on the bar itself
     bar_opacity_previewed = pyqtSignal(object)  # percent while the slider in Settings is moved, None when it is closed
     peek_changed = pyqtSignal(bool)  # the key that shows the original went down or up
     state_changed = pyqtSignal()    # the tray and the control bar update what they show
@@ -397,6 +398,7 @@ class TranslateController(QObject):
         self._release_hook = None
         self._last_hotkey_time = 0.0
         self._asking = False
+        self._used_level = offline_translator.level()  # to notice a switch to another model
         self._progress_timer = QTimer(self)
         self._progress_timer.setInterval(1000)
         self._progress_timer.timeout.connect(self._show_download_progress)
@@ -601,6 +603,46 @@ class TranslateController(QObject):
             config.translate_enabled = False
             self._after_change()
 
+    def offer_to_delete_old_model(self):
+        """After a switch to another model, the old one only takes up space. Each one is asked about once."""
+        level = offline_translator.level()
+        if self._asking or level == self._used_level or not offline_translator.installed(level):
+            return
+        self._used_level = level
+        keep = [k for k in config.offline_keep.split(",") if k and k != level]  # used again: ask again after the next switch
+        files = moji_files()
+        old = [d for d in files.list() if d.key.startswith("offline_") and (name := d.key.removeprefix("offline_")) in MODELS
+               and name != level and name not in keep and offline_translator.installed(name)]
+        if not old:
+            return
+        names = " and ".join(MODELS[d.key.removeprefix("offline_")].title for d in old)
+        free = readable_size(sum(d.size for d in old))
+        self._asking = True
+        try:
+            agreed = dialogs.ask(
+                f"Delete the old translation model ({names})?",
+                f"Moji now translates with {MODELS[level].title}. {names} is still on this PC and takes up {free}.\n\n"
+                "If you need it again later, you can download it in Settings > Translate.",
+                f"Delete and Free {free}", "Keep It", take_focus=False)
+        finally:
+            self._asking = False
+        if not agreed:
+            config.offline_keep = ",".join(dict.fromkeys(keep + [d.key.removeprefix("offline_") for d in old]))
+            config.save()
+            return
+        offline_translator.block()
+        removed = False
+        try:
+            for download in old:
+                files.remove(download.key)
+            removed = True
+            self.mode_label.flash(f"{names} was deleted. That freed {free}.", 6000)
+        except InUse as e:
+            logger.warning(f"The old model is in use: {e}")
+            self.mode_label.flash("The old model is still in use. You can delete it in Settings > Downloads.", 8000)
+        finally:
+            offline_translator.unblock(removed)
+
     def _show_download_progress(self):
         state, message = offline_translator.state()
         if state == "busy":
@@ -608,6 +650,7 @@ class TranslateController(QObject):
             return
         self._progress_timer.stop()
         self.mode_label.set_status("The offline translator is ready." if state == "ready" else message, False)
+        self.offer_to_delete_old_model()
 
     def _after_change(self) -> bool:
         """Returns False when translation could not be turned on (the user has been told why)."""
@@ -618,6 +661,7 @@ class TranslateController(QObject):
             # wake hover lookups back up
             self.shared_state.screenshot_trigger_event.set()
         self.state_changed.emit()
+        QTimer.singleShot(0, self.offer_to_delete_old_model)  # not in the middle of what is going on
         return allowed
 
     def pause_changed(self):
