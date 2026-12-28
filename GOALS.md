@@ -42,7 +42,7 @@ Work goes on until the separate reviewer gives **90 of 100 points**. The graph w
 | Bar opacity from 10% to 100% | 1 | 1.0 | 0.9 | 4 of 4 tests pass |
 | Follow one window | 2.5 | 2.5 | 2.3 | 15 of 15 tests pass |
 | Hold a key to see the original and look up Japanese words | 2.5 | 2.5 | 2.4 | 7 of 7 tests pass |
-| New icon: 文 in four corner brackets, clear at 16 pixels | 2 | 2.0 | 1.6 | 11 of 11 tests pass |
+| New icon: 文 in front of a purple moon, clear at 16 pixels | 2 | 2.0 | 1.6 | 11 of 11 tests pass |
 | **Reliability** | **5** | **5** | **3** |  |
 | All tests pass | 2 | 2.0 | 2.0 | 380 tests, all pass |
 | Moji starts, and nothing crashes or logs an error | 1 | 1.0 | 1.0 | Moji starts and logs no error |
@@ -128,7 +128,7 @@ Each has a test file in `tests/goals/features/`. Without the file it isn't built
 | `bar_opacity.py` | A slider from 10% to 100% with a live preview. Full brightness while the mouse is over the bar |
 | `follow_window.py` | One window can be chosen. Only it is translated, also after it is moved or resized. Minimized, covered and closed windows are handled |
 | `peek.py` | Holding a key shows the original, letting go brings the translation back at once and unchanged. Meanwhile Japanese words can be looked up |
-| `icon.py` | 文 inside four corner brackets, everywhere Moji shows an icon. Clear at 16 pixels on light and dark, with a paused version. It must not look like Google Translate's icon |
+| `icon.py` | A black 文 painted in front of a purple moon on a black tile, everywhere Moji shows an icon. Clear at 16 pixels on light and dark, with a paused version. It must not look like Google Translate's icon |
 
 ### Reliability, 5
 

@@ -1,4 +1,4 @@
-"""Goal "icon": 文 inside four corner brackets, everywhere, clear at 16 pixels, and with a paused version."""
+"""Goal "icon": a black 文 painted in front of a purple moon, everywhere, clear at 16 pixels, and with a paused version."""
 import tests  # first: a temporary settings folder, and hands off the mouse
 
 import colorsys
@@ -59,30 +59,31 @@ class TestDesign(unittest.TestCase):
             sizes = Image.open(paths.get_resource_path(file)).info["sizes"]
             self.assertLessEqual({(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 256)}, sizes)
 
-    def lines(self, size=256):
-        """What is white in it, as shares from 0 to 1."""
-        return (picture("working", size)[..., :3].min(axis=2) > 200) & (picture("working", size)[..., 3] > 200)
+    def moon(self, size=256):
+        """Where the purple moon can be seen."""
+        pixels = picture("working", size)
+        return (pixels[..., 2] > 130) & (pixels[..., 3] > 200)
 
-    def test_four_corner_brackets(self):
-        white, n = self.lines(), 256
-        ys, xs = np.nonzero(white)
-        self.assertTrue(abs(xs.min() - (n - 1 - xs.max())) <= 1 and abs(ys.min() - (n - 1 - ys.max())) <= 1)  # in the middle
-        x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
-        arm, thick = round(n * 0.15), round(n * 0.04)
-        for flip_x in (False, True):
-            for flip_y in (False, True):
-                corner = white[y0:y1, x0:x1][::-1 if flip_y else 1, ::-1 if flip_x else 1]
-                self.assertTrue(corner[:thick, :arm].all() and corner[:arm, :thick].all(), "no bracket")
-                self.assertFalse(corner[thick * 2:round(thick * 2.6), thick * 2:round(thick * 2.6)].any(), "the inside of the bracket isn't free")
-        middle = slice(int(n * 0.4), int(n * 0.6))
-        for side in (white[y0:y0 + thick, middle], white[y1 - thick:y1, middle], white[middle, x0:x0 + thick], white[middle, x1 - thick:x1]):
-            self.assertFalse(side.any(), "a closed frame instead of four corners")
+    def ink(self, size=256):
+        """The character: what is dark in front of the moon."""
+        y, x = np.mgrid[:size, :size]
+        ys, xs = np.nonzero(self.moon(size))
+        middle_x, middle_y, r = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2, (xs.max() - xs.min()) / 2
+        return ~self.moon(size) & (np.hypot(x - middle_x, y - middle_y) < r * 0.97)
+
+    def test_a_purple_moon_on_a_black_tile(self):
+        moon, pixels, n = self.moon(), picture("working", 256), 256
+        ys, xs = np.nonzero(moon)
+        wide, high = xs.max() - xs.min(), ys.max() - ys.min()
+        self.assertLess(abs(wide - high), 8)  # round
+        self.assertLess(abs(xs.min() + xs.max() - n), 8)  # in the middle
+        self.assertTrue(0.6 < wide / n < 0.95)
+        for spot in ((n // 2, 6), (n // 2, n - 7), (6, n // 2), (n - 7, n // 2)):
+            self.assertGreater(pixels[spot][3], 250)
+            self.assertLess(light(pixels[spot][:3]), 0.03)
 
     @unittest.skipUnless(os.path.exists(FONT), "needs a Japanese font")
     def test_the_character_is_文(self):
-        ys, xs = np.nonzero(self.lines())
-        inner = self.lines()[52:204, 52:204].copy()
-
         def shape(mask):
             ys, xs = np.nonzero(mask)
             cut = Image.fromarray((mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1] * 255).astype(np.uint8)).resize((48, 48))
@@ -95,7 +96,7 @@ class TestDesign(unittest.TestCase):
             page = Image.new("L", (300, 300))
             ImageDraw.Draw(page).text((40, 20), char, 255, ImageFont.truetype(FONT, 200))
             return shape(np.asarray(page) > 128)
-        ours = shape(inner)
+        ours = shape(self.ink())
         scores = {c: alike(ours, printed(c)) for c in "文宙字訳本大人父交六又丈A木天夫夂夊亠"}
         self.assertEqual(max(scores, key=scores.get), "文", scores)
         self.assertGreater(scores["文"], 0.45)
@@ -103,15 +104,15 @@ class TestDesign(unittest.TestCase):
     def test_clear_at_16_pixels_on_light_and_dark(self):
         for state in FILES:
             pixels = picture(state, 16)
-            sign = pixels[8, 2, :3]  # the tile, between two brackets
             for name, taskbar in TASKBARS.items():
                 with self.subTest(state=state, taskbar=name):
                     shown = on(pixels, taskbar)
-                    whitest = np.sort(shown.reshape(-1, 3).min(axis=1))[-24:]  # the straight lines aren't washed out
-                    self.assertGreater(whitest.min(), 235)
-                    self.assertGreater(contrast((255, 255, 255), sign), 4.5)
-                    self.assertGreater(max(contrast(sign, taskbar), contrast((255, 255, 255), taskbar)), 3)
-                    self.assertGreater(contrast(sign, taskbar), 2.5)
+                    ink = shown[5, 4:12]  # the long line of the character lies on whole pixels
+                    self.assertLess(light(ink).max(), 0.02)
+                    moon = np.concatenate([shown[3:7, 2], shown[3:7, 13], shown[14, 7:9]])  # beside the character
+                    self.assertGreater(min(contrast(m, ink[0]) for m in moon), 4.5)
+                    edge = ink[0] if name == "light" else moon[0]  # the tile on a light taskbar, the moon on a dark one
+                    self.assertGreater(contrast(edge, taskbar), 4.5)
 
     def test_paused_looks_different_at_a_glance(self):
         for size in (16, 24, 32, 256):
@@ -126,8 +127,10 @@ class TestDesign(unittest.TestCase):
         pixels = picture("working", 256)
         body = pixels[(pixels[..., 3] > 200) & (pixels[..., :3].min(axis=1 + 1) < 150)][:, :3] / 255
         hues = np.array([colorsys.rgb_to_hsv(*p)[0] * 360 for p in body[::97]])
-        self.assertFalse(((hues > 170) & (hues < 280)).any(), "blue")
-        self.assertGreater(((hues < 25) | (hues > 335)).mean(), 0.95)
+        self.assertFalse(((hues > 170) & (hues < 250)).any(), "blue")
+        self.assertFalse((pixels[..., :3].min(axis=2) > 235).any(), "white")
+        bright = np.array([colorsys.rgb_to_hsv(*p)[0] * 360 for p in pixels[self.moon()][::97, :3] / 255])
+        self.assertGreater(((bright > 255) & (bright < 285)).mean(), 0.95)  # purple
 
     def test_the_files_are_what_the_script_draws(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:

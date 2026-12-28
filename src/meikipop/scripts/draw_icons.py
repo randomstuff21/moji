@@ -1,18 +1,22 @@
 # meikipop/scripts/draw_icons.py
-"""Draws Moji's icons: 文 ("writing") inside the four corner brackets of a viewfinder, on a red tile like a Japanese name seal.
+"""Draws Moji's icons: 文 ("writing"), painted with a brush in front of a purple moon. When Moji is paused, the moon is gray.
 
     python -m meikipop.scripts.draw_icons
 
-Every size is drawn on its own, with its lines on whole pixels, because a shrunken large picture is blurry at 16 pixels.
-Only needed after changing the design. It takes Pillow, which Moji itself uses too."""
+icon.svg next to this file is the design. Large sizes are drawn from it. A shrunken large picture is a smudge at 16 pixels, so the
+small sizes are drawn on their own: the moon fills the whole tile, and the lines of the character are thicker and lie on whole pixels.
+Only needed after changing the design."""
 import os
 
 from PIL import Image, ImageDraw
 
 SIZES = (16, 20, 24, 32, 40, 48, 64, 72, 96, 128, 256)
-RED, GRAY, WHITE, AMBER, BLACK = (206, 58, 44), (112, 112, 118), (255, 255, 255), (245, 184, 61), (42, 30, 0)
-FINE = 16  # drawn this much larger, and then made smaller for soft edges
+SMALL = 24       # up to this size the character has straight, even lines
+FINE = 16        # small ones are drawn this much larger, and then made smaller for soft edges
+NIGHT, INK = (18, 10, 30), (11, 6, 18)
+MOON = (214, 178, 255), (156, 84, 255)  # its top and its bottom. Lighter than the large one, or the character would be hard to see
 FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "resources")
+DESIGN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.svg")
 
 
 def curve(a, b, c, steps=24):
@@ -22,54 +26,64 @@ def curve(a, b, c, steps=24):
         yield tuple((1 - t) ** 2 * p + 2 * t * (1 - t) * q + t * t * r for p, q, r in zip(a, b, c))
 
 
-def draw(size, paused=False):
-    picture = Image.new("RGBA", (size * FINE, size * FINE), (0, 0, 0, 0))
+def _small(size):
+    big = size * FINE
+    tile, moon = Image.new("L", (big, big), 0), Image.new("L", (big, big), 0)
+    ImageDraw.Draw(tile).rounded_rectangle((0, 0, big - 1, big - 1), radius=round(big * 0.22), fill=255)
+    edge = round(FINE * size * 0.035)
+    ImageDraw.Draw(moon).ellipse((edge, edge, big - 1 - edge, big - 1 - edge), fill=255)
+    light = Image.new("RGB", (1, big))
+    for y in range(big):
+        light.putpixel((0, y), tuple(round(a + (b - a) * y / big) for a, b in zip(*MOON)))
+    picture = Image.new("RGB", (big, big), NIGHT)
+    picture.paste(light.resize((big, big)), mask=moon)
     d = ImageDraw.Draw(picture)
 
     def line(points, width):
         points = [(x * FINE, y * FINE) for x, y in points]
-        d.line(points, fill=WHITE, width=round(width * FINE), joint="curve")
+        d.line(points, fill=INK, width=round(width * FINE), joint="curve")
         for x, y in points:  # round ends
             r = width * FINE / 2 - 0.5
-            d.ellipse((x - r, y - r, x + r, y + r), fill=WHITE)
+            d.ellipse((x - r, y - r, x + r, y + r), fill=INK)
+    thick, middle = 2 if size < 24 else 3, size / 2
+    half, bar, dot = round(size * 0.34), round(size * 0.28), 2 if size < 24 else 3
+    d.rectangle(((middle - 1) * FINE, (bar - dot) * FINE, (middle + 1) * FINE - 1, bar * FINE), fill=INK)
+    d.rectangle(((middle - half) * FINE, bar * FINE, (middle + half) * FINE - 1, (bar + thick) * FINE - 1), fill=INK)
+    top, bottom = bar + thick - 0.5, size * 0.83
+    for side in (-1, 1):  # two strokes that cross
+        line(curve((middle + side * half * 0.50, top), (middle + side * half * 0.26, top + (bottom - top) * 0.62),
+                   (middle - side * half * 0.92, bottom)), size * 0.115)
+    picture.putalpha(tile)
+    return picture.resize((size, size), Image.Resampling.BOX)
 
-    def box(x0, y0, x1, y1, color):
-        d.rectangle((x0 * FINE, y0 * FINE, x1 * FINE - 1, y1 * FINE - 1), fill=color)
-    d.rounded_rectangle((0, 0, size * FINE - 1, size * FINE - 1), radius=round(size * 0.2 * FINE), fill=GRAY if paused else RED)
-    edge = max(1, round(size * 0.055))             # how thick the brackets are
-    gap, reach = round(size * 0.125), max(3, round(size * 0.2))  # from the edge of the tile, and how long they are
-    for right in (False, True):
-        for low in (False, True):
-            x = size - gap - reach if right else gap
-            y = size - gap - reach if low else gap
-            top, left = size - gap - edge if low else gap, size - gap - edge if right else gap
-            box(x, top, x + reach, top + edge, WHITE)
-            box(left, y, left + edge, y + reach, WHITE)
-    # 文: a dot, a long line and two strokes that cross
-    stroke = max(1.25, size * 0.078)
-    half, top, bottom = size * 0.255, round(size * 0.27) + 0.5, size * 0.735
-    middle, bar = size / 2, round(size * 0.40)
-    if size < 32:  # straight lines exactly on the pixels
-        thick, wide = 1 if size < 20 else 2, round(half)
-        bar = round(size * 0.37)
-        box(middle - 1, bar - 2, middle + 1, bar, WHITE)
-        box(middle - wide, bar, middle + wide, bar + thick, WHITE)
-        bar += thick - 0.5
-    else:
-        line([(middle, top), (middle, bar)], stroke)
-        line([(middle - half, bar), (middle + half, bar)], stroke)
-    for side in (-1, 1):
-        line(list(curve((middle + side * half * 0.56, bar), (middle + side * half * 0.28, bar + (bottom - bar) * 0.66), (middle - side * half * 0.98, bottom))), stroke)
-    small = picture.resize((size, size), Image.Resampling.BOX)
-    if paused and size >= 20:  # two bars in a yellow circle
-        big = Image.new("RGBA", picture.size, (0, 0, 0, 0))
-        b, r, c = ImageDraw.Draw(big), size * 0.24 * FINE, size * 0.76 * FINE
-        b.ellipse((c - r, c - r, c + r, c + r), fill=AMBER)
-        for side in (-1, 1):
-            x = c + side * r * 0.36
-            b.rounded_rectangle((x - r * 0.17, c - r * 0.5, x + r * 0.17, c + r * 0.5), radius=r * 0.12, fill=BLACK)
-        small.alpha_composite(big.resize((size, size), Image.Resampling.BOX))
-    return small
+
+def _large(size):
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QImage, QPainter, QPainterPath
+    from PyQt6.QtSvg import QSvgRenderer
+    fine = size * 4
+    image = QImage(fine, fine, QImage.Format.Format_RGBA8888)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    tile = QPainterPath()
+    tile.addRoundedRect(QRectF(0, 0, fine, fine), fine * 0.22, fine * 0.22)
+    painter.setClipPath(tile)
+    more = fine * (0.13 if size < 48 else 0.07 if size < 128 else 0)  # a larger moon in a small icon
+    QSvgRenderer(DESIGN).render(painter, QRectF(-more, -more, fine + 2 * more, fine + 2 * more))
+    painter.end()
+    data = image.constBits().asstring(image.sizeInBytes())
+    return Image.frombytes("RGBA", (fine, fine), data).resize((size, size), Image.Resampling.BOX)
+
+
+def draw(size, paused=False):
+    picture = _small(size) if size <= SMALL else _large(size)
+    if paused:
+        gray = picture.convert("RGB").convert("L").point(lambda v: min(255, round(24 + v * (0.85 if size <= SMALL else 1.25))))
+        shown = Image.merge("RGB", (gray, gray, gray))
+        shown.putalpha(picture.getchannel("A"))
+        return shown
+    return picture
 
 
 def main(folder=FOLDER):

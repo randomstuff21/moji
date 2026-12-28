@@ -54,7 +54,7 @@ ITEMS = {
     "bar_opacity": Goal("features", 1, "Bar opacity from 10% to 100%", feature="bar_opacity"),
     "follow_window": Goal("features", 2.5, "Follow one window", feature="follow_window"),
     "peek": Goal("features", 2.5, "Hold a key to see the original and look up Japanese words", feature="peek"),
-    "icon": Goal("features", 2, "New icon: 文 in four corner brackets, clear at 16 pixels", feature="icon"),
+    "icon": Goal("features", 2, "New icon: 文 in front of a purple moon, clear at 16 pixels", feature="icon"),
     "tests": Goal("reliable", 2, "All tests pass"),
     "crashes": Goal("reliable", 1, "Moji starts, and nothing crashes or logs an error"),
     "memory": Goal("reliable", 2, "Memory stays steady"),
