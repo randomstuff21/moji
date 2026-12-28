@@ -56,6 +56,16 @@ def _size_for(text, font: QFont, height) -> float:
     return 100 * height / max(letters.boundingRect().height(), 50)
 
 
+def _size_of(original, look, font: QFont) -> float:
+    """The font size that these letters must have to be as wide as they are. Over a moving picture their height is sometimes measured
+    wrongly, because something behind them has the same color, but that hardly changes the width of a whole word."""
+    font.setPixelSize(100)
+    letters = QPainterPath()
+    letters.addText(QPointF(0, 0), font, original)
+    x0, y0, x1, y1 = look.ink
+    return 100 * (x1 - x0 - look.slant * (y1 - y0)) / max(letters.boundingRect().width(), 50)
+
+
 def _onto_letters(item):
     """Move a single line so that its letters start (or are centered, or end) exactly where the original's do, on the same middle
     line. Fonts leave a little space around letters, and slanted ones stick out of their box."""
@@ -131,7 +141,7 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, origin
     if look.patch is not None and look.ink and len(look.lines) == 1 and not look.vertical:
         size = min(size, _size_for(text, _styled(base, look), look.ink[3] - look.ink[1]))  # never bigger than what it replaces
         if re.search(r"[\u3400-\u9fff\uac00-\ud7af]", original):  # these always fill about this part of their font size
-            size = min(size, (look.ink[3] - look.ink[1]) / 0.92)
+            size = min(size, (look.ink[3] - look.ink[1]) / 0.92, max(_size_of(original.strip(), look, _styled(base, look)), 0.6 * size))
     full = max(SMALLEST, round(size * scale))
     largest = min(largest, full) if largest and look.patch is not None else largest
     smallest = min(full, max(SMALLEST, round(full * SHRINK_TO)))

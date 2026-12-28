@@ -113,7 +113,7 @@ def _letter_width(line: Paragraph) -> float:
 
 
 # A line that ends or begins like this is in the middle of a sentence. A label isn't
-GOES_ON = re.compile(r"([をにがはもとでてへの、,・（(「『]|[을를은는에고며],?)$")
+GOES_ON = re.compile(r"([をにがはもとでてへの、,・（(「『]|(\S+\s.*|\S{4,})[을를은는에고며],?)$")  # 무기고 (armory) is a whole word
 WENT_ON = re.compile(r"^[、。,.!?！？ぁぃぅぇぉっゃゅょァィゥェォッャュョーん々をがはにの）)」』]")
 
 
