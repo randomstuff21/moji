@@ -2,6 +2,8 @@
 import logging
 import re
 import statistics
+from collections import Counter
+from dataclasses import replace
 from typing import List, Tuple
 
 from meikipop.config.config import config
@@ -43,8 +45,8 @@ def join_korean_words(lines: List[Paragraph], aspect: float) -> List[Paragraph]:
             if -0.3 * height < gap < 0.7 * height and abs(a.center_y - b.center_y) < 0.35 * height and \
                     min(a.height, b.height) > 0.65 * height:
                 last = row.words[-1]
-                words = [*row.words[:-1], Word(last.text + ' ', last.separator, last.box), *part.words]
-                joined[i] = Paragraph(f"{row.full_text} {part.full_text}", words, _merge_bounding_boxes([a, b]), False)
+                words = [*row.words[:-1], replace(last, text=last.text + ' '), *part.words]
+                joined[i] = Paragraph(f"{row.full_text} {part.full_text}", words, _merge_bounding_boxes([a, b]), False, row.block)
                 break
         else:
             joined.append(part)
@@ -79,7 +81,75 @@ def _is_heading(a: Paragraph, b: Paragraph) -> bool:
     return min(taller, wider) > 1.2 or max(taller, wider) < 1 / 1.2
 
 
-def _are_lines_adjacent(line1: Paragraph, line2: Paragraph) -> bool:
+PICTURES = re.compile(r"[\u2190-\u2bff\u00a4-\u00b1\u00b4-\u00b8\u00d7\u00f7\u3012\u3013\u30fb\uff0b\uff65+*#|^~<>=]")  # arrows, stars, shapes
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def without_icons(words: List[Word], ends: List[int]) -> List[Word]:
+    """An icon beside a label is read as a star, an arrow or a doubtful letter. It isn't a part of the text, so it must be neither
+    translated nor covered. `ends` has the positions where the engine saw a gap, as numbers of letters from the start."""
+    def is_icon(part):
+        text = "".join(w.text for w in part).strip()
+        sure = min(w.confidence for w in part)
+        return all(PICTURES.match(c) for c in text) or len(text) == 1 and sure < 0.98 and not CJK.match(text)
+    first, last = 0, len(words)
+    changed = True
+    while changed and last - first > 1:
+        changed = False
+        for size in ({1} | {e - first for e in ends if first < e < last}):
+            if 0 < size <= 2 and size < last - first and is_icon(words[first:first + size]):
+                first, changed = first + size, True
+                break
+        if last - first > 1 and is_icon(words[last - 1:last]) and words[last - 1].text.strip() not in "~<>・":
+            last, changed = last - 1, True
+    return words[first:last]
+
+
+def _letter_width(line: Paragraph) -> float:
+    """The distance between two characters. Japanese, Chinese and Korean ones all take up the same space."""
+    steps = [b.box.center_x - a.box.center_x for a, b in zip(line.words, line.words[1:])
+             if CJK.match(a.text) and CJK.match(b.text) and not a.text.endswith(" ")]
+    return statistics.median(steps) if steps else 0.0
+
+
+# A line that ends or begins like this is in the middle of a sentence. A label isn't
+GOES_ON = re.compile(r"([をにがはもとでてへの、,・（(「『]|[을를은는에고며],?)$")
+WENT_ON = re.compile(r"^[、。,.!?！？ぁぃぅぇぉっゃゅょァィゥェォッャュョーん々をがはにの）)」』]")
+
+
+def _are_separate_labels(a: Paragraph, b: Paragraph, long_blocks=()) -> bool:
+    """Whether two horizontal lines are labels of their own, such as a title and the time that is left. Only for engines that say
+    which lines belong together. They are right nine times out of ten, so what else is known about the lines counts too."""
+    if a.block is None or b.block is None:
+        return False
+    if a.box.center_y > b.box.center_y:
+        a, b = b, a
+    count = [len(re.sub(r"[\W_]", "", p.full_text)) for p in (a, b)]
+    heights, widths = (a.box.height, b.box.height), (_letter_width(a), _letter_width(b))
+    taller = max(heights) / max(min(heights), 1e-9)
+    wider = max(widths) / min(widths) if min(widths) > 0 else taller
+    goes_on = a.block == b.block and a.block in long_blocks or bool(GOES_ON.search(a.full_text.strip()) or WENT_ON.match(b.full_text.strip()) or
+                                                                          re.search(r"[、。，,](?!\d)", a.full_text + b.full_text))
+    short = max(count) < 10 and not goes_on
+    if min(taller, wider) > (1.08 if short else 1.15) and (heights[0] > heights[1]) == (widths[0] > widths[1] if min(widths) > 0 else heights[0] > heights[1]):
+        return True  # another size is another text
+    if short and max(taller, wider) > 1.05 and bool(re.search(r"\d", a.full_text)) != bool(re.search(r"\d", b.full_text)):
+        return True  # the time that is left, a price or a level below a name
+    letter = max(max(widths), 1e-9)
+    ends = (b.box.center_x + b.box.width / 2) - (a.box.center_x + a.box.width / 2)
+    ends_early = ends > 1.5 * letter
+    same_edge = abs((a.box.center_x - a.box.width / 2) - (b.box.center_x - b.box.width / 2)) < 0.6 * letter
+    open_end = not re.search(r"[、。,.!?！？…」』)）]$", a.full_text.strip())
+    if a.block == b.block:  # there was still room for the next word, so the line didn't end because it was full
+        return count[0] < 8 and not goes_on and ends_early and same_edge and open_end
+    if goes_on:
+        return False
+    # In different blocks they only belong together if the upper line looks full
+    full = same_edge and abs(ends) < 1.5 * letter  # both end where the space ends
+    return count[0] < (7 if full else 9) or wider > 1.1 or ends_early and same_edge and open_end
+
+
+def _are_lines_adjacent(line1: Paragraph, line2: Paragraph, long_blocks=()) -> bool:
     """
     Determines if two lines are close enough to be considered part of the same paragraph.
     This uses heuristics to be tolerant of small OCR inaccuracies.
@@ -107,7 +177,8 @@ def _are_lines_adjacent(line1: Paragraph, line2: Paragraph) -> bool:
 
         # Check vertical distance. Allow up to 1.9x the height for line spacing.
         vertical_distance_ok = abs(b1.center_y - b2.center_y) < 1.9 * max(b1.height, b2.height)
-        return has_enough_overlap and vertical_distance_ok and not _is_heading(line1, line2)
+        return has_enough_overlap and vertical_distance_ok and not _is_heading(line1, line2) and \
+            not _are_separate_labels(line1, line2, long_blocks)
 
 
 def _merge_lines_into_paragraph(lines: List[Paragraph]) -> Paragraph:
@@ -132,7 +203,7 @@ def _merge_lines_into_paragraph(lines: List[Paragraph]) -> Paragraph:
         if all_words and (is_korean(full_text_parts[-1]) or is_korean(line.full_text)):
             # The space belongs to the word too: HitScanner counts the letters of the words
             last = all_words[-1]
-            all_words[-1] = Word(last.text + ' ', last.separator, last.box)
+            all_words[-1] = replace(last, text=last.text + ' ')
             full_text_parts[-1] += ' '
         all_words.extend(line.words)
         full_text_parts.append(line.full_text)
@@ -221,6 +292,9 @@ def group_lines_into_paragraphs(lines: List[Paragraph]) -> List[Paragraph]:
     horizontal_lines = [p for p in main_lines if not p.is_vertical]
 
     processed_paragraphs = []
+    # Three or more lines that the engine kept together are a wrapped sentence, not labels
+    per_block = Counter(p.block for p in lines if p.block is not None)
+    long_blocks = {block for block, count in per_block.items() if count >= 3}
 
     for line_set in [vertical_lines, horizontal_lines]:
         while line_set:
@@ -229,7 +303,7 @@ def group_lines_into_paragraphs(lines: List[Paragraph]) -> List[Paragraph]:
             while i < len(line_set):
                 line_to_check = line_set[i]
                 is_adjacent_to_group = any(
-                    _are_lines_adjacent(grouped_line, line_to_check) for grouped_line in current_group)
+                    _are_lines_adjacent(grouped_line, line_to_check, long_blocks) for grouped_line in current_group)
 
                 if is_adjacent_to_group:
                     current_group.append(line_set.pop(i))

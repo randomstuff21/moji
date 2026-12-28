@@ -109,7 +109,7 @@ GEMMA_SYSTEM = ("You translate text from a screen (a video game's menus and dial
                 "The context only helps you understand the text: never translate or repeat it. Reply with the "
                 "{target} translation of what is inside <text>, and nothing else. Short texts are often menu items or buttons: "
                 "use the usual {target} words for that in games and apps.")
-PROMPTS_VERSION = 2     # raise it when the prompts change, so translations that were saved with the old ones aren't used anymore
+PROMPTS_VERSION = 3     # raise it when the prompts change, so translations that were saved with the old ones aren't used anymore
 # If one of these is in an answer, the model repeated its instructions instead of translating
 INSTRUCTIONS = ("[Background Information]", "[Source Text]", "Other text on the same screen:",
                 "Previous lines and their translations:", "Please translate the following text")
@@ -139,6 +139,14 @@ def describe_context(text, recent=(), nearby=()) -> str:
     if around:
         parts.append("Other text on the same screen:\n" + "\n".join(around))
     return "\n\n".join(parts)
+
+
+def repeats_context(text, answer) -> bool:
+    """Whether the model translated the other texts on the screen too: ワー became a list of six menu items."""
+    if "\n" in text.strip() or len(text) > 60:
+        return False
+    lines = [line for line in answer.splitlines() if line.strip()]
+    return len(lines) > 1 + text.count("。") or len(answer) > 40 + 12 * len(text)
 
 
 def recommended() -> str:
@@ -225,6 +233,7 @@ class OfflineTranslator:
         self._job = None
         self._url = ""
         self._loaded = ""        # the level the running engine uses
+        self._agreed = ""        # the level that the user said yes to since Moji started
         self._working_on = ""    # the level that is being downloaded or started
         self._busy = 0
         self._room, self._taken = threading.Condition(), 0  # see _space
@@ -309,7 +318,7 @@ class OfflineTranslator:
         with self._lock:
             if self._blocked:
                 return
-            config.offline_quality = level
+            self._agreed = config.offline_quality = level
             config.offline_download = "yes"
             config.save()
             if not self.is_busy():  # otherwise status() starts it later
@@ -334,7 +343,7 @@ class OfflineTranslator:
             if self._running() and self._loaded == level:
                 failed_lately = self._error and time.time() - self._failed_at < RETRY_SECONDS
                 if level != self.level() and config.offline_download == "yes" and not self.is_busy() \
-                        and not failed_lately:
+                        and not failed_lately and self._was_agreed_to(self.level()):
                     self._start_download(self.level())  # agreed to, but not finished: get it while translating
                 return None
             if self.is_busy():
@@ -353,6 +362,10 @@ class OfflineTranslator:
             self._thread = threading.Thread(target=self._prepare, daemon=True, name="OfflineTranslator")
             self._thread.start()
             return self._message
+
+    def _was_agreed_to(self, level) -> bool:
+        """A yes only counts for one model. With another one on this PC, the next needs a yes of its own."""
+        return self._agreed == level or os.path.exists(self._model_path(level) + ".part")
 
     def keep_ready(self):
         """Translate mode is on: load the model before the first text needs it, and don't close it while nothing changes on
@@ -601,9 +614,9 @@ class OfflineTranslator:
 
     def _translate_one(self, url, text, target_name, context=""):
         answer = self._ask(url, text, target_name, context)
-        if context and any(i in answer for i in INSTRUCTIONS):  # happens with very short text, like a menu label
+        if context and (any(i in answer for i in INSTRUCTIONS) or repeats_context(text, answer)):  # happens with very short text, like a menu label
             answer = self._ask(url, text, target_name)
-        return answer
+        return "" if repeats_context(text, answer) else answer
 
     def _ask(self, url, text, target_name, context=""):
         began = time.perf_counter()

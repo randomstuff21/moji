@@ -21,6 +21,7 @@ class Word:
     text: str  # this can be either a word or a single character
     separator: str  # The separator that follows the word (e.g., a space) - optional
     box: BoundingBox
+    confidence: float = 1.0  # how sure the engine is, 0 to 1 - optional
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class Paragraph:
     words: List[Word]
     box: BoundingBox
     is_vertical: bool  # True if text is top-to-bottom - optional
+    block: Optional[int] = None  # lines that the engine thinks belong together have the same number - optional
 
 
 class OcrProvider(abc.ABC):

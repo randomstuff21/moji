@@ -37,6 +37,7 @@ from meikipop.ocr.ocr import DEFAULT_PROVIDER
 from meikipop.translate import look as looks, watch
 from meikipop.translate import modern_kanji
 from meikipop.translate.offline import PARALLEL, PROMPTS_VERSION, describe_context, detect_language, offline_translator
+from meikipop.translate.readings import Readings, is_certain
 from meikipop.translate.remembered import remembered_translations
 from meikipop.utils import followed_window as windows_module
 from meikipop.utils.followed_window import followed_window
@@ -187,6 +188,7 @@ class Style:
 
     def __init__(self, size, color, block):
         self.size, self.color, self.font_px = size, color, block.font_px
+        self.slant, self.bold = getattr(block.look, 'slant', 0.0), getattr(block.look, 'bold', False)
         self._block = weakref.ref(block)
 
     def update(self):
@@ -404,6 +406,7 @@ class TranslateWorker(threading.Thread):
         self.appearances = []    # all of them in the last 3 seconds
         self.cut_at = 0.0        # when nearly everything changed at once: a menu, or another scene of a film
         self.reading = False
+        self.readings = Readings()  # how often each text was read in which way
         self.reads_again = False  # at once, because the last reading was not good enough
         self.nudges = False      # the next picture is moved a little, because the OCR reads the same one the same way
         self.translating = []    # the texts of each request that is on its way
@@ -1214,6 +1217,8 @@ class TranslateWorker(threading.Thread):
         paragraphs = [part for p in paragraphs for part in self._by_window(p, frame)]
         if modern_kanji.are_japanese([p.full_text for p in paragraphs], config.translate_source_lang):
             paragraphs = [replace(p, full_text=modern_kanji.modern(p.full_text)) for p in paragraphs]
+        if not self.subtitles:  # there, other lines follow each other in one place
+            paragraphs = self.readings.settle(paragraphs, frame.taken_at)
         self._look_up([self._key(_clean(p.full_text)) for p in paragraphs])
         self._ask_ahead(paragraphs, frame)
         if self.helpers and len(paragraphs) > 6:  # a menu: a few at the same time
@@ -1459,7 +1464,7 @@ class TranslateWorker(threading.Thread):
             for i, (f, e) in enumerate(zip(new, earlier)):
                 if e and max(f.size, e.size) < 1.3 * min(f.size, e.size):
                     f.font_px = f.font_px or e.font_px
-                    styled[i] = looks.with_style(f.look, e.size, e.color)
+                    styled[i] = replace(looks.with_style(f.look, e.size, e.color), slant=e.slant, bold=e.bold)
                     existing.append(styled[i])
             fresh = [i for i, look in enumerate(styled) if look is new[i].look]
             for i, look in zip(fresh, looks.match_styles([styled[i] for i in fresh], existing)):
@@ -1735,7 +1740,7 @@ class TranslateWorker(threading.Thread):
         if self.subtitles:
             return self._is_line_ready(b)
         if not b.settled and self.frame.taken_at - b.read_at >= SETTLE:
-            b.settled = not self._changed_nearby(b)  # otherwise it has to be read the same way twice, see _merge
+            b.settled = is_certain(b.paragraph) and not self._changed_nearby(b)  # otherwise it has to be read the same way twice, see _merge
         return b.settled
 
     def _is_line_ready(self, b):

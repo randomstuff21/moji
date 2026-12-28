@@ -16,7 +16,7 @@ from .chrome_screen_ai_pb2 import VisualAnnotation
 from meikipop.config.config import config
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
 from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted, \
-    join_korean_words
+    join_korean_words, without_icons
 from meikipop.utils.download import download_file
 from meikipop.utils.paths import paths
 
@@ -148,6 +148,12 @@ def _to_box(r, img_w, img_h) -> BoundingBox:
         x, y = _corners(r)[:2]
     return BoundingBox(center_x=(x + width / 2) / img_w, center_y=(y + height / 2) / img_h,
                        width=width / img_w, height=height / img_h)
+
+
+def _around(words) -> BoundingBox:
+    x0, x1 = (f(w.box.center_x + side * w.box.width / 2 for w in words) for f, side in ((min, -1), (max, 1)))
+    y0, y1 = (f(w.box.center_y + side * w.box.height / 2 for w in words) for f, side in ((min, -1), (max, 1)))
+    return BoundingBox((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0)
 
 
 class ScreenAiOcr(OcrProvider):
@@ -347,8 +353,7 @@ class ScreenAiOcr(OcrProvider):
 
             is_vertical = (line_box.direction == 3)  # DIRECTION_TOP_TO_BOTTOM
 
-            words_in_line = []
-            full_line_text = ""
+            words_in_line, gaps = [], []
             for i, word_box in enumerate(line_box.words, start=1):
                 space = with_spaces and word_box.has_space_after and i < len(line_box.words)
                 for n, symbol in enumerate(word_box.symbols, start=1):
@@ -358,15 +363,23 @@ class ScreenAiOcr(OcrProvider):
                     words_in_line.append(Word(
                         text=text,
                         separator='',
-                        box=w_bbox
+                        box=w_bbox,
+                        confidence=getattr(symbol, 'confidence', 1.0)
                     ))
-                    full_line_text += text
+                gaps.append(len(words_in_line))
+            if config.translate_enabled and not is_vertical and len(shown := without_icons(words_in_line, gaps)) < len(words_in_line):
+                words_in_line = shown
+                line_bbox = _around(shown)
+            full_line_text = ''.join(w.text for w in words_in_line)
+            if not is_wanted(full_line_text):
+                continue
 
             raw_lines.append(Paragraph(
                 full_text=full_line_text,
                 words=words_in_line,
                 box=line_bbox,
-                is_vertical=is_vertical
+                is_vertical=is_vertical,
+                block=getattr(line_box, 'block_id', None) if config.translate_enabled else None
             ))
 
         return group_lines_into_paragraphs(join_korean_words(raw_lines, img_w / img_h))
