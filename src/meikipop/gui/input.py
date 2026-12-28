@@ -254,6 +254,8 @@ class InputLoop(threading.Thread):
         else: # IS_WINDOWS
             self.keyboard_controller = WindowsKeyboardController(self.hotkey_str)
 
+    _last_mouse_pos = (0, 0)
+
     @staticmethod
     def get_mouse_pos():
         try:
@@ -261,5 +263,8 @@ class InputLoop(threading.Thread):
         except Exception:
             InputLoop._mouse_controller = mouse.Controller()
             pos = InputLoop._mouse_controller.position
+        if pos is None:  # Windows doesn't tell while it asks for the administrator's OK or is locked
+            return InputLoop._last_mouse_pos
+        InputLoop._last_mouse_pos = int(pos[0]), int(pos[1])
         # Convert floats to integers for QPoint compatibility
         return int(pos[0]), int(pos[1])
