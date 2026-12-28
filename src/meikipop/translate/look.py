@@ -42,6 +42,9 @@ class Look:
     covers: list = field(default_factory=list, repr=False)  # what to paint over on a plain background
     letters: Optional[np.ndarray] = field(default=None, repr=False)  # which pixels are letters, for watch.py
     letters_at: tuple = (0, 0)
+    ink: tuple = ()             # exactly where the letters are, without outline and glow: left, top, right, bottom
+    slant: float = 0.0          # how far the letters lean to the right, as a part of their height
+    bold: bool = False
 
     @property
     def box(self):
@@ -186,6 +189,66 @@ def _letter_colors(crop, inside, around, background, plain):
     return color, outline, mask
 
 
+def _ink(crop, lines, letters, color, outline, background, size):
+    """The box of the letters themselves (the OCR's boxes are several pixels off in a game's fonts), how much they lean, and
+    whether they are bold. `lines` lie in the crop."""
+    away = _difference(crop, color)
+    fill = wide = away <= 75
+    other = _difference(crop, outline if outline is not None else background)
+    if outline is not None:
+        fill = fill & (away < other)
+    wide = fill | (away < 0.8 * other)  # letters that go from yellow to orange, for example
+    grow, boxes, slants, depths = max(2, round(size * 0.2)), [], [], []
+    for a, b, c, d in lines:
+        x0, y0, x1, y1 = max(0, a - grow), max(0, b - grow), min(crop.shape[1], c + grow), min(crop.shape[0], d + grow)
+
+        def find(mask, share):
+            part = mask[y0:y1, x0:x1].astype(np.uint8)
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(part, connectivity=8)
+            known = np.bincount(labels[letters[y0:y1, x0:x1] & (part > 0)], minlength=count)
+            inside = (stats[:, 0] > 0) & (stats[:, 1] > 0) & (stats[:, 0] + stats[:, 2] < x1 - x0) & (stats[:, 1] + stats[:, 3] < y1 - y0)
+            own = (known > share * stats[:, 4]) & inside & (stats[:, 4] >= max(3, 0.004 * size * size))
+            own[0] = False
+            ours = own[labels]
+            rows, columns = np.flatnonzero(ours.any(axis=1)), np.flatnonzero(ours.any(axis=0))
+            return (x0 + columns[0], y0 + rows[0], x0 + columns[-1] + 1, y0 + rows[-1] + 1) if len(rows) else None, ours
+        found, ours = find(fill, 0.3)
+        if (not found or max(found[1] - b, d - found[3], found[0] - a, c - found[2]) > 0.1 * size):
+            more, all_ours = find(wide, 0.3)  # only a part of each letter has that color
+            if more and (not found or all(m <= f for m, f in zip(more[:2], found[:2])) and all(m >= f for m, f in zip(more[2:], found[2:]))):
+                found, ours = more, all_ours
+        if not found:
+            boxes.append((a, b, c, d))
+            continue
+        rows, columns = np.flatnonzero(ours.any(axis=1)), np.flatnonzero(ours.any(axis=0))
+        # The OCR's box is often too wide, but a side that is far inside it means that a letter has another color
+        inner = (round(size * 0.45), grow) * 2
+        boxes.append(tuple(int(f) if abs(f - o) <= near else o for f, o, near in zip(found, (a, b, c, d), inner)))
+        outlines = cv2.findContours(ours.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)[0]
+        around = sum(cv2.arcLength(o, True) for o in outlines)
+        depths.append(2 * int(ours.sum()) / max(around, 1) / max(size, (rows[-1] - rows[0]) / 0.95))  # how thick the strokes are
+        slants.append((_lean(ours), len(columns)))
+    slant = max(slants, key=lambda s: s[1])[0] if slants else 0.0
+    return boxes, slant, bool(depths) and statistics.median(depths) > 0.09
+
+
+def _lean(letters) -> float:
+    """How much the letters have to be pushed back until their upright strokes stand straight."""
+    y, x = np.nonzero(letters)
+    if len(x) < 40:
+        return 0.0
+    if len(x) > 6000:
+        y, x = y[::len(y) // 6000 + 1], x[::len(x) // 6000 + 1]
+
+    def straight(s):
+        columns = np.bincount((x + s * y + 40).astype(int)).astype(float)
+        return float((np.diff(columns) ** 2).sum())
+    steps = np.arange(0, 0.42, 0.03)
+    scores = [straight(s) for s in steps]
+    best = int(np.argmax(scores))
+    return float(steps[best]) if steps[best] >= 0.09 and scores[best] > 1.12 * scores[0] else 0.0
+
+
 def _square(reach):
     return np.ones((2 * reach + 1, 2 * reach + 1), np.uint8)
 
@@ -318,13 +381,43 @@ def _trimmed(image, rect, background, size):
     return x0 + edge(columns), y0 + edge(rows), x1 - edge(columns[::-1]), y1 - edge(rows[::-1])
 
 
+def _room_in_picture(image, box, size):
+    """The same over a picture. Nothing is really empty there, but icons, other letters and the edges of a button have hard
+    edges, and a translation must not touch those."""
+    height, width = image.shape[:2]
+    x0, y0, x1, y1 = box
+    far, near, halo = round(6 * size), round(1.1 * size), max(3, round(0.3 * size))
+    a, b, c, d = max(0, x0 - far), max(0, y0 - near - halo), min(width, x1 + far), min(height, y1 + near + halo)
+    part = cv2.blur(image[b:d, a:c], (3, 3)).astype(np.int16)
+    edges = np.zeros(part.shape[:2], bool)
+    edges[:, 1:-1] |= _largest(np.abs(part[:, 2:] - part[:, :-2])) > 34
+    edges[1:-1] |= _largest(np.abs(part[2:] - part[:-2])) > 34
+
+    def free(rows, axis, share):
+        """How far it is to the next hard edge."""
+        blocked = np.flatnonzero(rows.mean(axis=axis) > share)
+        return int(blocked[0]) if len(blocked) else rows.shape[1 - axis]
+    beside = edges[max(0, y0 - b):y1 - b]
+    # The edge of a see-through button is faint, but it is straight
+    rows = part[max(0, y0 - b):y1 - b]
+    step = np.abs((rows[:, 2:] - rows[:, :-2]).mean(axis=0)).max(axis=1) if len(rows) else np.zeros(part.shape[1] - 2)
+    beside = beside | np.pad(step > 9, 1)[None]
+    right = free(beside[:, x1 - a + halo:], 0, 0.1) if x1 + halo < c else 0
+    left = free(beside[:, :max(0, x0 - a - halo)][:, ::-1], 0, 0.1) if x0 - halo > a else 0
+    x0, x1 = x0 - (left + halo - 4 if left > 4 else 0), x1 + (right + halo - 4 if right > 4 else 0)
+    x0, x1 = max(0, x0), min(width, x1)
+    middle = edges[:, max(0, box[0] - a):box[2] - a]
+    down = free(middle[y1 - b + halo:], 1, 0.03) if y1 + halo < d else 0
+    up = free(middle[:max(0, y0 - b - halo)][::-1], 1, 0.03) if y0 - halo > b else 0
+    return x0, max(0, y0 - (up + halo - 3 if up > 3 else 0)), x1, min(height, y1 + (down + halo - 3 if down > 3 else 0))
+
+
 def _room(image, box, background, plain, size, pad):
     """Empty space around the text that the translation may also use. It's usually longer than the original."""
     height, width = image.shape[:2]
     x0, y0, x1, y1 = box
-    if not plain:  # nothing here is really empty, so stay close to the original
-        return (max(0, x0 - round(6 * size)), max(0, y0 - round(size)),
-                min(width, x1 + round(6 * size)), min(height, y1 + round(size)))
+    if not plain:
+        return _room_in_picture(image, box, size)
 
     def free(pixels, axis):
         """How many rows or columns are empty, counted from the text."""
@@ -388,6 +481,11 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
             crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], background, size)]
         box = union(lines)
     color, outline, letters = _letter_colors(crop, inside, around, np.asarray(background, float), plain)
+    if color is not None and not plain and contrast(color, background) < 2:
+        # That was a dark edge around bright letters
+        inner = crop[letters & (_difference(crop, np.asarray(background, float)) > 110)]
+        if len(inner) > 0.15 * letters.sum() and contrast(_color(inner), background) > 3:
+            color, outline = _color(inner), None
     if color is None:
         color = black_or_white(background)
     elif not plain and outline is not None and not vertical:
@@ -395,7 +493,14 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         letters |= missed
         for a, b, c, d in places:
             cover[max(0, b - pad):d + pad, max(0, a - pad):c + pad] = True
-    look = Look(lines, size, color, background, vertical=vertical, outline=outline, found=found,
+    ink, slant, bold = (), 0.0, False
+    if not vertical:
+        boxes, slant, bold = _ink(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], letters, color, outline, background, size)
+        ink = tuple(v + (left, top)[i % 2] for i, v in enumerate(union(boxes)))
+        if not plain and len(lines) == 1:  # narrow letters such as in ヒーロー look smaller than they are
+            tall = ink[3] - ink[1]
+            size = max(min(size, tall / 0.88), min(1.35 * size, tall / 0.95))
+    look = Look(lines, size, color, background, vertical=vertical, outline=outline, found=found, ink=ink, slant=slant, bold=bold,
                 room=_room(image, box, background, plain, size, pad), letters=letters, letters_at=(left, top))
     if plain:
         look.covers = [_trimmed(image, (a - pad, b - pad, c + pad, d + pad), background, size) for a, b, c, d in lines]
@@ -426,7 +531,7 @@ def moved(look, dx, dy):
     return replace(look, lines=[there(r) for r in look.lines], found=[there(r) for r in look.found],
                    room=there(look.room), patch_at=(look.patch_at[0] + dx, look.patch_at[1] + dy),
                    covers=[there(r) for r in look.covers],
-                   letters_at=(look.letters_at[0] + dx, look.letters_at[1] + dy))
+                   letters_at=(look.letters_at[0] + dx, look.letters_at[1] + dy), ink=look.ink and there(look.ink))
 
 
 def _color_distance(a, b):
@@ -442,13 +547,18 @@ def _belong_together(a, b):
             a.patch is not None and min(contrast(l.color, l.background) for l in (a, b)) < 3.5):  # that must be the glow, not the letters
         return False
     x, y, slack = a.box, b.box, max(a.size, b.size) * 0.4
+    if a.patch is not None:
+        if max(x[0] - y[2], y[0] - x[2]) > 10 * max(a.size, b.size):
+            return False  # another part of the screen
+        if abs(a.slant - b.slant) > 0.1 and min((l.box[2] - l.box[0]) / l.size for l in (a, b)) > 3.5:
+            return False
     gap = max(x[1] - y[3], y[1] - x[3], 0)
     in_list = gap < 4 * max(a.size, b.size) and \
         min(abs(x[0] - y[0]), abs(x[2] - y[2]), abs(x[0] + x[2] - y[0] - y[2]) / 2) <= slack or \
         abs(x[1] + x[3] - y[1] - y[3]) / 2 <= slack
     # The size of a word of two or three characters is hardly more than a guess
     short = min(max(l.box[2] - l.box[0], l.box[3] - l.box[1]) / l.size for l in (a, b)) < 5
-    return max(a.size, b.size) / min(a.size, b.size) <= ((1.55 if short else 1.28) if in_list else 1.15)
+    return max(a.size, b.size) / min(a.size, b.size) <= ((1.28 if not short else 1.55 if a.patch is None else 1.35) if in_list else 1.15)
 
 
 def match_styles(new, existing=()):
@@ -460,7 +570,7 @@ def match_styles(new, existing=()):
         leader = min((e for e in existing if _belong_together(new[i], e)), default=None, key=lambda e: (
             abs(e.box[0] - new[i].box[0]) > 0.4 * new[i].size, max(e.size, new[i].size) / min(e.size, new[i].size)))
         if leader:
-            result[i] = with_style(new[i], leader.size, leader.color)
+            result[i] = replace(with_style(new[i], leader.size, leader.color), slant=leader.slant, bold=leader.bold)
             continue
         group = next((g for g in groups if any(_belong_together(new[i], new[j]) for j in g)
                       and new[i].size / new[g[0]].size > 0.6), None)
@@ -472,8 +582,11 @@ def match_styles(new, existing=()):
         size = statistics.median(new[i].size for i in group)
         # Thin letters are partly mixed with the background, so the strongest color is the real one
         color = max((new[i] for i in group), key=lambda l: contrast(l.color, l.background)).color
+        # One menu has one kind of letters. How much a single short label leans can't be told for sure
+        slant = statistics.median(new[i].slant for i in group for _ in range(max(1, round((new[i].box[2] - new[i].box[0]) / new[i].size))))
+        bold = sum(new[i].bold for i in group) * 2 >= len(group)
         for i in group:
-            result[i] = with_style(new[i], size, color)
+            result[i] = replace(with_style(new[i], size, color), slant=slant, bold=bold)
     return result
 
 
@@ -530,8 +643,8 @@ def set_alignment(looks, width):
             votes["center"] += abs((o[0] + o[2]) - (x0 + x1)) / 2 <= slack / 2
         # The same space on both sides, such as in a button or a subtitle, means centered
         before, after = x0 - look.room[0], look.room[2] - x1
-        in_button = look.patch is None and 0 < look.room[0] and look.room[2] < width and \
-            abs(before - after) <= 2 * slack and before < 12 * look.size
+        in_button = 0 < look.room[0] and look.room[2] < width and abs(before - after) <= 2 * slack and \
+            (before < 12 * look.size if look.patch is None else 0.5 * look.size < before < 5.5 * look.size)
         best = max(votes, key=votes.get)
         if best == "left" and in_button and votes["center"] == votes["left"]:
             best = "center"  # labels of about the same length in buttons below each other

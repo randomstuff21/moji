@@ -4,10 +4,11 @@
 translate/look.py has already found the colors, size, alignment and empty space. This file picks the
 font size and line breaks, covers the original text and writes the translation on top.
 """
+import re
 from dataclasses import dataclass
 
 from PyQt6.QtCore import Qt, QPointF, QRectF
-from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QTextOption
+from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainterPath, QTextOption, QTransform
 
 from meikipop.config.config import config
 
@@ -26,6 +27,10 @@ class Placed:
     rect: QRectF        # where the translation goes
     fits: bool          # False: it is longer than the empty space, so it needs its own background
     block: object = None
+    room: QRectF = None  # where it may go
+    base: QFont = None
+    scale: float = 1.0
+    line_height: float = 0.0  # only for a single line
 
 
 def overlay_font() -> QFont:
@@ -34,6 +39,53 @@ def overlay_font() -> QFont:
     font.setStyleHint(QFont.StyleHint.SansSerif)
     font.setWeight(QFont.Weight.Normal)
     return font
+
+
+def _styled(base: QFont, look) -> QFont:
+    font = QFont(base)
+    if look.bold:
+        font.setWeight(QFont.Weight.DemiBold)
+    return font
+
+
+def _size_for(text, font: QFont, height) -> float:
+    """The font size at which these letters are as tall as that, from the top of the tallest to the bottom of the lowest one."""
+    font.setPixelSize(100)
+    letters = QPainterPath()
+    letters.addText(QPointF(0, 0), font, text)
+    return 100 * height / max(letters.boundingRect().height(), 50)
+
+
+def _onto_letters(item):
+    """Move a single line so that its letters start (or are centered, or end) exactly where the original's do, on the same middle
+    line. Fonts leave a little space around letters, and slanted ones stick out of their box."""
+    ink = getattr(item.look, "ink", ())
+    if not ink or not item.fits or item.line_height == 0:
+        return item
+    font = _styled(item.base, item.look)
+    font.setPixelSize(item.font_px)
+    metrics = QFontMetricsF(font)
+    letters = QPainterPath()
+    wide = metrics.horizontalAdvance(item.text)
+    # See paint_text: that is where it puts the first letter
+    start = {"left": -1, "right": 1}.get(item.look.align, 0)
+    letters.addText(QPointF(start, metrics.ascent()), font, item.text)
+    box = _leaning(item.look.slant, item.rect.height() / 2).map(letters).boundingRect()
+    x0, y0, x1, y1 = (v * item.scale for v in ink)
+    x = {"left": x0 - box.left(), "right": x1 - box.right()}.get(item.look.align, (x0 + x1) / 2 - box.center().x())
+    y = (y0 + y1) / 2 - (metrics.ascent() - metrics.capHeight() / 2)
+    part = {"left": 0, "right": 1}.get(item.look.align, 0.5)
+    if item.look.patch is None and not item.look.slant and abs(y - item.rect.top()) <= 2.5 and \
+            abs(x + wide * part - item.rect.left() - item.rect.width() * part) <= 2.5:
+        return item  # on a plain background it is good as it is
+    limit = max(3.0, 0.45 * item.font_px)  # it only ever has to go a little. Anything else is a mistake
+    if abs(y - item.rect.top()) <= limit and item.room.left() - limit <= x + box.left() and x + box.right() <= item.room.right() + 1:
+        item.rect = QRectF(x, y, wide, item.rect.height())
+    return item
+
+
+def _leaning(slant, middle) -> QTransform:
+    return QTransform(1, 0, -slant, 1, slant * middle, 0)
 
 
 def _rect(edges, scale):
@@ -65,7 +117,7 @@ def _place(box: QRectF, room: QRectF, align: str, w: float, h: float, many_lines
     return QRectF(x, y, w, h)
 
 
-def fit(text: str, look, scale: float, base: QFont, others=(), largest=0) -> Placed:
+def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, original="") -> Placed:
     """Largest font, up to the original's size, that fits. A single line stays a single line if it can.
     `largest` is the size that similar texts already have."""
     box = _rect(look.box, scale)
@@ -75,23 +127,30 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0) -> Pla
         room.setLeft(box.left())
     elif look.align == "right":
         room.setRight(box.right())
-    full = max(SMALLEST, round(look.size * scale))
+    size = look.size
+    if look.patch is not None and look.ink and len(look.lines) == 1 and not look.vertical:
+        size = min(size, _size_for(text, _styled(base, look), look.ink[3] - look.ink[1]))  # never bigger than what it replaces
+        if re.search(r"[\u3400-\u9fff\uac00-\ud7af]", original):  # these always fill about this part of their font size
+            size = min(size, (look.ink[3] - look.ink[1]) / 0.92)
+    full = max(SMALLEST, round(size * scale))
+    largest = min(largest, full) if largest and look.patch is not None else largest
     smallest = min(full, max(SMALLEST, round(full * SHRINK_TO)))
     sizes = sorted({max(smallest, round(full * (1 - i * 0.05))) for i in range(9)}, reverse=True)
     if largest:
         sizes = [largest] + [px for px in sizes if px < largest]
-    font = QFont(base)
+    font = _styled(base, look)
     single = len(look.lines) == 1 and not look.vertical
     flags = int(Qt.TextFlag.TextWordWrap)
     if single:
         for px in sizes:
-            if px < full * 0.65 and room.height() > px * 2.6:
+            if px < full * (0.65 if look.patch is None else 0.8) and room.height() > px * 2.6:
                 break  # two larger lines read better than one tiny line
             font.setPixelSize(px)
             metrics = QFontMetricsF(font)
-            w = metrics.horizontalAdvance(text) + 2
+            w = metrics.horizontalAdvance(text) + 2 + look.slant * px
             if w <= room.width() and "\n" not in text:
-                return Placed(text, look, px, _place(box, room, look.align, w, metrics.height(), False), True)
+                return _onto_letters(Placed(text, look, px, _place(box, room, look.align, w, metrics.height(), False), True,
+                                            None, room, base, scale, metrics.height()))
     between = (box.width() + room.width()) / 2
     widths = [room.width()] if single else [between, room.width()] if look.vertical else \
         [box.width(), between, room.width()]
@@ -147,7 +206,7 @@ def arrange(blocks, scale: float, base: QFont, bounds: QRectF, before=()):
     def put(block, largest=0):
         others = [o for b, o in originals if b is not block] + \
                  [p.rect for key, p in placed.items() if key != id(block)]
-        item = fit(block.translated, block.look, scale, base, others, largest)
+        item = fit(block.translated, block.look, scale, base, others, largest, getattr(block, "original", ""))
         item.block = block
         if not item.fits:  # keep it on the screen at least
             item.rect.moveTop(max(bounds.top(), min(item.rect.top(), bounds.bottom() - item.rect.height())))
@@ -185,7 +244,7 @@ def _line_up(placed, fixed=()):
         left_over = [p for p in placed if usable(p)]
         while left_over:
             first = left_over.pop(0)
-            limit = max(2.0, first.font_px * 0.2)
+            limit = max(2.0, first.font_px * 0.2) if first.look.patch is None else 1.0
 
             def near(p):
                 return abs(middle(p) - middle(first)) <= limit and \
@@ -231,12 +290,17 @@ def paint_cover(painter, item: Placed, scale: float):
 
 
 def paint_text(painter, item: Placed, base: QFont):
-    font = QFont(base)
+    font = _styled(base, item.look)
     font.setPixelSize(item.font_px)
     painter.setFont(font)
     option = QTextOption(ALIGN[item.look.align])
     option.setWrapMode(QTextOption.WrapMode.WordWrap)
     rect = item.rect.adjusted(-1, 0, 1, 2)
+    if item.look.slant:
+        painter.save()
+        painter.setTransform(_leaning(item.look.slant, rect.height() / 2) *
+                             QTransform.fromTranslate(rect.left(), rect.top()), True)
+        rect.moveTo(0, 0)
     if item.look.outline is not None:
         painter.setPen(QColor(*item.look.outline))
         o = max(1.0, item.font_px / 18)
@@ -245,3 +309,5 @@ def paint_text(painter, item: Placed, base: QFont):
             painter.drawText(rect.translated(QPointF(dx, dy)), item.text, option)
     painter.setPen(QColor(*item.look.color))
     painter.drawText(rect, item.text, option)
+    if item.look.slant:
+        painter.restore()
