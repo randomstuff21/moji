@@ -92,3 +92,7 @@ Code paths are relative to `src/meikipop/`.
 - Downloads are pinned: update the URL or version, SHA-256 and size together. **Never replace or delete a published dictionary**, because released versions of Moji depend on it.
 - Screenshots use physical pixels and Qt uses logical ones. Convert with `physical_to_logical`.
 - A new OCR provider must be added to every PyInstaller spec, or it will be missing from the exe.
+
+## Handoff file
+
+`Documents\Handoff\MOJI.md` tells another AI how to take over this project. When the user finalizes a decision, a milestone is reached or the next steps change, update it in the same task. Replace old lines instead of adding to them, keep it under two pages, and leave out bugs, daily progress, keys and passwords.

@@ -6,8 +6,10 @@ To build the Windows exe, install PyInstaller first because it isn't in the venv
 
 ```bash
 venv/Scripts/python -m pip install pyinstaller
-venv/Scripts/python -m PyInstaller meikipop.win.x64.spec
+venv/Scripts/python -m PyInstaller meikipop.win.x64.spec --noconfirm --distpath dist/latest --workpath build/latest
 ```
+
+The newest test build is always `dist/latest/Moji.exe`, so the user never has to look for it. Check it with `tests/start_safely.py`.
 
 ## Releases
 
