@@ -193,11 +193,9 @@ def _ink(crop, lines, letters, color, outline, background, size):
     """The box of the letters themselves (the OCR's boxes are several pixels off in a game's fonts), how much they lean, and
     whether they are bold. `lines` lie in the crop."""
     away = _difference(crop, color)
-    fill = wide = away <= 75
-    other = _difference(crop, outline if outline is not None else background)
+    fill, wide = away <= 75, None
     if outline is not None:
-        fill = fill & (away < other)
-    wide = fill | (away < 0.8 * other)  # letters that go from yellow to orange, for example
+        fill = fill & (away < _difference(crop, outline))
     grow, boxes, slants, depths = max(2, round(size * 0.2)), [], [], []
     for a, b, c, d in lines:
         x0, y0, x1, y1 = max(0, a - grow), max(0, b - grow), min(crop.shape[1], c + grow), min(crop.shape[0], d + grow)
@@ -214,6 +212,8 @@ def _ink(crop, lines, letters, color, outline, background, size):
             return (x0 + columns[0], y0 + rows[0], x0 + columns[-1] + 1, y0 + rows[-1] + 1) if len(rows) else None, ours
         found, ours = find(fill, 0.3)
         if (not found or max(found[1] - b, d - found[3], found[0] - a, c - found[2]) > 0.1 * size):
+            if wide is None:  # letters that go from yellow to orange, for example
+                wide = fill | (away < 0.8 * _difference(crop, outline if outline is not None else background))
             more, all_ours = find(wide, 0.3)  # only a part of each letter has that color
             if more and (not found or all(m <= f for m, f in zip(more[:2], found[:2])) and all(m >= f for m, f in zip(more[2:], found[2:]))):
                 found, ours = more, all_ours
@@ -240,8 +240,10 @@ def _lean(letters) -> float:
     if len(x) > 6000:
         y, x = y[::len(y) // 6000 + 1], x[::len(x) // 6000 + 1]
 
+    rows = np.arange(letters.shape[0])
+
     def straight(s):
-        columns = np.bincount((x + s * y + 40).astype(int)).astype(float)
+        columns = np.bincount(x + (s * rows + 40).astype(int)[y]).astype(float)
         return float((np.diff(columns) ** 2).sum())
     steps = np.arange(0, 0.42, 0.03)
     scores = [straight(s) for s in steps]
@@ -388,25 +390,38 @@ def _room_in_picture(image, box, size):
     x0, y0, x1, y1 = box
     far, near, halo = round(6 * size), round(1.1 * size), max(3, round(0.3 * size))
     a, b, c, d = max(0, x0 - far), max(0, y0 - near - halo), min(width, x1 + far), min(height, y1 + near + halo)
-    part = cv2.blur(image[b:d, a:c], (3, 3)).astype(np.int16)
-    edges = np.zeros(part.shape[:2], bool)
-    edges[:, 1:-1] |= _largest(np.abs(part[:, 2:] - part[:, :-2])) > 34
-    edges[1:-1] |= _largest(np.abs(part[2:] - part[:-2])) > 34
+    part = cv2.blur(image[b:d, a:c], (3, 3))
+
+    def hard(p, q):  # where one of the three colors jumps
+        reds, greens, blues = cv2.split(cv2.absdiff(p, q))
+        return cv2.max(cv2.max(reds, greens), blues) > 34
+
+    def edges(top, bottom, start, end):  # only of the part that is needed: this has to be quick
+        end, bottom = min(end, part.shape[1]), min(bottom, part.shape[0])
+        found = np.zeros((max(0, bottom - top), max(0, end - start)), bool)
+        i, j = max(1, start), min(part.shape[1] - 1, end)
+        if i < j and len(found):
+            found[:, i - start:j - start] |= hard(part[top:bottom, i + 1:j + 1], part[top:bottom, i - 1:j - 1])
+        i, j = max(1, top), min(part.shape[0] - 1, bottom)
+        if i < j and found.size:
+            found[i - top:j - top] |= hard(part[i + 1:j + 1, start:end], part[i - 1:j - 1, start:end])
+        return found
 
     def free(rows, axis, share):
         """How far it is to the next hard edge."""
         blocked = np.flatnonzero(rows.mean(axis=axis) > share)
         return int(blocked[0]) if len(blocked) else rows.shape[1 - axis]
-    beside = edges[max(0, y0 - b):y1 - b]
+    beside = edges(max(0, y0 - b), y1 - b, 0, part.shape[1])
     # The edge of a see-through button is faint, but it is straight
     rows = part[max(0, y0 - b):y1 - b]
-    step = np.abs((rows[:, 2:] - rows[:, :-2]).mean(axis=0)).max(axis=1) if len(rows) else np.zeros(part.shape[1] - 2)
+    colors = cv2.reduce(rows, 0, cv2.REDUCE_AVG, dtype=cv2.CV_32F)[0] if len(rows) else np.zeros((part.shape[1], 3))
+    step = np.abs(colors[2:] - colors[:-2]).max(axis=1)
     beside = beside | np.pad(step > 9, 1)[None]
     right = free(beside[:, x1 - a + halo:], 0, 0.1) if x1 + halo < c else 0
     left = free(beside[:, :max(0, x0 - a - halo)][:, ::-1], 0, 0.1) if x0 - halo > a else 0
     x0, x1 = x0 - (left + halo - 4 if left > 4 else 0), x1 + (right + halo - 4 if right > 4 else 0)
     x0, x1 = max(0, x0), min(width, x1)
-    middle = edges[:, max(0, box[0] - a):box[2] - a]
+    middle = edges(0, part.shape[0], max(0, box[0] - a), box[2] - a)
     down = free(middle[y1 - b + halo:], 1, 0.03) if y1 + halo < d else 0
     up = free(middle[:max(0, y0 - b - halo)][::-1], 1, 0.03) if y0 - halo > b else 0
     return x0, max(0, y0 - (up + halo - 3 if up > 3 else 0)), x1, min(height, y1 + (down + halo - 3 if down > 3 else 0))
@@ -494,14 +509,17 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         for a, b, c, d in places:
             cover[max(0, b - pad):d + pad, max(0, a - pad):c + pad] = True
     ink, slant, bold = (), 0.0, False
-    if not vertical:
+    known = old is not None and old.ink and not vertical  # the same letters: only their cover is new, see with_background
+    if known:
+        ink, slant, bold = old.ink, old.slant, old.bold
+    elif not vertical:
         boxes, slant, bold = _ink(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], letters, color, outline, background, size)
         ink = tuple(v + (left, top)[i % 2] for i, v in enumerate(union(boxes)))
-        if not plain and len(lines) == 1:  # narrow letters such as in ヒーロー look smaller than they are
-            tall = ink[3] - ink[1]
-            size = max(min(size, tall / 0.88), min(1.35 * size, tall / 0.95))
+    if ink and not plain and len(lines) == 1:  # narrow letters such as in ヒーロー look smaller than they are
+        tall = ink[3] - ink[1]
+        size = max(min(size, tall / 0.88), min(1.35 * size, tall / 0.95))
     look = Look(lines, size, color, background, vertical=vertical, outline=outline, found=found, ink=ink, slant=slant, bold=bold,
-                room=_room(image, box, background, plain, size, pad), letters=letters, letters_at=(left, top))
+                room=old.room if known else _room(image, box, background, plain, size, pad), letters=letters, letters_at=(left, top))
     if plain:
         look.covers = [_trimmed(image, (a - pad, b - pad, c + pad, d + pad), background, size) for a, b, c, d in lines]
     else:

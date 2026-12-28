@@ -15,7 +15,7 @@ IN_A_ROW = 4            # another reading this often in a row: the text itself c
 AWAY = 2                # readings without a text until it counts as gone. What comes up there next is a text of its own
 DOUBTFUL_AFTER = 5      # readings after which a text that is read differently every time counts as unreadable
 UNSURE = 0.5            # the OCR's own certainty (0 to 1). Below this it saw a picture, not a text
-UNSURE_SHORT = 0.9      # the same for one or two letters, which it often sees in drawings
+UNSURE_SHORT = {1: 0.9, 2: 0.8}  # the same for one or two letters, which it often sees in drawings. 図鑑 in a glowing menu had 0.84
 CERTAIN = 0.97          # when a letter is read wrongly, the OCR is hardly ever this certain of it. Of the right ones it nearly always is
 SMALL = str.maketrans("ァィゥェォッャュョヮぁぃぅぇぉっゃゅょゎ一―−-－", "アイウエオツヤユヨワあいうえおつやゆよわーーーーー")
 
@@ -115,7 +115,7 @@ class Readings:
             by_height.setdefault(int(place.box[1] * 20), []).append(place)
         for p in paragraphs:
             sure, count = certainty(p), len(letters(p.full_text))
-            if sure < (UNSURE_SHORT if count < 3 else UNSURE):
+            if sure < UNSURE_SHORT.get(count, UNSURE):
                 continue
             box = _corners(p.box)
             row = int(box[1] * 20)

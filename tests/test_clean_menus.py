@@ -65,6 +65,7 @@ class TestReadings(unittest.TestCase):
     def test_a_drawing_is_not_a_text(self):
         self.assertEqual(self.settle("丹か", sure=0.7), [None])
         self.assertEqual(self.settle("設定", sure=1.0), ["設定"])
+        self.assertEqual(self.settle("図鑑", sure=0.84), ["図鑑"])  # a real word in a glowing menu
 
 
 class TestLabels(unittest.TestCase):
