@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import QWidget, QLabel, QVBoxLayout, QApplication
 
 from meikipop.config.config import config
 from meikipop.gui import blend, dialogs
+from meikipop.gui.ui_theme import CARD_RADIUS
 from meikipop.translate.engines import Offline
 from meikipop.translate.offline import MODELS, offline_translator
 from meikipop.utils.downloads import InUse, moji_files, readable_size
@@ -255,7 +256,7 @@ class BoxOverlay(QWidget):
         self.label.setWordWrap(True)
         self.label.setTextFormat(Qt.TextFormat.RichText)
         inner = QVBoxLayout(self.frame)
-        inner.setContentsMargins(12, 8, 12, 8)
+        inner.setContentsMargins(14, 9, 14, 10)
         inner.addWidget(self.label)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -266,7 +267,7 @@ class BoxOverlay(QWidget):
         bg, _, accent = _theme_colors()
         self.frame.setStyleSheet(
             f"background-color: rgba({bg.red()},{bg.green()},{bg.blue()},{bg.alpha()});"
-            f"border-radius: 6px; border: 1px solid {accent.name()};")
+            f"border-radius: {CARD_RADIUS}px; border: 1px solid {accent.name()};")
         self.label.setStyleSheet("border: none; background: transparent;")
         font = blend.overlay_font()
         font.setPixelSize(config.translate_font_size)

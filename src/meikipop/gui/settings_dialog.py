@@ -2,7 +2,7 @@
 import logging
 import os
 
-from PyQt6.QtCore import QBuffer, QStandardPaths, Qt
+from PyQt6.QtCore import QBuffer, QSize, QStandardPaths, Qt
 from PyQt6.QtGui import QColor, QIcon, QFontDatabase
 from PyQt6.QtWidgets import (QApplication, QFileDialog, QWidget, QDialog, QFormLayout, QComboBox,
                              QSpinBox, QCheckBox, QPushButton, QColorDialog, QVBoxLayout, QHBoxLayout,
@@ -22,6 +22,7 @@ from meikipop.gui.info_icon import LabelIcon
 from meikipop.gui.input import PEEK_KEYS, InputLoop
 from meikipop.gui.popup import Popup
 from meikipop.gui.quality_picker import QualityPicker
+from meikipop.gui.symbols import symbol_icon
 from meikipop.ocr.ocr import OcrProcessor, FALLBACK_PROVIDER
 import mss
 from meikipop.translate.engines import ENGINES, DeepL, GoogleCloud, GoogleFree, MicrosoftFree, Offline, LocalAI, SOURCE_LANGUAGES, TARGET_LANGUAGES
@@ -30,6 +31,11 @@ from meikipop.translate.offline import offline_translator
 logger = logging.getLogger(__name__)
 
 THEMES = {
+    "Moji": {
+        "color_background": "#16111F", "color_foreground": "#F2EEF9",
+        "color_highlight_word": "#C9B0FF", "color_highlight_reading": "#A79DBB",
+        "background_opacity": 250,
+    },
     "Nazeka": {
         "color_background": "#2E2E2E", "color_foreground": "#F0F0F0",
         "color_highlight_word": "#88D8FF", "color_highlight_reading": "#90EE90",
@@ -102,7 +108,7 @@ LABELS = {
     "Show Popup without Hotkey": "Show Popup Without a Key",
     "Google Lens Compression": "Send Google Smaller Pictures",
     "Max Lookup Length": "Longest Word to Find",
-    "Magpie Compatibility": "I Use the Program Magpie",
+    "Magpie Compatibility": "Right Place With Magpie",
     "Enable Local AI Engine": "Use My Own AI App",
     "Local AI Address": "Address of the App",
     "Local AI Model": "Name of the AI Model",
@@ -142,18 +148,17 @@ LABELS = {
 }
 GROUP_TITLES = {
     "Moji": "How Moji Looks",
-    "Core Settings": "Looking Up Words",
-    "Popup Behavior": "The Popup With the Meaning",
-    "Lookup Engine": "Special Cases",
-    "Auto Scan Mode": "Look Up Without Waiting",
-    "Vocab Entry Content": "Words",
-    "Kanji Entry Content": "Kanji",
-    "Colors": "Your Own Colors",
-    "Typography": "Text",
+    "Core Settings": "The Popup With the Meaning",
+    "Auto Scan Mode": "Reading the Screen",
+    "Lookup Engine": "Finding Words",
+    "Vocab Entry Content": "What It Shows About Words",
+    "Kanji Entry Content": "What It Shows About Kanji",
+    "Colors": "Your Own Popup Colors",
+    "Typography": "Letters in the Popup",
     "Translate Mode": "Translating",
     "Translation Box": "While Translating",
     "Shortcuts": "Keyboard Shortcuts",
-    "Local AI Translation": "Your Own AI App (For Experts)",
+    "Local AI Translation": "Your Own AI App",
 }
 
 # Help behind the (i) icon, only where a setting isn't self-explanatory. Keyed by the displayed label.
@@ -164,7 +169,7 @@ HELP = {
                    "• Meiki OCR: fast, and only for Japanese. Works on this PC.\n"
                    "• Google Lens: very accurate, but pictures of your screen are sent to Google.\n"
                    "• For experts: other programs that read text. You have to install and start them yourself.",
-    "Look of Moji": "The colors of this window, the bar and the menu. System follows light or dark in Windows.",
+    "Look of Moji": "The colors of Moji's windows, the bar and the menu. System follows light or dark in Windows.",
     "Popup Colors": "The colors of the popup with the meaning of a word, and of translations in a Solid Box.",
     "Show the Bar": "The bar on your screen that switches between looking up and translating, sets the languages, and pauses Moji. "
                     "You can drag it anywhere.\n\n"
@@ -180,8 +185,8 @@ HELP = {
     "Send Google Smaller Pictures": "Only for Google Lens. Sends smaller pictures. Faster with a slow internet connection, but a little less accurate.",
     "Longest Word to Find": "How many letters after the mouse Moji looks at to find a word. Higher finds longer expressions. "
                     "25 is enough for nearly everything.",
-    "I Use the Program Magpie": "Magpie is a program that makes small game windows larger. If you use it, keep this on, so the popup "
-                         "appears in the right place.",
+    "Right Place With Magpie": "Magpie is a program that makes small game windows larger. With this on, the popup also appears in the "
+                               "right place there. If you don't use Magpie, it changes nothing.",
     "Keep Reading the Screen": "Reads the screen all the time, so a meaning appears instantly. This uses more of your PC's power.\n\n"
                                "When off, Moji only reads while you hold the key. Better for games.",
     "Only When the Mouse Moves": "Needs Keep Reading the Screen. Saves power by not reading while the mouse stands still. New text is "
@@ -251,12 +256,20 @@ class SidebarPages(QWidget):
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 18, 0, 0)
         side_layout.setSpacing(6)
-        brand = QLabel(f"{APP_NAME}  <span style='font-size:13px; font-weight:400;'>文字</span>")
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(20, 0, 0, 8)
+        brand_row.setSpacing(10)
+        logo, brand = QLabel(), QLabel(APP_NAME)
+        logo.setPixmap(QIcon(paths.get_resource_path("icon.ico")).pixmap(QSize(24, 24), self.devicePixelRatioF()))
         brand.setObjectName("brand")
-        side_layout.addWidget(brand)
+        brand_row.addWidget(logo)
+        brand_row.addWidget(brand, 1)
+        side_layout.addLayout(brand_row)
         self.sidebar = QListWidget()
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.sidebar.setIconSize(QSize(20, 20))
+        self.symbols = []
         side_layout.addWidget(self.sidebar, 1)
         self.stack = QStackedWidget()
         divider = QFrame()
@@ -267,7 +280,11 @@ class SidebarPages(QWidget):
         layout.addWidget(self.stack, 1)
         self.sidebar.currentRowChanged.connect(self.stack.setCurrentIndex)
 
-    def addTab(self, widget, title):
+    def show_theme(self, theme):
+        for i, symbol in enumerate(self.symbols):
+            self.sidebar.item(i).setIcon(symbol_icon(symbol, theme["muted"], theme["accent_text"]))
+
+    def addTab(self, widget, title, symbol):
         page = QWidget()
         page.setObjectName("page")
         page_layout = QVBoxLayout(page)
@@ -287,6 +304,7 @@ class SidebarPages(QWidget):
         page_layout.addWidget(scroll, 1)
         self.stack.addWidget(page)
         self.sidebar.addItem(title)
+        self.symbols.append(symbol)
         if self.sidebar.count() == 1:
             self.sidebar.setCurrentRow(0)
 
@@ -401,6 +419,25 @@ class SettingsDialog(QDialog):
         self._set_expanding(self.hotkey_combo)
         core_layout.addRow("Hotkey:", self.hotkey_combo)
 
+        self.max_lookup_spin = QSpinBox()
+        self.max_lookup_spin.setRange(5, 100)
+        self.max_lookup_spin.setSuffix(" letters")
+        self.max_lookup_spin.setValue(config.max_lookup_length)
+        adv_layout.addRow("Max Lookup Length:", self.max_lookup_spin)
+
+        if IS_WINDOWS:
+            self.magpie_check = QCheckBox()
+            self.magpie_check.setChecked(config.magpie_compatibility)
+            self.magpie_check.setToolTip("Enable transformations for compatibility with Magpie game scaler.")
+            adv_layout.addRow("Magpie Compatibility:", self.magpie_check)
+
+        adv_group.setLayout(adv_layout)
+
+        # --- Group 2: Auto Scan Mode ---
+        auto_group = QGroupBox("Auto Scan Mode")
+        auto_layout = QFormLayout()
+        self.form_layouts.append(auto_layout)
+
         self.ocr_provider_combo = QComboBox()
         for name in self.ocr_processor.available_providers.keys():
             self.ocr_provider_combo.addItem(display_name(name), name)
@@ -411,18 +448,7 @@ class SettingsDialog(QDialog):
         self.ocr_provider_combo.currentIndexChanged.connect(
             lambda _: self._update_glens_state(self.ocr_provider_combo.currentData()))
         self._set_expanding(self.ocr_provider_combo)
-        ocr_row = QWidget()
-        ocr_row_layout = QHBoxLayout(ocr_row)
-        ocr_row_layout.setContentsMargins(0, 0, 0, 0)
-        ocr_row_layout.addWidget(self.ocr_provider_combo, 1)
-        self.ocr_recommended_label = QLabel("Recommended")
-        self.ocr_recommended_label.setObjectName("recommended")
-        ocr_row_layout.addWidget(self.ocr_recommended_label)
-        self.ocr_provider_combo.currentIndexChanged.connect(
-            lambda _: self.ocr_recommended_label.setVisible(
-                (self.ocr_provider_combo.currentData() or "").startswith("Chrome Screen AI")))
-        self.ocr_recommended_label.setVisible(config.ocr_provider.startswith("Chrome Screen AI"))
-        core_layout.addRow("OCR Provider:", ocr_row)
+        auto_layout.addRow("OCR Provider:", self.ocr_provider_combo)
 
         # Google Lens specific option
         self.glens_compression_check_label = QLabel("Google Lens Compression:")
@@ -437,29 +463,7 @@ class SettingsDialog(QDialog):
         glens_row.setSpacing(12)
         glens_row.addWidget(self.glens_compression_check)
         glens_row.addWidget(self.glens_note, 1)
-        adv_layout.addRow(self.glens_compression_check_label, glens_row)
-
-        self.max_lookup_spin = QSpinBox()
-        self.max_lookup_spin.setRange(5, 100)
-        self.max_lookup_spin.setSuffix(" letters")
-        self.max_lookup_spin.setValue(config.max_lookup_length)
-        adv_layout.addRow("Max Lookup Length:", self.max_lookup_spin)
-
-        if IS_WINDOWS:
-            self.magpie_check = QCheckBox()
-            self.magpie_check.setChecked(config.magpie_compatibility)
-            self.magpie_check.setToolTip("Enable transformations for compatibility with Magpie game scaler.")
-            adv_layout.addRow("Magpie Compatibility:", self.magpie_check)
-
-        core_group.setLayout(core_layout)
-        self.tab_general_layout.addWidget(core_group)
-        adv_group.setLayout(adv_layout)
-        self.tab_advanced_layout.addWidget(adv_group)
-
-        # --- Group 2: Auto Scan Mode ---
-        auto_group = QGroupBox("Auto Scan Mode")
-        auto_layout = QFormLayout()
-        self.form_layouts.append(auto_layout)
+        auto_layout.addRow(self.glens_compression_check_label, glens_row)
 
         self.auto_scan_check = QCheckBox()
         self.auto_scan_check.setChecked(config.auto_scan_mode)
@@ -494,12 +498,7 @@ class SettingsDialog(QDialog):
 
         auto_group.setLayout(auto_layout)
         self.tab_advanced_layout.addWidget(auto_group)
-        self.tab_advanced_layout.addStretch()
-
-        # --- Group 3: Popup Behavior ---
-        behavior_group = QGroupBox("Popup Behavior")
-        behavior_layout = QFormLayout()
-        self.form_layouts.append(behavior_layout)
+        self.tab_advanced_layout.addWidget(adv_group)
 
         self.popup_position_combo = QComboBox()
         self.popup_mode_map = {
@@ -514,21 +513,36 @@ class SettingsDialog(QDialog):
         )
         self.popup_position_combo.setCurrentText(current_friendly_name)
         self._set_expanding(self.popup_position_combo)
-        behavior_layout.addRow("Position Mode:", self.popup_position_combo)
+        core_layout.addRow("Position Mode:", self.popup_position_combo)
 
         self.compact_check = QCheckBox()
         self.compact_check.setChecked(config.compact_mode)
-        behavior_layout.addRow("Compact Mode:", self.compact_check)
-
-        behavior_group.setLayout(behavior_layout)
-        self.tab_general_layout.addWidget(behavior_group)
         self.tab_general_layout.addStretch()
 
         # ==========================================
-        # TAB 2: Popup Content
+        # Looking up words
         # ==========================================
         self.tab_content = QWidget()
         self.tab_content_layout = QVBoxLayout(self.tab_content)
+
+        self.theme_combo = QComboBox()
+        for name in THEMES:
+            self.theme_combo.addItem(THEME_LABELS.get(name, name), name)
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(config.theme_name if config.theme_name in THEMES else "Custom"))
+        self.theme_combo.currentIndexChanged.connect(lambda _: self._apply_theme(self.theme_combo.currentData()))
+        self._set_expanding(self.theme_combo)
+        core_layout.addRow("Preset:", self.theme_combo)
+
+        self.layout_combo = QComboBox()
+        self.layout_combo.addItems(LAYOUTS.keys())
+        self.layout_combo.setCurrentText(
+            next((k for k, v in LAYOUTS.items() if v == config.popup_layout), next(iter(LAYOUTS))))
+        self._set_expanding(self.layout_combo)
+        core_layout.addRow("Popup Layout:", self.layout_combo)
+
+        core_layout.addRow("Compact Mode:", self.compact_check)
+        core_group.setLayout(core_layout)
+        self.tab_content_layout.addWidget(core_group)
 
         # --- Group 1: Vocab Entry Content ---
         vocab_group = QGroupBox("Vocab Entry Content")
@@ -581,32 +595,6 @@ class SettingsDialog(QDialog):
         self.tab_content_layout.addWidget(kanji_group)
         self.tab_content_layout.addStretch()
 
-        # ==========================================
-        # TAB 3: Popup Appearance
-        # ==========================================
-        self.tab_appearance = QWidget()
-        self.tab_appearance_layout = QVBoxLayout(self.tab_appearance)
-
-        # --- Group 1: Theme ---
-        theme_group = QGroupBox("Theme")
-        theme_layout = QFormLayout()
-        self.form_layouts.append(theme_layout)
-
-        self.theme_combo = QComboBox()
-        for name in THEMES:
-            self.theme_combo.addItem(THEME_LABELS.get(name, name), name)
-        self.theme_combo.setCurrentIndex(self.theme_combo.findData(config.theme_name if config.theme_name in THEMES else "Custom"))
-        self.theme_combo.currentIndexChanged.connect(lambda _: self._apply_theme(self.theme_combo.currentData()))
-        self._set_expanding(self.theme_combo)
-        theme_layout.addRow("Preset:", self.theme_combo)
-
-        self.layout_combo = QComboBox()
-        self.layout_combo.addItems(LAYOUTS.keys())
-        self.layout_combo.setCurrentText(
-            next((k for k, v in LAYOUTS.items() if v == config.popup_layout), next(iter(LAYOUTS))))
-        self._set_expanding(self.layout_combo)
-        theme_layout.addRow("Popup Layout:", self.layout_combo)
-
         self.opacity_slider_container = QWidget()
         opacity_layout = QHBoxLayout(self.opacity_slider_container)
         opacity_layout.setContentsMargins(0, 0, 0, 0)
@@ -620,11 +608,6 @@ class SettingsDialog(QDialog):
         self.opacity_slider.valueChanged.connect(self._mark_as_custom)
         opacity_layout.addWidget(self.opacity_slider)
         opacity_layout.addWidget(self.opacity_label)
-        theme_layout.addRow("Background Opacity:", self.opacity_slider_container)
-
-        theme_group.setLayout(theme_layout)
-        self.tab_appearance_layout.addWidget(theme_group)
-
         # --- Group 2: Typography ---
         typo_group = QGroupBox("Typography")
         typo_layout = QFormLayout()
@@ -655,7 +638,7 @@ class SettingsDialog(QDialog):
         typo_layout.addRow("Font Size (Definitions):", self.font_size_def_spin)
 
         typo_group.setLayout(typo_layout)
-        self.tab_appearance_layout.addWidget(typo_group)
+        self.tab_advanced_layout.addWidget(typo_group)
 
         # --- Group 3: Colors ---
         color_group = QGroupBox("Colors")
@@ -671,9 +654,10 @@ class SettingsDialog(QDialog):
             self.color_widgets[key] = btn
             color_layout.addRow(f"{name}:", btn)
 
+        color_layout.addRow("Background Opacity:", self.opacity_slider_container)
         color_group.setLayout(color_layout)
-        self.tab_appearance_layout.addWidget(color_group)
-        self.tab_appearance_layout.addStretch()
+        self.tab_advanced_layout.addWidget(color_group)
+        self.tab_advanced_layout.addStretch()
 
         # ==========================================
         # TAB 4: Translate
@@ -804,7 +788,13 @@ class SettingsDialog(QDialog):
         self.translate_font_spin = QSpinBox()
         self.translate_font_spin.setRange(10, 48)
         self.translate_font_spin.setValue(config.translate_font_size)
-        tr_box_layout.addRow("Font Size:", self.translate_font_spin)
+        self.translate_font_note = QLabel("Blend In uses the size of the original")
+        self.translate_font_note.setObjectName("muted")
+        font_row = QHBoxLayout()
+        font_row.setSpacing(12)
+        font_row.addWidget(self.translate_font_spin)
+        font_row.addWidget(self.translate_font_note, 1)
+        tr_box_layout.addRow("Font Size:", font_row)
 
         self.translate_interval_spin = QDoubleSpinBox()
         self.translate_interval_spin.setRange(0.2, 5.0)
@@ -816,6 +806,10 @@ class SettingsDialog(QDialog):
 
         tr_box_group.setLayout(tr_box_layout)
         tab_translate_layout.addWidget(tr_box_group)
+        tab_translate_layout.addStretch()
+
+        self.tab_shortcuts = QWidget()
+        tab_shortcuts_layout = QVBoxLayout(self.tab_shortcuts)
         tr_box_group = QGroupBox("Shortcuts")
         tr_box_layout = QFormLayout()
         self.form_layouts.append(tr_box_layout)
@@ -844,19 +838,19 @@ class SettingsDialog(QDialog):
         tr_box_layout.addRow("Always Show Current Mode:", self.always_show_mode_check)
 
         tr_box_group.setLayout(tr_box_layout)
-        tab_translate_layout.addWidget(tr_box_group)
-        tab_translate_layout.addStretch()
+        tab_shortcuts_layout.addWidget(tr_box_group)
+        tab_shortcuts_layout.addStretch()
 
         # Add tabs to main layout
-        self.tabs.addTab(self.tab_general, "General")
-        self.tabs.addTab(self.tab_content, "Word Popup")
-        self.tabs.addTab(self.tab_appearance, "Word Popup Look")
-        self.tabs.addTab(self.tab_translate, "Translate")
-        self.tabs.addTab(self.tab_advanced, "Advanced")
+        self.tabs.addTab(self.tab_general, "General", "sliders")
+        self.tabs.addTab(self.tab_translate, "Translate", "translate")
+        self.tabs.addTab(self.tab_content, "Look Up Words", "word")
+        self.tabs.addTab(self.tab_shortcuts, "Shortcuts", "keyboard")
 
         self.tab_downloads = DownloadsPage(ocr_processor, translate_controller)
         self.tab_downloads.removed.connect(self._after_removal)
-        self.tabs.addTab(self.tab_downloads, "Downloads")
+        self.tabs.addTab(self.tab_downloads, "Downloads", "download")
+        self.tabs.addTab(self.tab_advanced, "Advanced", "gear")
 
         self.tab_about = QWidget()
         about_layout = QVBoxLayout(self.tab_about)
@@ -870,7 +864,7 @@ class SettingsDialog(QDialog):
         about_layout.addWidget(about_group)
         about_layout.addWidget(self._report_card())
         about_layout.addStretch()
-        self.tabs.addTab(self.tab_about, "About")
+        self.tabs.addTab(self.tab_about, "About", "info")
         main_layout.addWidget(self.tabs)
 
         # Buttons
@@ -901,6 +895,7 @@ class SettingsDialog(QDialog):
 
     def _show_theme(self, name):
         self.setStyleSheet(settings_stylesheet(name))
+        self.tabs.show_theme(resolve_theme(name))
         self.about_text.setText(  # links don't take their color from the style sheet
             f"Shows the meaning of Japanese words on your screen, and translates Japanese, Chinese and Korean.<br><br>"
             f"Based on {BASED_ON} by rtr46 (<a style='color: {resolve_theme(name)['accent_text']}' "
@@ -993,6 +988,7 @@ class SettingsDialog(QDialog):
         on_text = self.translate_display_combo.currentData() == "inplace"
         self.translate_style_combo.setEnabled(on_text)
         self.translate_font_spin.setEnabled(not on_text or self.translate_style_combo.currentData() == "solid")
+        self.translate_font_note.setVisible(not self.translate_font_spin.isEnabled())
         self.translate_show_original_check.setEnabled(not on_text)
         self.translate_show_original_label.setEnabled(not on_text)
         self.translate_show_original_note.setVisible(on_text)
@@ -1048,13 +1044,13 @@ class SettingsDialog(QDialog):
                 icon = self.info_icons[label] = LabelIcon(label, title, text).icon
                 field = layout.itemAt(i, QFormLayout.ItemRole.FieldRole)
                 if field:  # the Tab key goes from a setting to its icon
-                    self.setTabOrder(field.widget() or field.layout().itemAt(0).widget(), icon)
+                    self.setTabOrder(field.widget() if field.widget() is not None else field.layout().itemAt(0).widget(), icon)  # an empty list is false
 
     def _finalize_layout_styling(self):
         """ Sets all label columns to that width to align the controls perfectly"""
         self._add_info_icons()
         # Pass 1: measure the longest label on each page, so every page lines up on its own
-        pages = [self.tab_general, self.tab_content, self.tab_appearance, self.tab_translate, self.tab_advanced]
+        pages = [self.tab_general, self.tab_content, self.tab_translate, self.tab_shortcuts, self.tab_advanced]
 
         def page_of(layout):
             w = layout.parentWidget()
@@ -1084,7 +1080,7 @@ class SettingsDialog(QDialog):
                     item.widget().setMinimumWidth(widths.get(page_of(layout), 0))
                     item.widget().setMinimumHeight(ROW_HEIGHT)  # so switches, lists and sliders stand in even rows
                     field = layout.itemAt(i, QFormLayout.ItemRole.FieldRole)
-                    if field and field.widget():
+                    if field and field.widget() is not None:
                         field.widget().setMinimumHeight(ROW_HEIGHT)
 
     def _update_auto_scan_state(self, is_checked):

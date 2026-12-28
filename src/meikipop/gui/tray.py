@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QSystemTrayIcon, QMenu, QApplication
 from meikipop.config.config import APP_NAME, config, IS_WINDOWS
 from meikipop.gui import window_list
 from meikipop.gui.settings_dialog import SettingsDialog
-from meikipop.gui.ui_theme import menu_stylesheet, display_name
+from meikipop.gui.ui_theme import style_menu, display_name
 from meikipop.ocr.ocr import OcrProcessor
 from meikipop.utils.paths import paths
 
@@ -130,7 +130,7 @@ class TrayIcon(QSystemTrayIcon):
                 self.translate_area_group.addAction(a)
             if IS_WINDOWS:  # its menu is filled each time, with the windows that are open then
                 self.window_menu = QMenu()
-                self.window_menu.setStyleSheet(menu_stylesheet(config.app_theme))
+                style_menu(self.window_menu, config.app_theme)
                 window_area.setMenu(self.window_menu)
                 self.window_menu.aboutToShow.connect(self._list_windows)
             self.translate_area_group.triggered.connect(
@@ -149,7 +149,7 @@ class TrayIcon(QSystemTrayIcon):
 
         self.menu.addAction("Quit").triggered.connect(QApplication.instance().quit)
 
-        self.menu.setStyleSheet(menu_stylesheet(config.app_theme))
+        style_menu(self.menu, config.app_theme)
         self.setContextMenu(self.menu)
         self.setToolTip(APP_NAME)
 
@@ -225,7 +225,9 @@ class TrayIcon(QSystemTrayIcon):
 
     def reapply_settings(self):
         """Updates the tray menu's checkmarks to reflect the current config."""
-        self.menu.setStyleSheet(menu_stylesheet(config.app_theme))
+        for menu in (self.menu, getattr(self, "window_menu", None)):
+            if menu:
+                style_menu(menu, config.app_theme)
         self._refresh_ocr_check()
         self._refresh_scan_mode_check()
 

@@ -41,7 +41,7 @@ class Config:
             'auto_scan_on_mouse_move': True,
             'magpie_compatibility': True,
             'validated_dict_ts': -1,
-            'app_theme': 'System',
+            'app_theme': 'Moji',
             'guide_seen': False,  # the guide opens by itself only once
             'preset': '',  # the last one that was chosen, see gui/presets.py
             'remove_at_next_start': ''  # downloads that were in use when the user removed them
@@ -137,6 +137,8 @@ class Config:
         self.peeking = False  # whether the key that shows the original is held down
         if found and not parser.has_option('Settings', 'guide_seen'):
             self.guide_seen = True  # someone who used Moji before there was a guide
+        if found and not parser.has_option('Settings', 'app_theme'):
+            self.app_theme = 'System'  # what someone who used Moji before the Moji theme has always seen
         if found:
             logger.info(f"Configuration loaded from '{CONFIG_PATH}'.")
         else:

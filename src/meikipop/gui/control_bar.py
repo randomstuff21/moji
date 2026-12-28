@@ -5,19 +5,19 @@ It never takes the keyboard away from a game or video, and it is left out of scr
 read what is behind it. It can be dragged anywhere (see bar_place.py). Hidden, only a small tab stays at the
 nearest edge. Turned off in Settings, nothing does."""
 import logging
-import math
 import sys
 import time
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPen
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
-                             QSlider, QToolTip, QWidget, QWidgetAction)
+                             QSlider, QStyle, QStyleOptionButton, QStylePainter, QToolTip, QWidget, QWidgetAction)
 
 from meikipop.config.config import APP_NAME, config
 from meikipop.gui import bar_place, window_list
 from meikipop.gui.translate_overlay import hide_from_screen_capture, screen_number_at
-from meikipop.gui.ui_theme import menu_stylesheet, resolve_theme
+from meikipop.gui.symbols import draw_symbol
+from meikipop.gui.ui_theme import CARD_RADIUS, CONTROL_RADIUS, FONT, resolve_theme, style_menu
 from meikipop.translate.engines import SOURCE_LANGUAGES, TARGET_LANGUAGES
 from meikipop.utils import open_windows
 from meikipop.utils.followed_window import followed_window
@@ -32,7 +32,6 @@ FADE = 160       # milliseconds until it is fully visible under the mouse
 OUTWARDS = {"top": "up", "bottom": "down", "left": "left", "right": "right"}  # the arrow on the button that hides the bar
 INWARDS = {"top": "down", "bottom": "up", "left": "right", "right": "left"}   # the arrow on the tab
 PAUSED, ON_PAUSED = "#F5B83D", "#2A1E00"  # stands out in every theme
-FONT = '"Segoe UI Variable Text", "Segoe UI", "Noto Sans", sans-serif'
 
 
 def _keep_out_of_sight(widget):
@@ -45,55 +44,6 @@ def _keep_out_of_sight(widget):
 def _mix(color, other, amount):
     a, b = QColor(color), QColor(other)
     return QColor(*(round(x + (y - x) * amount) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
-
-
-def _draw_symbol(painter, kind, center, color):
-    """The icons are drawn instead of loaded, so they are sharp at any size and match every theme."""
-    pen = QPen(QColor(color), 1.5)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    painter.setPen(pen)
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    lines = {"up": [[(-4.5, 2.3), (0, -2.3), (4.5, 2.3)]],
-             "down": [[(-4.5, -2.3), (0, 2.3), (4.5, -2.3)]],
-             "left": [[(2.3, -4.5), (-2.3, 0), (2.3, 4.5)]],
-             "right": [[(-2.3, -4.5), (2.3, 0), (-2.3, 4.5)]],
-             "small down": [[(-3.7, -1.9), (0, 1.9), (3.7, -1.9)]],
-             "arrow": [[(-6, 0), (6, 0)], [(2, -4), (6, 0), (2, 4)]]}
-    path = QPainterPath()
-    if kind == "gear":
-        teeth, points = 8, []
-        for i in range(teeth):
-            for offset, radius in ((-0.30, 5.7), (-0.19, 7.6), (0.19, 7.6), (0.30, 5.7)):
-                angle = 2 * math.pi * (i + offset) / teeth
-                points.append(center + QPointF(math.sin(angle), -math.cos(angle)) * radius)
-        path.moveTo(points[0])
-        for point in points[1:]:
-            path.lineTo(point)
-        path.closeSubpath()
-        path.addEllipse(center, 2.5, 2.5)
-    elif kind == "opacity":  # a circle that is half filled
-        half = QPainterPath(center + QPointF(0, -5.6))
-        half.arcTo(QRectF(center.x() - 5.6, center.y() - 5.6, 11.2, 11.2), 90, 180)
-        half.closeSubpath()
-        painter.fillPath(half, QColor(color))
-        path.addEllipse(center, 5.6, 5.6)
-    elif kind == "pause":
-        for x in (-2.5, 2.5):
-            path.moveTo(center + QPointF(x, -4))
-            path.lineTo(center + QPointF(x, 4))
-    elif kind == "play":
-        path.moveTo(center + QPointF(-3, -4))
-        path.lineTo(center + QPointF(4, 0))
-        path.lineTo(center + QPointF(-3, 4))
-        path.closeSubpath()
-        painter.setBrush(QColor(color))
-    else:
-        for line in lines[kind]:
-            path.moveTo(center + QPointF(*line[0]))
-            for point in line[1:]:
-                path.lineTo(center + QPointF(*point))
-    painter.drawPath(path)
 
 
 class _Symbol(QAbstractButton):
@@ -113,8 +63,8 @@ class _Symbol(QAbstractButton):
         if self.hover and self.underMouse():
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(self.hover))
-            painter.drawRoundedRect(QRectF(self.rect()), 7, 7)
-        _draw_symbol(painter, self.kind, QRectF(self.rect()).center(), self.color)
+            painter.drawRoundedRect(QRectF(self.rect()), CONTROL_RADIUS, CONTROL_RADIUS)
+        draw_symbol(painter, self.kind, QRectF(self.rect()).center(), self.color)
         painter.end()
 
     def enterEvent(self, event):
@@ -137,26 +87,29 @@ class _Language(QPushButton):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        _draw_symbol(painter, "small down", QPointF(self.width() - 12, self.height() / 2 + 0.5), self.arrow_color)
+        draw_symbol(painter, "small down", QPointF(self.width() - 12, self.height() / 2 + 0.5), self.arrow_color)
         painter.end()
 
 
-class _Pause(QPushButton):
-    """Says "Pause" while Moji works, and is a bright "Paused" while it doesn't."""
+class _Picture(QPushButton):
+    """A button that shows a picture instead of its name. The name is there for screen readers and in the tooltip."""
 
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("pause")
+    def __init__(self, name, symbol, style):
+        super().__init__(name)
+        self.symbol, self.symbol_color = symbol, "#888888"
+        self.setObjectName(style)
+        self.setAccessibleName(name)
         self.setCheckable(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.symbol_color = "#888888"
 
     def paintEvent(self, event):
-        super().paintEvent(event)
-        painter = QPainter(self)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = ""
+        painter = QStylePainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        _draw_symbol(painter, "play" if self.isChecked() else "pause", QPointF(15, self.height() / 2),
-                     self.symbol_color)
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
+        draw_symbol(painter, self.symbol, QRectF(self.rect()).center(), self.symbol_color)
         painter.end()
 
 
@@ -218,8 +171,8 @@ class _Bar(_TopWindow):
         self._grabbed = None  # (mouse, window) when the mouse button went down
         self.is_dragged = False
         row = QHBoxLayout(self)
-        row.setContentsMargins(SHADOW + 14, SHADOW, SHADOW + 8, SHADOW)
-        row.setSpacing(10)
+        row.setContentsMargins(SHADOW + 12, SHADOW, SHADOW + 6, SHADOW)
+        row.setSpacing(8)
         row.setSizeConstraint(QHBoxLayout.SizeConstraint.SetFixedSize)  # as wide as its content
         logo = self.logo = QLabel()
         logo.setPixmap(QIcon(paths.get_resource_path("icon.ico")).pixmap(QSize(16, 16), self.devicePixelRatioF()))
@@ -227,15 +180,15 @@ class _Bar(_TopWindow):
         logo.setCursor(Qt.CursorShape.SizeAllCursor)
         logo.setToolTip("Drag to move this bar. Double-click to put it back at the top.")
         row.addWidget(logo)
-        row.addSpacing(4)
+        row.addSpacing(2)
 
         self.lookup, self.translate = self._pair(row, "Lookup", "Translate")
         self.lookup.setToolTip("Point at a Japanese word to see its meaning")
         self.translate.setToolTip("Translate the text on your screen")
-        self.full_screen, self.window_button, self.region = self._pair(row, "Full Screen", "Window", "Region")
+        self.full_screen, self.window_button, self.region = self._pair(row, "Full Screen", "Window", "Region", pictures=("screen", "window", "region"))
         self.window_button.setVisible(sys.platform == "win32")
-        self.full_screen.setToolTip("Read the whole screen")
-        self.region.setToolTip("Draw a box, and Moji reads only what is inside. Click again to draw a new one.")
+        self.full_screen.setToolTip("Full Screen: Moji reads the whole screen")
+        self.region.setToolTip("Region: draw a box, and Moji reads only what is inside. Click again to draw a new one.")
 
         row.addWidget(self._divider())
         self.source = _Language("Source Language")
@@ -249,7 +202,7 @@ class _Bar(_TopWindow):
         row.addLayout(languages)
         row.addWidget(self._divider())
 
-        self.pause = _Pause()
+        self.pause = _Picture("Pause", "pause", "pause")
         self.opacity = _Symbol("opacity", "Make this bar see-through", QSize(28, 28))
         self.settings = _Symbol("gear", "Settings", QSize(28, 28))
         self.hide_button = _Symbol("up", "Hide this bar", QSize(28, 28))
@@ -290,7 +243,7 @@ class _Bar(_TopWindow):
                 return True
         return super().eventFilter(widget, event)
 
-    def _pair(self, row, *names):
+    def _pair(self, row, *names, pictures=()):
         """Choices next to each other, one of them chosen."""
         track = QFrame()
         track.setObjectName("track")
@@ -300,9 +253,10 @@ class _Bar(_TopWindow):
         inside.setSpacing(0)
         group = QButtonGroup(track)
         buttons = []
-        for name in names:
-            button = QPushButton(name)
-            button.setObjectName("choice")
+        for i, name in enumerate(names):
+            button = _Picture(name, pictures[i], "area") if pictures else QPushButton(name)
+            if not pictures:
+                button.setObjectName("choice")
             button.setCheckable(True)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             group.addButton(button)
@@ -326,32 +280,39 @@ class _Bar(_TopWindow):
             chosen, on_chosen = _mix(t["muted"], t["surface"], 0.7).name(), t["text"]
         self.setStyleSheet(f"""
             QWidget {{ font-family: {FONT}; font-size: 13px; }}
-            QFrame#track {{ background: {t['bg'] if t['bg'] != '#000000' else t['field']}; border-radius: 9px; }}
+            QFrame#track {{ background: {t['bg'] if t['bg'] != '#000000' else t['field']}; border-radius: {CONTROL_RADIUS + 1}px; }}
             QFrame#divider {{ background: {t['border']}; }}
             QPushButton#choice {{ color: {t['muted']}; background: transparent; border: none; border-radius: 7px;
                                   padding: 0; min-height: 22px; max-height: 22px; }}
             QPushButton#choice:hover {{ color: {t['text']}; }}
             QPushButton#choice:checked {{ background: {chosen}; color: {on_chosen};
                                           font-weight: 600; }}
-            QPushButton#language {{ color: {t['text']}; background: transparent; border: none; border-radius: 7px;
+            QPushButton#language {{ color: {t['text']}; background: transparent; border: none; border-radius: {CONTROL_RADIUS}px;
                                     padding: 0 22px 0 8px; min-height: 28px; max-height: 28px; }}
             QPushButton#language:hover {{ background: {t['hover']}; }}
             QPushButton#language:disabled {{ color: {dim}; background: transparent; }}
-            QPushButton#pause {{ color: {t['muted']}; background: transparent; border: none; border-radius: 7px;
-                                 padding: 0 0 0 26px; min-height: 28px; max-height: 28px; text-align: left; }}
+            QPushButton#area {{ background: transparent; border: none; border-radius: 7px; padding: 0; font-size: 1px;
+                                min-height: 22px; max-height: 22px; min-width: 34px; max-width: 34px; }}
+            QPushButton#area:hover {{ background: {t['hover']}; }}
+            QPushButton#area:checked {{ background: {chosen}; }}
+            QPushButton#pause {{ background: transparent; border: none; border-radius: {CONTROL_RADIUS}px; padding: 0; font-size: 1px;
+                                 min-height: 28px; max-height: 28px; min-width: 32px; max-width: 32px; }}
             QPushButton#pause:hover {{ background: {t['hover']}; }}
-            QPushButton#pause:checked {{ background: {PAUSED}; color: {ON_PAUSED}; font-weight: 600; }}
+            QPushButton#pause:checked {{ background: {PAUSED}; }}
             QToolTip {{ background: {t['surface']}; color: {t['text']}; border: 1px solid {t['border']};
                         padding: 5px 8px; }}""")
         for symbol in (self.opacity, self.settings, self.hide_button):
             symbol.color, symbol.hover = t["muted"], t["hover"]
-        for button in (self.lookup, self.translate, self.full_screen, self.window_button, self.region):
-            button.setFixedWidth(self._bold_width(button, button.text()) + 26)
-        self.pause.setFixedWidth(self._bold_width(self.pause, "Paused") + 38)
+        for button in (self.lookup, self.translate):
+            button.setFixedWidth(self._bold_width(button, button.text()) + 24)
+        for button in (self.full_screen, self.window_button, self.region):
+            button.symbol_color = on_chosen if button.isChecked() else t["muted"]
         self.pause.symbol_color = t["muted"] if config.is_enabled else ON_PAUSED
+        self.pause.symbol = "pause" if config.is_enabled else "play"
         translating = config.translate_enabled
         for symbol in (self.source, self.target):
             symbol.arrow_color = t["muted"] if translating else dim
+            symbol.update()
         self.arrow.color = t["muted"] if translating else dim
         self.update()
 
@@ -373,10 +334,10 @@ class _Bar(_TopWindow):
         body = self.body()
         for i in range(SHADOW - 2, 0, -1):  # a soft shadow: see-through layers on top of each other
             painter.setBrush(QColor(0, 0, 0, 7))
-            painter.drawRoundedRect(body.adjusted(-i, 2 - i, i, 2 + i), 13 + i, 13 + i)
+            painter.drawRoundedRect(body.adjusted(-i, 2 - i, i, 2 + i), CARD_RADIUS + i, CARD_RADIUS + i)
         painter.setPen(QPen(QColor(self.theme["border"]), 1))
         painter.setBrush(QColor(self.theme["surface"]))
-        painter.drawRoundedRect(body.adjusted(0.5, 0.5, -0.5, -0.5), 13, 13)
+        painter.drawRoundedRect(body.adjusted(0.5, 0.5, -0.5, -0.5), CARD_RADIUS, CARD_RADIUS)
         painter.end()
 
 
@@ -568,7 +529,7 @@ class ControlBar(QObject):
 
     def _new_menu(self):
         menu = self.menu = QMenu(self.bar)
-        menu.setStyleSheet(menu_stylesheet(config.app_theme))
+        style_menu(menu, config.app_theme)
         return menu
 
     def _show_menu(self, menu, button):
@@ -627,8 +588,8 @@ class ControlBar(QObject):
         area = config.translate_area if translating else self.screen_manager.scan_area
         (bar.translate if translating else bar.lookup).setChecked(True)
         {"region": bar.region, "window": bar.window_button}.get(area, bar.full_screen).setChecked(True)
-        bar.window_button.setToolTip((f"Reads only this window: {followed_window.name}\nClick to choose another one." if area == "window" and
-                                      followed_window.name else "Choose one window. Moji reads only that one, also when you move it."))
+        bar.window_button.setToolTip((f"Window: Moji reads only {followed_window.name}\nClick to choose another one." if area == "window" and
+                                      followed_window.name else "Window: choose one, and Moji reads only that one, also when you move it."))
         for button, languages, code, name in (
                 (bar.source, SOURCE_LANGUAGES, config.translate_source_lang, "Language to translate from"),
                 (bar.target, TARGET_LANGUAGES, config.translate_target_lang, "Language to translate into")):
@@ -639,7 +600,8 @@ class ControlBar(QObject):
         bar.translate.setToolTip("Translate the text on your screen" + (f". Hold {key} to see the original." if key else ""))
         bar.pause.setChecked(not config.is_enabled)
         bar.pause.setText("Pause" if config.is_enabled else "Paused")
-        bar.pause.setToolTip("Stop reading the screen for now" if config.is_enabled
+        bar.pause.setAccessibleName(bar.pause.text())
+        bar.pause.setToolTip("Pause: Moji stops reading the screen for now" if config.is_enabled
                              else "Moji is paused. Click to continue.")
         bar.apply_theme()
         self.tab.apply_theme()

@@ -12,8 +12,9 @@ from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication
 from meikipop.config.config import config, IS_MACOS
 from meikipop.dictionary.lookup import DictionaryEntry, KanjiEntry
 from meikipop.gui.magpie_manager import magpie_manager
-from meikipop.gui.entry_render import MAX_SENSES, render_word_entry
+from meikipop.gui.entry_render import MAX_SENSES, _blend, render_word_entry
 from meikipop.gui.translate_overlay import hide_from_screen_capture
+from meikipop.gui.ui_theme import CARD_RADIUS
 from meikipop.utils import open_windows
 
 # macOS-specific imports for focus management
@@ -73,7 +74,7 @@ class Popup(QWidget):
         main_layout.addWidget(self.frame)
 
         self.content_layout = QVBoxLayout(self.frame)
-        self.content_layout.setContentsMargins(10, 10, 10, 10)
+        self.content_layout.setContentsMargins(14, 11, 14, 12)
 
         self.display_label = QLabel()
         self.display_label.setWordWrap(True)
@@ -91,8 +92,8 @@ class Popup(QWidget):
             QFrame {{
                 background-color: rgba({r}, {g}, {b}, {a});
                 color: {config.color_foreground};
-                border-radius: 8px;
-                border: 1px solid #555;
+                border-radius: {CARD_RADIUS}px;
+                border: 1px solid {_blend(config.color_foreground, config.color_background, 0.22)};
             }}
             QLabel {{
                 background-color: transparent;
