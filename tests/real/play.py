@@ -265,7 +265,7 @@ def play(language, moji, seed, folder, parts=PARTS, whole_screen=False, screen_n
             command = [sys.executable, "-X", "utf8", "-m", "meikipop.main"] if moji == "source" else \
                 [sys.executable, "-X", "utf8", str(ROOT / "tests/real/old_moji.py"), moji[4:]] if moji.startswith("old:") else [os.path.abspath(moji)]
             window = json.dumps(followed_window._describe(game.id)[1:], ensure_ascii=False)
-            settings = {"Settings": {"ocr_provider": "Chrome Screen AI (local)", "guide_seen": "true", "app_theme": "Moji", "preset": "Game"},
+            settings = {"Settings": {"ocr_provider": "Chrome Screen AI (local)", "guide_seen": "true", "online_offer_seen": "true", "app_theme": "Moji", "preset": "Game"},
                         "Translate": dict(translate_enabled="true", translate_area=str(screen_number) if whole_screen else "window",
                                           translate_window=window, translate_engine=engine or Offline.NAME,
                                           offline_download="yes", offline_quality=translator, translate_source_lang=SOURCE[language],

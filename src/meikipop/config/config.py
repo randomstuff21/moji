@@ -43,6 +43,7 @@ class Config:
             'validated_dict_ts': -1,
             'app_theme': 'Moji',
             'guide_seen': False,  # the guide opens by itself only once
+            'online_offer_seen': False,  # so does the question whether Microsoft should translate the game
             'preset': '',  # the last one that was chosen, see gui/presets.py
             'remove_at_next_start': ''  # downloads that were in use when the user removed them
         },

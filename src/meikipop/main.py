@@ -58,6 +58,9 @@ class SharedState:
 
 
 def run_gui():
+    # Python's threads take turns, and one that waits for its turn is a page that comes up later: up to 24 of them talk to
+    # the offline translator while the screen is being followed
+    sys.setswitchinterval(float(__import__("os").environ.get("MOJI_SWITCH", "0.0005")))
     setup_logging()
     if config.remove_at_next_start:
         remove_pending(moji_files())  # before anything uses them

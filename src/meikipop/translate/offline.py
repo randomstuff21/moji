@@ -13,6 +13,7 @@ Moji closes, and after a few idle minutes to give the graphics memory back.
 import atexit
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import re
@@ -26,7 +27,7 @@ import threading
 import time
 import zipfile
 from collections import deque
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import requests
@@ -87,8 +88,11 @@ BALANCED_MEMORY = 9.5 * 1024 ** 3   # graphics memory that fits Balanced, the de
 SPARE_SPACE = 1024 ** 3  # must stay free on the disk after the download
 PARALLEL = 24           # text blocks translated at the same time. They share the same memory, so this costs nothing extra
 ROOM = 8192             # tokens (parts of words) that all of them have together, with their contexts and answers
-FIRST_LABELS = 3        # of a menu, which get a head start next to a demanding game
-HEAD_START = 0.25       # seconds at most: the others start as soon as one of the first is done
+SPLIT_FROM = 36         # characters: with the quick model, a longer text is translated sentence by sentence
+SHORTEST_PART = 8       # characters
+PAGE = 4                # texts at once. From here on, the quick model gets less context, see brief
+EXPLAINS_ITSELF = 14    # characters
+BRIEF_CONTEXT = 60      # characters
 HELD_UP = 0.4           # seconds for the tiny task in wake(). Longer than this: a game needs the graphics card too
 WARM_UP = ("設定", "装備を強化する", "夜になると森に霧が出ます", "はい")
 START_TIMEOUT = 120     # seconds for the model to load
@@ -111,7 +115,7 @@ GEMMA_SYSTEM = ("You translate text from a screen (a video game's menus and dial
                 "use the usual {target} words for that in games and apps.")
 PROMPTS_VERSION = 3     # raise it when the prompts change, so translations that were saved with the old ones aren't used anymore
 # If one of these is in an answer, the model repeated its instructions instead of translating
-INSTRUCTIONS = ("[Background Information]", "[Source Text]", "Other text on the same screen:",
+INSTRUCTIONS = ("[Background Information]", "[Source Text]", "Other text on the same screen:", "The sentence before this one:",
                 "Previous lines and their translations:", "Please translate the following text")
 MAX_CONTEXT = 600       # characters, so a screen full of text can't slow translations down
 
@@ -141,12 +145,43 @@ def describe_context(text, recent=(), nearby=()) -> str:
     return "\n\n".join(parts)
 
 
+def brief(text, context) -> str:
+    """Less context, for a page full of texts. Reading it takes the quick model almost as long as translating, and every text has
+    its own. A sentence says enough by itself. A label is clearer next to a few others, and their first words are enough."""
+    if len(text) > EXPLAINS_ITSELF:
+        return ""
+    lines, left = [], BRIEF_CONTEXT
+    for line in context.splitlines():
+        line = line if line.endswith(":") else line[:EXPLAINS_ITSELF]
+        left -= 0 if line.endswith(":") else len(line)
+        if left < 0:
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def repeats_context(text, answer) -> bool:
     """Whether the model translated the other texts on the screen too: ワー became a list of six menu items."""
     if "\n" in text.strip() or len(text) > 60:
         return False
     lines = [line for line in answer.splitlines() if line.strip()]
     return len(lines) > 1 + text.count("。") or len(answer) > 40 + 12 * len(text)
+
+
+def sentences(text) -> list:
+    """A long text in parts that can be translated at the same time. Next to a game every word has to wait for the graphics
+    card, so one long text would hold up a whole page. Short ones, and what stands in quotes, stay together."""
+    if len(text) < SPLIT_FROM:
+        return [text]
+    parts = [""]
+    for part in re.findall(r".+?(?:[。！？!?；;]+[」』”’\x22\x27)）】]*|\.(?=\s)|$)", text, re.DOTALL):
+        before = parts[-1]
+        inside = sum(before.count(c) for c in "「『“（(【") > sum(before.count(c) for c in "」』”）)】")
+        if before and (inside or len(before) < SHORTEST_PART or len(part) < SHORTEST_PART):
+            parts[-1] += part
+        else:
+            parts.append(part)
+    return [p.strip() for p in parts if p.strip()] or [text]
 
 
 def recommended() -> str:
@@ -220,6 +255,17 @@ class _Cancelled(Exception):
     pass
 
 
+class _Dropped(Exception):
+    pass
+
+
+@dataclass
+class _Job:
+    text: str
+    asked: float
+    dropped: bool = False
+
+
 class OfflineTranslator:
     """Installs, starts, uses and stops the local translation engine."""
 
@@ -243,6 +289,7 @@ class OfflineTranslator:
         self.held_up = False  # whether a game keeps the graphics card busy
         self._cancel = threading.Event()  # stops a download or start that is under way
         self._blocked = False    # True while the files are being removed
+        self._jobs, self._doing = [], threading.local()  # the texts that are being translated, and which one a thread works on
         self._http = requests.Session()
         self._http.trust_env = False  # never send local traffic through a system proxy
         self._http.mount("http://", HTTPAdapter(pool_maxsize=64))  # keeps a connection for every text of a full screen
@@ -614,56 +661,124 @@ class OfflineTranslator:
 
     def _translate_one(self, url, text, target_name, context=""):
         answer = self._ask(url, text, target_name, context)
+        if answer is None:  # it went on and on: with a very short text, the model sometimes translates its neighbors too
+            return self._translate_one(url, text, target_name)
         if context and (any(i in answer for i in INSTRUCTIONS) or repeats_context(text, answer)):  # happens with very short text, like a menu label
             answer = self._ask(url, text, target_name)
         return "" if repeats_context(text, answer) else answer
 
     def _ask(self, url, text, target_name, context=""):
-        began = time.perf_counter()
-        r = self._http.post(url + "/v1/chat/completions", timeout=90, json={
-            "temperature": 0, "max_tokens": min(1024, 64 + 4 * len(text)),
+        """None if a short text got such a long answer that it can't be right."""
+        began, job = time.perf_counter(), getattr(self._doing, "job", None)
+        is_label = bool(context) and self._loaded == "lightweight" and len(text) <= EXPLAINS_ITSELF
+        r = self._http.post(url + "/v1/chat/completions", timeout=90, **({"stream": True} if job else {}), json={
+            **({"stream": True} if job else {}), "temperature": 0, "max_tokens": 6 + 3 * len(text) if is_label else min(1024, 64 + 4 * len(text)),
             **build_request(MODELS[self._loaded or "original"].prompts, text, target_name, context)})
         r.raise_for_status()
+        if job is None:
+            choice = r.json()["choices"][0]
+            answer, ended = choice["message"]["content"], choice.get("finish_reason")
+        else:
+            answer, ended = self._listen(r, job)
+        if is_label and ended == "length":
+            return None
         if len(text) <= 20:
             self._short_ones.append(time.perf_counter() - began)
         # Models sometimes repeat the markers around the text, mostly when it's a single letter
-        answer = re.sub(r"</?text>|^\s*\[Source Text\]", "", r.json()["choices"][0]["message"]["content"] or "").strip()
+        answer = re.sub(r"</?text>|^\s*\[Source Text\]", "", answer or "").strip()
         if target_name == "English":  # the Gemma models often stop in the middle of this word, whatever it is translated from: 卸下, 해제, 装備解除
             answer = re.sub(r"^Une\b", "Unequip", answer)
         return answer
 
+    @staticmethod
+    def _listen(response, job):
+        """The answer, word by word, so that it can be stopped in between."""
+        words, ended = [], None
+        with response:
+            for line in response.iter_lines():
+                if job.dropped:
+                    raise _Dropped()  # closing the connection tells the engine to stop working on it
+                if line.startswith(b"data: {"):
+                    choice = json.loads(line[6:])["choices"][0]
+                    words.append(choice["delta"].get("content") or "")
+                    ended = choice.get("finish_reason") or ended
+        return "".join(words), ended
+
+    def drop(self, keep, before):
+        """Stop working on texts that were asked for before that time (perf_counter), except these: their page is gone, and the
+        next one shouldn't have to wait for them."""
+        with self._lock:
+            for job in self._jobs:
+                job.dropped |= job.asked < before and job.text not in keep
+
     def translate_many(self, texts, target_name, contexts=None, on_ready=None):
         """One request per text block, so blocks can never get mixed up. `contexts` has one text per block
-        that helps to understand it (see describe_context) and isn't translated itself. `on_ready` is told about each one that is done."""
-        def one(text, context):
-            with self._space(text, context):
-                answer = self._translate_one(url, text, target_name, context)
-            if on_ready:
-                on_ready(text, answer)
-            return answer
-
+        that helps to understand it (see describe_context) and isn't translated itself. `on_ready` is told about each one that is done.
+        A text that was dropped meanwhile gets None."""
         contexts = contexts or [""] * len(texts)
+        quick = self.usable_level() == "lightweight"
+        if quick and len(texts) >= PAGE:
+            contexts = [brief(t, c) for t, c in zip(texts, contexts)]
+        if quick and any(len(sentences(t)) > 1 for t in texts):
+            return self._by_sentence(texts, target_name, contexts, on_ready)
+        return self._translate_parts(texts, target_name, contexts, on_ready)
+
+    def _by_sentence(self, texts, target_name, contexts, on_ready):
+        cut = [sentences(t) for t in texts]
+        parts = [(i, n) for i, c in enumerate(cut) for n in range(len(c))]
+        answers, left, lock = {}, [len(c) for c in cut], threading.Lock()
+
+        def whole(i):
+            found = [answers.get((i, n), "") for n in range(len(cut[i]))]
+            return None if None in found else " ".join(found) if all(found) else ""  # rather the original than half of it
+
+        def ready(key, answer):
+            with lock:
+                answers[key] = answer
+                left[key[0]] -= 1
+                done = not left[key[0]]
+            if done and on_ready and whole(key[0]) is not None:
+                on_ready(texts[key[0]], whole(key[0]))
+        # Each one is told what was said right before it
+        around = ["The sentence before this one:\n" + cut[i][n - 1] if n else contexts[i] for i, n in parts]
+        self._translate_parts([cut[i][n] for i, n in parts], target_name, around, None, lambda at, answer: ready(parts[at], answer),
+                              [texts[i] for i, n in parts])
+        return [whole(i) for i in range(len(texts))]
+
+    def _translate_parts(self, texts, target_name, contexts, on_ready=None, on_part=None, parts_of=None):
+        jobs = [_Job(t, time.perf_counter()) for t in parts_of or texts]
+        can_stop = len(texts) >= PAGE  # a page that was only seen for a moment. One or two lines are done soon anyway
         with self._lock:
             if not self._running():
                 raise RuntimeError("the offline translator isn't running")
             url = self._url
             self._busy += 1
+            self._jobs += jobs
+
+        def one(text, context, at):
+            self._doing.job = jobs[at] if can_stop else None
+            try:
+                with self._space(text, context):
+                    answer = None if jobs[at].dropped else self._translate_one(url, text, target_name, context)
+            except _Dropped:
+                answer = None
+            finally:
+                self._doing.job = None
+            if on_ready and answer is not None:
+                on_ready(text, answer)
+            if on_part:
+                on_part(at, answer)
+            return answer
         try:
             with ThreadPoolExecutor(min(PARALLEL, max(1, len(texts)))) as pool:
-                if len(texts) <= 2 * FIRST_LABELS:
-                    return list(pool.map(one, texts, contexts))
-                # A menu. The shortest labels go first, so something is there soon. Then the longest, which take the most time
-                order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
-                order = order[:FIRST_LABELS] + order[FIRST_LABELS:][::-1]
-                answers = {}
-                for n, i in enumerate(order):
-                    if n == FIRST_LABELS:
-                        wait(answers.values(), HEAD_START, FIRST_COMPLETED)
-                    answers[i] = pool.submit(one, texts[i], contexts[i])
+                # The longest first: they take the most time, and a page comes up when all of it is ready
+                order = sorted(range(len(texts)), key=lambda i: -len(texts[i]))
+                answers = {i: pool.submit(one, texts[i], contexts[i], i) for i in order}
                 return [answers[i].result() for i in range(len(texts))]
         finally:
             with self._lock:
                 self._busy -= 1
+                self._jobs = [j for j in self._jobs if all(j is not k for k in jobs)]
                 self._last_used = self._worked = self._translated_at = time.time()
 
 

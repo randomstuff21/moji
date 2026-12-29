@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QWidget, QLabel, QVBoxLayout, QApplication
 from meikipop.config.config import config
 from meikipop.gui import blend, dialogs
 from meikipop.gui.ui_theme import CARD_RADIUS
-from meikipop.translate.engines import Offline
+from meikipop.translate.engines import MicrosoftFree, Offline
 from meikipop.translate.offline import MODELS, offline_translator
 from meikipop.utils.downloads import InUse, moji_files, readable_size
 from meikipop.utils import window_order
@@ -494,6 +494,7 @@ class TranslateController(QObject):
         worker.signals.result.connect(self._on_result)
         worker.signals.notice.connect(lambda text: self.mode_label.flash(text, 10000))
         worker.signals.slow.connect(self.offer_lighter)
+        worker.signals.page_was_slow.connect(self.offer_online)
         self.toggle_requested.connect(self.toggle)
         self.region_requested.connect(self.select_region)
         self.cycle_requested.connect(self.cycle_mode)
@@ -785,6 +786,29 @@ class TranslateController(QObject):
             self._asking = False
         if agreed:
             self.download_offline("lightweight")  # also saves the choice, and downloads only what is missing
+            self._after_change()
+
+    def offer_online(self):
+        """Next to a game, a new page takes a second or two on this PC, and a quarter of one at Microsoft. It is offered once."""
+        if self._asking or not config.translate_enabled or config.preset != "Game" or config.online_offer_seen or \
+                self.worker.effective_engine() != Offline.NAME:
+            return
+        config.online_offer_seen = True
+        config.save()
+        self._asking = True
+        try:
+            agreed = dialogs.ask(
+                "Translate your game faster?",
+                "Your game needs the graphics card too, so a new page takes a moment to translate.\n\n"
+                "Microsoft Translator does it online, usually in less than half a second. It's free and needs no account. "
+                "The text of your game is then sent to Microsoft, but no pictures. Now it all stays on this PC.\n\n"
+                "You can change this at any time in Settings > Translate.",
+                "Use Microsoft", "Stay Offline", take_focus=False)
+        finally:
+            self._asking = False
+        if agreed:
+            config.translate_engine = MicrosoftFree.NAME
+            config.save()
             self._after_change()
 
     def download_offline(self, level=None):

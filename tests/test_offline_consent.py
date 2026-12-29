@@ -189,6 +189,24 @@ class TestQuestion(ConsentCase):
         self.controller.offer_lighter()  # there is nothing lighter
         self.question.assert_not_called()
 
+    def test_microsoft_is_offered_once_for_a_game_and_never_taken_by_itself(self):
+        self.install(LIGHTWEIGHT)
+        config.offline_quality, config.translate_enabled, config.translate_engine = "lightweight", True, Offline.NAME
+        for preset, seen in (("Manga", False), ("Game", True)):
+            config.preset, config.online_offer_seen = preset, seen
+            self.controller.offer_online()
+        self.question.assert_not_called()
+        config.online_offer_seen = False
+        self.controller.offer_online()
+        self.assertIn("sent to Microsoft", self.question.call_args.args[1])
+        self.assertFalse(self.question.call_args.kwargs["take_focus"])  # a key of the game must not answer it
+        self.assertEqual(config.translate_engine, Offline.NAME)
+        self.controller.offer_online()
+        self.question.assert_called_once()
+        config.online_offer_seen, self.question.return_value = False, True
+        self.controller.offer_online()
+        self.assertEqual(config.translate_engine, MicrosoftFree.NAME)
+
     def test_not_now_keeps_the_model_that_is_here(self):
         self.install(ORIGINAL)
         config.offline_quality = "balanced"

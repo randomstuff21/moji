@@ -110,8 +110,9 @@ FADES_FOR = 0.4            # seconds that a closing window may take to fade out
 HOLD = 20                  # seconds to wait for the next translation before the old one is hidden anyway
 UNSURE_HOLD = 1.0          # the same if it isn't even known what the next text says
 TOGETHER = 3               # this many texts that go within PAGE_TURNS_IN seconds: that is another page, and not the next line
-TOGETHER_FOR = 0.8         # seconds that the translations of a new page wait for each other, so that they come up in one step
-STRAGGLERS = 0.4           # after that, the ones that took longer come up in groups, this many seconds apart
+SLOW_PAGE = 1.0            # seconds to translate a page. Longer ones are why Moji offers an online translator, see offer_online
+TOGETHER_FOR = 0.9         # seconds that the translations of a new page wait for each other, so that they come up in one step
+STRAGGLERS = 0.7           # after that, the ones that took longer come up in groups, this many seconds apart
 KNOWN_PAGES = 60           # pages whose texts are kept, so that all of a page can come back without reading it
 PAGE_TURNS_IN = 0.4        # a menu may fade or slide away, so its texts don't all go in the same picture
 OFFLINE_AT_ONCE = PARALLEL  # texts given to the offline translator together, as many as it works on at the same time
@@ -276,6 +277,7 @@ class TranslateSignals(QObject):
     result = pyqtSignal(dict, list)
     error = pyqtSignal(str)
     slow = pyqtSignal()       # a game or another program slows the offline translator down
+    page_was_slow = pyqtSignal()  # some pages took long to translate on this PC
     notice = pyqtSignal(str)  # something the user should know, shown for a moment
 
 
@@ -360,8 +362,15 @@ def _same_text(a: str, b: str, ignore_numbers: bool = False) -> bool:
     allowed = max(1, int(MAX_JITTER * max(len(a), len(b))))
     if min(len(a), len(b)) < 3 or abs(len(a) - len(b)) > allowed or len(set(a) - set(b)) > allowed:
         return False  # a menu has a thousand pairs of texts, so most of them must be told apart quickly
+    x, y = _without_latin(a), _without_latin(b)
+    if len(x) == len(y) and 1 < len(x) < len(a) and sum(p != q for p, q in zip(x, y)) > max(1, len(x) // 3):
+        return False  # "SuperTuxKart 帮助" and "SuperTuxKart 选项": the name of the game says nothing
     ops = difflib.SequenceMatcher(None, a, b).get_opcodes()
     return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal") <= allowed
+
+
+def _without_latin(text: str) -> str:
+    return re.sub(r"[\W\da-zA-Z_]+", "", text)
 
 
 def _only_letters(text: str) -> str:
@@ -481,7 +490,7 @@ class TranslateWorker(threading.Thread):
         self.remembered = OrderedDict()  # (text, place) -> what was shown there earlier
         self.remembered_bytes = {}  # the same keys -> how much memory each takes
         self.engine_kept_at = 0.0
-        self.told_slow = False
+        self.told_slow, self.slow_pages = False, 0
         self.engine_known = None, 0.0, ""
         self.recall_from = 0     # whose turn it is when there was no time for all of them
         self.text_at = 0.0       # when text was last found
@@ -957,7 +966,7 @@ class TranslateWorker(threading.Thread):
         if len(alike) >= RECALL_TOGETHER:
             found += alike
         if found:
-            say("recalled", len(found))
+            say("recalled", len(found), [(b.original[:14], b.translated[:14], b not in alike) for b in found])
             there = [r for b in found for r in b.lines]
             taken = {b.uid for b in self.blocks if b.uid in going and
                      (_covered_by(b.lines, there) > 0.3 or any(_covered_by(f.lines, b.lines) > 0.6 for f in found))}  # or a shorter one came
@@ -1215,6 +1224,10 @@ class TranslateWorker(threading.Thread):
     def _bring_back(self, frame, calm, now, before):
         """Text only counts as found once it stands still: it must be in the same place in two screenshots."""
         def is_at(b, shift):
+            if b.hidden_since <= self.turned_at:
+                # Another page came up since then. Its label may only end with the same characters: 分辨率 and 渲染分辨率
+                if shift != (0, 0) or not b.watched.is_exactly(frame.pixels, b.nearby[1], b.nearby[0]):
+                    return False
             return b.watched.is_at(frame.pixels, *shift) and b.watched.is_at(before.pixels, *shift) and \
                 not self._is_cut_off(b, frame, shift) and not self._is_cut_off(b, frame)
         waiting, found, searches = [], [], 0
@@ -1343,7 +1356,7 @@ class TranslateWorker(threading.Thread):
                 new = sum(not b.settled and now - b.first_seen < 3 for b in self.blocks)
                 # A whole menu came up in one step, so nobody is typing it
                 at_once = local and self.read_frame is not None and new and \
-                    now - self.read_frame.taken_at >= (SETTLE if new < 8 else SETTLE_MENU)
+                    now - self.read_frame.taken_at >= (SETTLE if new < TOGETHER else SETTLE_MENU)
             elif local and self.read_frame is not None and self.appeared_at > self.read_frame.taken_at:
                 # Something came up on a moving picture: don't wait for the usual time. Less eager in a film with many cuts
                 at_once = now - self.last_read_end >= (
@@ -1413,7 +1426,7 @@ class TranslateWorker(threading.Thread):
 
     def _unsettled(self, now):
         """Text on a moving background can only be confirmed by reading it a second time."""
-        return any(not b.translated and not b.failed and not b.settled and now - b.read_at > SETTLE
+        return any(not b.translated and not b.failed and not b.settled and now - b.read_at > (SETTLE_MENU if b.first_seen >= self.turned_at > 0 else SETTLE)
                    for b in self.blocks)
 
     def _picture(self, frame):
@@ -1570,11 +1583,15 @@ class TranslateWorker(threading.Thread):
     def _ask_ahead(self, paragraphs, frame):
         """Next to a game, the translator needs most of the time. So it starts while the colors of new texts are still
         being worked out. Whether the texts were read right is found out later, before anything is shown."""
-        if self.subtitles or self.pools is None or self.ahead or self.effective_engine() != Offline.NAME or \
-                self.banner or time.perf_counter() < self.blocked_until:
-            return
         read = [(_clean(p.full_text), p.box.center_x - p.box.width / 2, p.box.center_y - p.box.height / 2, p.box.width, p.box.height)
                 for p in paragraphs]
+        texts, asked = {r[0] for r in read}, [t for request in [self.ahead, *self.translating] for t in request]
+        if len(asked) >= TOGETHER and sum(t in texts for t in asked) < 0.3 * len(asked) and self.effective_engine() == Offline.NAME:
+            offline_translator.drop(texts, time.perf_counter())  # that page is gone, and this one should not have to wait for it
+            self.ahead = []
+        if self.subtitles or self.pools is None or self.ahead or self.effective_engine() not in (Offline.NAME, MicrosoftFree.NAME) or \
+                self.banner or time.perf_counter() < self.blocked_until:
+            return
         before = [t for t, _ in self.last_seen]  # what is being typed waits until it is complete
 
         def is_new(text):
@@ -2110,7 +2127,8 @@ class TranslateWorker(threading.Thread):
     def _is_settled(self, b):
         if self.subtitles:
             return self._is_line_ready(b)
-        if not b.settled and self.frame.taken_at - b.read_at >= SETTLE:
+        came_together = b.first_seen >= self.turned_at > 0  # with a whole page, so nobody is typing it
+        if not b.settled and self.frame.taken_at - b.read_at >= (SETTLE_MENU if came_together else SETTLE):
             b.settled = is_certain(b.paragraph) and not self._changed_nearby(b)  # otherwise it has to be read the same way twice, see _merge
         return b.settled
 
@@ -2159,7 +2177,7 @@ class TranslateWorker(threading.Thread):
             by_id = {b.uid: b for b in self.blocks}
             waiting += [b for b in self.blocks if not (b.translated or b.early or b.failed or b.settled or b.outgoing or self._must_wait(b))
                         and all(by_id[uid].translated for uid in b.replaces if uid in by_id)]
-        if several:
+        if several or self.ahead:
             waiting = [b for b in waiting if not self._is_asked(b)]
         if not waiting:
             return
@@ -2185,10 +2203,14 @@ class TranslateWorker(threading.Thread):
         if self.pools and self.effective_engine() != Offline.NAME:
             time.sleep(max(0.0, MIN_REQUEST_GAP - (time.perf_counter() - self.last_request_time)))
         self.on_ready = lambda text, translated: ready({text: translated})
-        ready(dict(zip(texts, self._translate(texts))))
+        ready({t: a for t, a in zip(texts, self._translate(texts)) if a is not None})  # None: its page is gone
         if self.effective_engine() == Offline.NAME and not self.told_slow and offline_translator.is_slow():
             self.told_slow = True  # once until Moji is started again
             self.signals.slow.emit()
+        elif self.effective_engine() == Offline.NAME and len(texts) >= TOGETHER and time.perf_counter() - began > SLOW_PAGE:
+            self.slow_pages += 1
+            if self.slow_pages == 3:  # the first ones may only be slow because the game is still loading
+                self.signals.page_was_slow.emit()
         return texts
 
     @timed
@@ -2372,10 +2394,13 @@ class TranslateWorker(threading.Thread):
                 self.signals.error.emit(str(e))
                 self.blocked_until = time.perf_counter() + 10
                 return [f"⚠ {e}"] + [""] * (len(texts) - 1)
-            found = {k: r for t, r in zip(missing, results) for k in keys if k[3] == t}
+            dropped = {t for t, r in zip(missing, results) if r is None}
+            found = {k: r for t, r in zip(missing, results) for k in keys if k[3] == t and r is not None}
             self.cache.update(found)
             self.not_saved.difference_update(found)
             remembered_translations.add(found)
             while len(self.cache) > CACHE_SIZE:
                 self.cache.popitem(last=False)
+            if dropped:
+                return [None if t in dropped else self.cache.get(k, "") for k, t in zip(keys, texts)]
         return [self.cache.get(k, "") for k in keys]
