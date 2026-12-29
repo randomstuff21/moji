@@ -260,7 +260,10 @@ def _reach(x, picture, others=()):
             continue
         a, b = (o[2], r[0]) if o[2] <= r[0] + 4 else (r[2], o[0]) if o[0] >= r[2] - 4 else (0, 0)
         if b - a > 4:
-            marks = _strokes(picture[top:bottom, a:b]).any(axis=0)
+            marks = np.zeros(b - a, bool)
+            for begin, end in ((min(o[0], a), b), (a, max(r[2], b))) if o[2] <= r[0] + 4 else ((min(r[0], a), b), (a, max(o[2], b))):
+                # Beside each of the two texts: by themselves, letters that stick out of their cover look like a cover
+                marks |= _strokes(picture[top:bottom, begin:end])[:, a - begin:b - begin].any(axis=0)
             edges = np.flatnonzero(np.diff(np.concatenate(([1], marks.astype(int), [1]))))
             gaps = max(zip(edges[::2], edges[1::2]), key=lambda g: g[1] - g[0], default=(b - a, b - a))
             row[a + gaps[0]:a + gaps[1]] = False

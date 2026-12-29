@@ -855,6 +855,11 @@ class TranslateWorker(threading.Thread):
             self._remember_page()
             self.page += 1
             self.turned_at = now
+            if (self.ahead or self.translating) and self.effective_engine() == Offline.NAME:  # the next page needs the graphics card
+                still_here = {b.original for b in self.blocks if states[b.uid] != watch.GONE}
+                offline_translator.drop(still_here, time.perf_counter())
+                if not still_here.intersection(self.ahead):
+                    self.ahead = []
         if changed:
             say("changed", len(changed), "of", len(self.blocks), "turned" if turned else "", collections.Counter(states.values()))
         moving = turned or bool(changed) and self._has_moved(changed, frame) or self._has_scrolled(changed + outgoing, frame, before, now)
@@ -1653,11 +1658,13 @@ class TranslateWorker(threading.Thread):
         if self.subtitles or self.pools is None or self.ahead or self.effective_engine() not in (Offline.NAME, MicrosoftFree.NAME) or \
                 self.banner or time.perf_counter() < self.blocked_until:
             return
-        before = [t for t, _ in self.last_seen]  # what is being typed waits until it is complete
+        # What is being typed waits until it is complete, but on another page nothing goes on from the page before
+        turned = self.merged_at < self.turned_at <= frame.taken_at
+        before, shown = ([], ()) if turned else ([t for t, _ in self.last_seen], frame.texts)
 
         def is_new(text):
             return _has_source_text(text, config.translate_source_lang) and not self._known_translation(self._key(text)) and \
-                not any(_same_text(text, t, ignore_numbers=True) for t in frame.texts) and \
+                not any(_same_text(text, t, ignore_numbers=True) for t in shown) and \
                 not any(text.startswith(t) or t.startswith(text) for t in before)
         new = [r for r in read if is_new(r[0])]
         texts = list(dict.fromkeys(r[0] for r in new))[:OFFLINE_AT_ONCE]

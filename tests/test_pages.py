@@ -151,6 +151,42 @@ class TestLeft(FollowCase):
         self.assertFalse(self.left(list(NEW)))
 
 
+class TestNextPage(FollowCase):
+    """The translator is only asked for what is on the screen now, and for all of it at once."""
+
+    def setUp(self):
+        super().setUp()
+        self.screen.texts = list(OLD)
+        self.start()
+        self.sent = []
+        for thing, name, value in ((self.worker, "_start", lambda pool, work, texts, generation: self.sent.append(list(texts))),
+                                   (self.worker, "effective_engine", lambda: worker_module.Offline.NAME)):
+            patch = mock.patch.object(thing, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def read(self, texts, turned_at):
+        self.worker.pools = None, None
+        self.worker.frame.taken_at = self.worker.merged_at + 1
+        self.worker.turned_at = self.worker.merged_at + turned_at
+        paragraphs = [N(full_text=t, box=N(center_x=0.5, center_y=0.1 * i, width=0.2, height=0.05)) for i, t in enumerate(texts)]
+        self.worker._ask_ahead(paragraphs, self.worker.frame)
+        return self.sent[-1] if self.sent else []
+
+    def test_a_text_that_goes_on_like_an_old_one_waits_only_while_it_may_be_typed(self):
+        longer = OLD[0][0] + "には"
+        self.assertEqual(self.read([longer], -1), [])
+        self.assertEqual(self.read([longer], 0.5), [longer])
+
+    def test_requests_of_the_old_page_end_when_it_turns(self):
+        self.worker.ahead = [t for t, _, _ in OLD]
+        with mock.patch.object(worker_module.offline_translator, "drop") as drop:
+            self.screen.texts = [(t, x + 200, y) for t, x, y in NEW]
+            self.look()
+        self.assertEqual(drop.call_args_list[0].args[0], set())
+        self.assertNotIn(OLD[0][0], self.worker.ahead)
+
+
 class TestTogether(unittest.TestCase):
     """The page's translations are ready one after the other."""
 
