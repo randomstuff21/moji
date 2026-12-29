@@ -506,7 +506,7 @@ def _on_windows(folder, about, note):
     events = [w for w in about["windows"] if w["name"] in looks]
     fronts = [t for t, n in about["steps"] if n == "the game comes to the front"]
     bad = checked = 0
-    before = None
+    before, noted = None, {}
     for t, picture in pictures(load(folder / "screen.pkl")):
         fresh, before = picture is not before, picture
         states = {}
@@ -536,9 +536,12 @@ def _on_windows(folder, about, note):
                     differs = (np.abs(part[4:-14, 12:-12].astype(np.int16) - own[4:-14, 12:-12]).max(axis=2) > 48)
                     least = differs if least is None or differs.sum() < least.sum() else least
             checked += 1
-            if least is not None and least.sum() > 40:
+            if least is None or least.sum() <= 40:
+                noted.pop(name, None)
+            else:
                 bad += 1
-                if fresh:
+                if fresh or name not in noted:  # also one that came while nobody looked, and just stayed there
+                    noted[name] = True
                     note("on another window", t, name, f"{int(least.sum())} pixels")
     return bad, checked
 

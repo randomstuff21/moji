@@ -35,7 +35,9 @@ def pack(picture, last, alpha):
 def _shrink(picture, alpha):
     if alpha:  # exactly as it is: most of it is empty
         return cv2.imencode(".png", picture, [cv2.IMWRITE_PNG_COMPRESSION, 1])[1]
-    return cv2.imencode(".jpg", picture[..., :3], [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
+    # With all colors: usually only every second pixel keeps its own, and the colored edges of small letters would look like a change
+    return cv2.imencode(".jpg", picture[..., :3], [cv2.IMWRITE_JPEG_QUALITY, 95,
+                                                   cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444])[1]
 
 
 def pictures(frames):

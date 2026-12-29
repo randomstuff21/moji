@@ -8,9 +8,15 @@ from unittest import mock
 
 import numpy as np
 
+from PyQt6.QtWidgets import QApplication
+
+from meikipop.config.config import config
+from meikipop.gui.translate_overlay import TranslateController
 from meikipop.translate import offline, watch, worker as worker_module
 from meikipop.utils import window_order
 from tests.test_overlay_follows import SIZE, FollowCase, letter, noise
+
+app = QApplication.instance() or QApplication([])
 
 OLD = [("設定を変更する", 100, 100), ("装備を強化する", 100, 200), ("地図を広げてみ", 100, 300)]
 NEW = [("冒険を続けよう", 300, 120), ("音量を調整する", 300, 220), ("言語を選択せよ", 300, 320)]
@@ -293,6 +299,39 @@ class TestOrder(unittest.TestCase):
         windows = PretendWindows(1, 3)
         with mock.patch.object(window_order, "_load", lambda: windows):
             self.assertFalse(window_order.put_directly_above(self.OWN, self.GAME))
+
+
+class TestBackInPlace(unittest.TestCase):
+    """Windows was busy, so the translations could not be put right above the game. They hide, but only until it works."""
+
+    def setUp(self):
+        self.controller = TranslateController(mock.Mock())
+        self.addCleanup(self.controller.inplace.deleteLater)
+        self.overlay = self.controller.inplace
+        self.overlay.host, self.overlay.host_frame, self.overlay.parked = 2, (0, 0, 800, 600), False
+        self.works = True
+        for thing, name, value in ((self.overlay, "_is_real", lambda: True), (self.overlay, "isVisible", lambda: True),
+                                   (window_order, "cloak", lambda *_: None), (window_order, "frame_of", lambda window: self.overlay.host_frame),
+                                   (window_order, "put_directly_above", lambda *_: self.works), (config, "translate_area", "0")):
+            patch = mock.patch.object(thing, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_they_come_back_at_the_next_check(self):
+        self.works = False
+        self.controller._check_order()
+        self.assertTrue(self.overlay.parked)
+        self.controller._check_order()
+        self.assertTrue(self.overlay.parked)
+        self.works = True
+        self.controller._check_order()
+        self.assertFalse(self.overlay.parked)
+
+    def test_not_while_the_window_is_still_moved(self):
+        self.overlay.parked = True
+        self.controller._put_down.start()
+        self.controller._check_order()
+        self.assertTrue(self.overlay.parked)
 
 
 if __name__ == "__main__":

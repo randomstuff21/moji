@@ -628,9 +628,11 @@ class TranslateController(QObject):
         for overlay in self._overlays():
             if overlay.isVisible() and not overlay.parked:
                 overlay.put_in_order()
+        if not self._put_down.isActive():  # Windows may have been too busy with its windows to put it in its place
+            self._windows_stand_still()
 
     def _windows_stand_still(self):
-        """The translations of a window that was moved come back, in the new place."""
+        """The translations of a window that was moved, or that could not be put in their place, come back."""
         for overlay in self._overlays():
             if not overlay.isVisible() or not overlay.parked:
                 continue
