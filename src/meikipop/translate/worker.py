@@ -10,11 +10,11 @@
 import collections
 import copy
 import difflib
+import functools
 import itertools
 import logging
 import queue
 import re
-import sys
 import threading
 import time
 import unicodedata
@@ -102,6 +102,7 @@ MENU = 8                   # this many texts at once are a page or a menu
 COVER_EVERY = 0.03         # how often covers follow a moving background
 COVER_TIME_PER_LOOK = 0.02  # seconds that this may take at each look, so that nothing else has to wait
 STAYS_THERE = 0.3          # seconds that a text which moved a few pixels must stand still before its translation follows
+LOOKS_UP = 0.03             # seconds after which the lookout looks at the screen, because the watching thread is still busy
 FLOATS_THERE = 2           # the same for one that kept floating: a game that stutters stands still for a moment too
 STILL_FOR = 0.06           # seconds without any change before a text that was covered is shown again
 DIALOG_EVERY = 0.15        # seconds between two looks for a menu or dialog that belongs to the chosen window
@@ -313,6 +314,7 @@ def screen_height(area) -> int:
                      m["top"] <= y < m["top"] + m["height"]), 0)
 
 
+@functools.lru_cache(4096)  # every text of a page is compared with all others, over and over
 def _compact(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
@@ -324,8 +326,9 @@ def _clean(text: str) -> str:
     return re.sub(r'\s*\n\s*', ' ', text)
 
 
-def _numbers(text: str):
-    return re.findall(r"\d+", unicodedata.normalize("NFKC", text))
+@functools.lru_cache(4096)
+def _numbers(text: str) -> tuple:
+    return tuple(re.findall(r"\d+", unicodedata.normalize("NFKC", text)))
 
 
 def _has_source_text(text: str, source="auto") -> bool:
@@ -349,6 +352,7 @@ def _swap_numbers(old_text: str, new_text: str, translated: str):
     return re.sub(r"\d+", lambda m: mapping[m.group()], unicodedata.normalize("NFKC", translated))
 
 
+@functools.lru_cache(8192)
 def _same_text(a: str, b: str, ignore_numbers: bool = False) -> bool:
     """True if two OCR reads are the same text with a little jitter. A changed number is a real
     change (unless ignore_numbers), never jitter."""
@@ -369,10 +373,12 @@ def _same_text(a: str, b: str, ignore_numbers: bool = False) -> bool:
     return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal") <= allowed
 
 
+@functools.lru_cache(4096)
 def _without_latin(text: str) -> str:
     return re.sub(r"[\W\da-zA-Z_]+", "", text)
 
 
+@functools.lru_cache(4096)
 def _only_letters(text: str) -> str:
     """Without spaces and punctuation, which the OCR often adds, drops or mixes up."""
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text))
@@ -393,10 +399,11 @@ def blends_in() -> bool:
 def _covered_by(lines, others) -> float:
     """How much of the lines (0 to 1) lies in the other lines."""
     total = shared = 0
-    for a in lines:
-        total += max(0, a[2] - a[0]) * max(0, a[3] - a[1])
-        shared += sum(max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
-                      for b in others)
+    for x0, y0, x1, y1 in lines:
+        total += max(0, x1 - x0) * max(0, y1 - y0)
+        for b in others:
+            if b[1] < y1 and b[3] > y0 and b[0] < x1 and b[2] > x0:
+                shared += (min(x1, b[2]) - max(x0, b[0])) * (min(y1, b[3]) - max(y0, b[1]))
     return min(1.0, shared / total) if total else 0.0
 
 
@@ -439,6 +446,10 @@ class TranslateWorker(threading.Thread):
         self._capture = None      # (window, window_capture.Capture, since when) while only one window is read
         self._shot = None         # its latest picture
         self.dialog = 0.0, False  # when it was looked for last, and whether there is one
+        self.capture_lock = threading.RLock()  # the lookout looks at the window too
+        self.began_at = 0.0       # when the look that is going on now started
+        self.on_screen = []       # what is shown now
+        self.left_at = 0.0        # when the lookout saw another page and took the translations off the screen
         self._no_capture = set()  # windows that can't be captured by themselves
         self.away = False         # the chosen window is minimized, so nothing is shown
         self._clear()
@@ -501,6 +512,7 @@ class TranslateWorker(threading.Thread):
         self.of_a_screen = set()
         self.nearby = {}
         self.empty_since = None
+        self.on_screen, self.left_at = [], 0.0
         self.window = None         # the only one that is translated, if one was chosen
         self.moved_at = 0.0        # when it moved last
         self.open_windows = {}     # id -> rect in the area
@@ -515,9 +527,9 @@ class TranslateWorker(threading.Thread):
 
     def run(self):
         logger.debug("Translate thread started.")
-        sys.setswitchinterval(0.001)  # so that reading and translating never hold up the look at the screen for long
         self.pools = ThreadPoolExecutor(1, "TranslateRead"), ThreadPoolExecutor(AT_ONCE, "TranslateText")
         self.helpers = ThreadPoolExecutor(3, "TranslateLooks")
+        threading.Thread(target=self._look_out, name="TranslateLookout", daemon=True).start()
         while self.shared_state.running:
             started = time.perf_counter()
             try:
@@ -530,7 +542,11 @@ class TranslateWorker(threading.Thread):
                     time.sleep(0.03 if self.away else 0.1 if config.translate_area == "window" else 0.3)
                     continue
                 self._keep_engine_ready()
-                self._tick(area)
+                self.began_at = started
+                try:
+                    self._tick(area)
+                finally:
+                    self.began_at = 0.0
                 report()
             except Exception:
                 if not self.shared_state.running:
@@ -636,6 +652,8 @@ class TranslateWorker(threading.Thread):
             if self.window and get_translate_area() != area:
                 return  # it moved just now
         before, self.frame = self.frame, frame
+        if self.left_at and frame.taken_at >= self.left_at:
+            self.left_at, self.dirty = 0.0, True  # from here on, this look decides what is shown
         self._note_windows(frame)
         if before is None or frame.shot.raw != before.shot.raw:
             changed = frame.changes(before) if before else np.zeros(frame.dots.shape[:2], bool)
@@ -687,6 +705,10 @@ class TranslateWorker(threading.Thread):
     def _grab_window(self, area):
         """A picture of only the chosen window, whatever lies over it. None if there is none: right now, if there is a
         capture, and otherwise because this window can't be read like that."""
+        with self.capture_lock:
+            return self._capture_window(area)
+
+    def _capture_window(self, area):
         if not self.window or self.pools is None or self.window in self._no_capture or self._has_dialog(area):
             self._close_window_capture()
             return None
@@ -847,12 +869,14 @@ class TranslateWorker(threading.Thread):
                 continue
             if state == watch.KEPT and not b.doubt_since:
                 b.busy_since = [t for t in b.busy_since if now - t < 1.5] + [now]
-            if state == watch.SAME and max(map(abs, b.watched.sway)) > watch.STEP:
+            if (state == watch.SAME or turned and not b.doubt_since) and max(map(abs, b.watched.sway)) > watch.STEP:
                 # It moved a little and stands still there, so its translation goes there too
                 if not b.swayed_at:
                     b.swayed_at = now
                     b.floats = b.floats or bool(b.busy_since) and b.busy_since[-1] - b.busy_since[0] > 0.8
-                if now - b.swayed_at > (FLOATS_THERE if b.floats else STAYS_THERE):
+                # On a new page it isn't the same label that moved, but another one that says the same
+                on_new_page = now - self.turned_at < STAYS_THERE and not b.floats
+                if on_new_page or now - b.swayed_at > (FLOATS_THERE if b.floats else STAYS_THERE):
                     b = self._placed_at(b, frame, *b.watched.sway)
                     self.in_place_since = now
                     self.dirty |= bool(b.translated)
@@ -1186,7 +1210,7 @@ class TranslateWorker(threading.Thread):
                 return b  # a window rests against the text. Its colors aren't the background of the text
         if (b.doubt_since or b.outgoing) and not busy:
             return b  # what is here now may be a window or other text, so its colors say nothing
-        if not calm and not busy and state != watch.SAME:
+        if not calm and not busy and state != watch.SAME and self.turned_at != now:
             # Wait until things stand still here: the text itself may be gone at the next look. Elsewhere a video may
             # go on for hours, and a cover that was read through a window that fades out must not stay that long
             return b
@@ -1684,6 +1708,32 @@ class TranslateWorker(threading.Thread):
         rect = watch.clip((rect[0] - x, rect[1] - y, rect[2] + x, rect[3] + y), frame.pixels)
         return rect, watch.cut(frame.pixels, rect).copy()
 
+    def _look_out(self):
+        """Runs in its own thread. A look at the screen can take long, for example while a whole menu is compared with what
+        is known. If another page comes up meanwhile, the translations of the old one can't wait for that."""
+        while self.shared_state.running:
+            time.sleep(LOOKS_UP / 3)
+            began = self.began_at
+            if not began or time.perf_counter() - began < LOOKS_UP or self._capture is None or self.left_at or len(self.on_screen) < TOGETHER:
+                continue
+            try:
+                self._take_off(self.on_screen)
+            except Exception:
+                logger.debug("The lookout failed", exc_info=True)  # the watching thread sees the same a moment later
+
+    def _take_off(self, shown):
+        with self.capture_lock:
+            area, last = self.area, self.frame
+            frame = self._capture_window(area) if self._capture and area else None
+        if frame is None or last is None or frame.shot is last.shot:
+            return
+        gone = {b.uid for b in shown if b.watched is not None and not b.doubt_since and len(b.busy_since) < 3 and
+                b.watched.differs(frame.pixels)}
+        if len(gone) >= TOGETHER and shown is self.on_screen and area is self.area:
+            self.left_at = frame.taken_at
+            say("the lookout saw another page", len(gone), "of", len(shown), "gone")
+            self.signals.result.emit(area, [b for b in shown if b.uid not in gone])
+
     @timed
     def _merge(self, found, frame, moves):
         """Compare what was read with what is already known. Known text that the OCR missed or misread just stays:
@@ -1723,6 +1773,9 @@ class TranslateWorker(threading.Thread):
                 still_here.append(len(there) >= MENU and sum(there) > 0.6 * len(there))
             return still_here[0]
         for f in found:
+            if self.left_at:
+                self.read_frame, self.reads_again = None, True
+                return  # what is read here is of the last page. Hiding its translations can't wait
             if f.watched is None:  # it was known when the reading started. Is it still?
                 old = next((b for b in self.blocks if is_sure(b) and b.original == f.original and same_place(b, f)), None)
                 if old:
@@ -1776,8 +1829,9 @@ class TranslateWorker(threading.Thread):
                 continue
             f.replaces = tuple(b.uid for b in sure + stale)
             known = [r for b in self.blocks if is_sure(b) and b.uid not in shorter for r in self._lines_now(b)]
-            again = agreed or any(len(_compact(f.original)) == len(_compact(t)) and _same_text(f.original, t, True) and
-                        _covered_by(f.lines, lines) > 0.5 for t, lines in previous)  # the same way twice
+            again = agreed or any((len(_compact(f.original)) == len(_compact(t)) and _same_text(f.original, t, True) or
+                                   len(_only_letters(t)) > 1 and _only_letters(f.original) == _only_letters(t)) and
+                                  _covered_by(f.lines, lines) > 0.5 for t, lines in previous)  # the same way twice
             covered = _covered_by(f.lines, known)
             # Not translated yet, and since then something else was read twice: the first reading was wrong
             wrong_at_first = again and len(sure) == 1 and not sure[0].translated and \
@@ -1796,6 +1850,8 @@ class TranslateWorker(threading.Thread):
             back = next((h for h in self.hidden if h.translated and same_place(h, f) and
                          (_only_letters(h.original) == _only_letters(f.original) or  # or only misread
                           _same_text(h.original, f.original) and h.watched.is_at(self.frame.pixels, 0, 0))), None)
+            if back and back.hidden_since <= self.turned_at and back.watched.sways(self.frame.pixels):
+                back = None  # another page's label that says the same, a little further. It has its own place
             if back and self._is_cut_off(back, self.frame):
                 continue  # a window covers a part of its letters
             fading_in = back and self.frame.taken_at - back.window_came < ALERT_FOR  # still readable through a window
@@ -1824,7 +1880,9 @@ class TranslateWorker(threading.Thread):
                    for h in self.hidden) or any(self._is_cut_through(h, f) for h in self.hidden):
                 continue  # what sticks out from under a window: only a part of the letters, so it reads as nonsense
             old = self._reuse(f, stale)
-            if old and all(abs(x - y) <= watch.SWAY * f.size for x, y in zip(looks.union(old.lines), looks.union(f.lines))):
+            # A label of an earlier page that says the same is another one, so it has its own place
+            sways = 1 if old and old.hidden_since and old.hidden_since <= self.turned_at else watch.SWAY * f.size if old else 0
+            if old and all(abs(x - y) <= sways for x, y in zip(looks.union(old.lines), looks.union(f.lines))):
                 f.x, f.y, f.w, f.h, f.lines = old.x, old.y, old.w, old.h, old.lines  # in exactly the same place
                 if f.look and old.look:
                     styled_like[f.uid] = old
@@ -2247,6 +2305,8 @@ class TranslateWorker(threading.Thread):
 
     @timed
     def _show(self):
+        if self.left_at:
+            return  # another page is there already, and the next look finds out what of this is still true
         for b in [b for b in self.blocks if b.waits]:
             self._swap_in(b)
             self.dirty |= not b.waits
@@ -2276,6 +2336,7 @@ class TranslateWorker(threading.Thread):
         while len(self.styles) > CACHE_SIZE:
             self.styles.popitem(last=False)
         say("shown", len(blocks))
+        self.on_screen = blocks
         self.signals.result.emit(self.area, blocks)
 
     def _cannot_read_korean(self, area) -> bool:

@@ -71,12 +71,12 @@ def _ink(picture, rect):
         return rect
     left, right = rect[0] - x + int(columns[0]), rect[0] - x + int(columns[-1]) + 1
     strokes = (beside > max(0.22 * np.percentile(thin, 97), 12)).any(axis=0)
-    if right == rect[2] - x:  # the OCR's box may end within the last letter
-        while right < len(strokes) and strokes[right]:
-            right += 1
+    if right == rect[2] - x:  # the OCR's box may end within the last letter. A longer line is the border of a button
+        more = next((i for i, on in enumerate(strokes[right:right + k + 1]) if not on), k + 1)
+        right += more if more <= k else 0
     if left == rect[0] - x:
-        while left > 0 and strokes[left - 1]:
-            left -= 1
+        more = next((i for i, on in enumerate(strokes[:left][::-1][:k + 1]) if not on), k + 1)
+        left -= more if more <= k else 0
     return x + left, rect[1] + int(rows[0]), x + right, rect[1] + int(rows[-1]) + 1
 
 
@@ -240,6 +240,9 @@ def _same_drawing(a, b):
     x, y = _strokes(a), _strokes(b)
     if min(x.sum(), y.sum()) < 10:
         return bool(x.sum() < 10 and y.sum() < 10)
+    # Which pixels count as letters depends a little on what is behind them. If the letters' own pixels are the same, they are
+    if (np.abs(a[..., :3].astype(np.int16) - b[..., :3])[x | y].max(axis=1) <= 12).mean() > 0.97:
+        return True
     grow = np.ones((3, 3), np.uint8)
     wide_x, wide_y = (cv2.dilate(m.astype(np.uint8), grow) > 0 for m in (x, y))
     return (x & ~wide_y).sum() <= 0.06 * x.sum() and (y & ~wide_x).sum() <= 0.06 * y.sum()

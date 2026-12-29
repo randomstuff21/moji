@@ -357,6 +357,13 @@ class Watched:
             return PARTLY
         return GONE
 
+    def differs(self, frame) -> bool:
+        """Whether something else is there now. Like `compare`, but it remembers nothing."""
+        if not _inside(self.rect, frame):
+            return True
+        now = cut(frame, self.rect)
+        return bool(self._wrong(now).any() and not self._swayed(now))
+
     def character_changed(self, frame) -> bool:
         """Whether a character or two look a little different while the rest is exactly as it was, like a 6 that
         became an 8. Too little to notice by itself, but enough to believe the OCR when it reads another number."""
@@ -426,6 +433,13 @@ class Watched:
         if self._wrong(now).any():
             return self._swayed(now) is not None
         return self.recolored or not self._is_cut(now)
+
+    def sways(self, frame) -> bool:
+        """Whether it is there, but not exactly in its place."""
+        if not _inside(self.rect, frame):
+            return False
+        now = cut(frame, self.rect)
+        return bool(self._wrong(now).any() and self._swayed(now))
 
     def _is_cut(self, now) -> bool:
         """Whether the edge of a window still covers the upper or lower quarter of the letters. That is too little for

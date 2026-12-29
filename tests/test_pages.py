@@ -51,6 +51,68 @@ class TestTurning(FollowCase):
         self.assertEqual(self.texts(), {NEW[0][0], OLD[1][0], OLD[2][0]})
 
 
+class TestPlaces(FollowCase):
+    def test_the_same_label_a_little_further_on_the_next_page_gets_its_own_place(self):
+        label = "設定を変更する"
+        self.screen.texts = [(label, 100, 100), *OLD[1:], ("進捗を保存する", 100, 400), ("遊戯を終了する", 100, 500)]
+        self.start()
+        before = next(b for b in self.shown if b.original == label)
+        self.screen.texts = [(t, x + 200, y) for t, x, y in NEW]
+        self.look(4)
+        self.screen.texts = [(label, 106, 104), *NEW[1:]]
+        places = set()
+        for _ in range(8):
+            self.look()
+            places |= {tuple(a - b for a, b in zip(b.lines[0], before.lines[0])) for b in self.shown if b.original == label}
+        self.assertTrue(places)
+        for place in places:  # never in the old place, not even at first. The box is measured anew, so it may be a pixel off
+            self.assertLessEqual(max(abs(a - b) for a, b in zip(place, (6, 4, 6, 4))), 1, places)
+
+
+class TestLookout(FollowCase):
+    """The page changes while the watching thread is busy with something that takes long."""
+
+    def setUp(self):
+        super().setUp()
+        self.screen.texts = list(OLD)
+        self.start()
+        self.worker._capture = object()
+
+    def look_out(self):
+        frame = worker_module.Frame(self.screen.shot(), self.now, (), self.worker.area)
+        with mock.patch.object(self.worker, "_capture_window", lambda area: frame):
+            self.worker._take_off(self.worker.on_screen)
+
+    def finish(self):
+        self.worker._capture = None
+
+    def test_an_old_page_does_not_wait_until_it_is_done(self):
+        self.screen.texts = [NEW[0], NEW[1]]
+        self.look_out()
+        self.assertEqual(self.texts(), set())
+        self.worker.dirty = True
+        self.worker._show()  # what it was busy with is of the old page
+        self.assertEqual(self.texts(), set())
+        self.finish()
+        self.look(6)
+        self.assertEqual(self.texts(), {t for t, _, _ in NEW[:2]})
+
+    def test_what_is_still_there_stays(self):
+        self.look_out()
+        self.screen.texts = [OLD[0], OLD[1], NEW[2]]
+        self.look_out()  # one label that changed
+        self.assertEqual((self.texts(), self.updates), ({t for t, _, _ in OLD}, 0))
+        self.finish()
+
+    def test_a_false_alarm_is_put_right_at_the_next_look(self):
+        self.screen.texts = list(NEW)
+        self.look_out()
+        self.screen.texts = list(OLD)
+        self.finish()
+        self.look()
+        self.assertEqual(self.texts(), {t for t, _, _ in OLD})
+
+
 class TestTogether(unittest.TestCase):
     """The page's translations are ready one after the other."""
 

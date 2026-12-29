@@ -330,12 +330,121 @@ def _behind(crop, letters, size):
     return cv2.resize(behind, (width, height), interpolation=cv2.INTER_CUBIC)
 
 
-def _soft_cover(crop, letters, cover, size):
-    behind = _behind(crop, letters, size)
+def _frame_lines(crop, behind, letters, inside, size):
+    """Long lines beside the letters that don't touch them: the border of a button, for example. They have to stay."""
+    near = cv2.dilate(letters.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    dark = ((cv2.absdiff(crop, behind).max(axis=2) > 24) & ~near).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    long = np.flatnonzero((stats[:, 2] >= 2 * size) | (stats[:, 3] >= 2 * size))
+    lines = np.zeros(crop.shape[:2], bool)
+    if len(long) > 1 or len(long) and long[0]:
+        for i in long:
+            piece = labels == i
+            if i and np.count_nonzero(piece & inside) < 0.1 * stats[i, 4] and \
+                    min(stats[i, 2], stats[i, 3]) < size:
+                lines |= piece
+    return lines
+
+
+def _on_a_button(crop, cover, inside, letters, size, color):
+    """A button that is shaded from top to bottom has one color per row. Then both colors are known exactly, also if the letters
+    nearly fill it. Returns (letter color, mask of the letters, what is behind them), or None if it isn't one."""
+    border = _border(crop, letters, inside, size)
+    rows, columns = np.flatnonzero(cover.any(axis=1)), np.flatnonzero(cover.any(axis=0))
+    top, bottom, left, right = rows[0], rows[-1] + 1, columns[0], columns[-1] + 1
+    part, out = crop[top:bottom, left:right].astype(np.float32), border[top:bottom, left:right]
+    blocked, middle = np.flatnonzero(out.mean(axis=1) > 0.5), (bottom - top) // 2
+    first, last = max([i + 1 for i in blocked if i < middle], default=0), min([i for i in blocked if i > middle], default=bottom - top)
+    if last - first < 6 or right - left < 6 or not inside[top + first:top + last].any():
+        return None
+    top, bottom, part, out = top + first, top + last, part[first:last], out[first:last]  # behind the border is something else
+    best = None
+    for guess in (color, BLACK, WHITE):
+        if guess is None:
+            continue
+        away = np.abs(part - np.asarray(guess, np.float32)).max(axis=2)  # letters and their soft edges are closer to this than the button is
+        low, high = np.percentile(away, (55, 85), axis=1, keepdims=True)
+        shade = np.ma.median(np.ma.masked_array(part, np.repeat(((away < low) | (away > high))[..., None], 3, axis=2)), axis=1).filled(0)[:, None]
+        far = np.abs(part - shade).max(axis=2)
+        far[out] = 0
+        real = np.median(part[far >= max(np.percentile(far, 95), 1)], axis=0)  # thin letters only have it in a few pixels
+        line = real - shade
+        # Rows that are as dark as the letters are the border of the button. Only what lies between them counts
+        same = np.abs(line).max(axis=2).ravel() < 60
+        within = (np.abs(part - real).max(axis=2) < 60).mean(axis=1) < 0.9  # a border goes all the way across, a stroke doesn't
+        # A long stroke can fill most of a row. There, the button has about the color that it has above and below
+        strong = np.abs(line).max(axis=2).astype(np.float32)
+        usual = cv2.morphologyEx(strong, cv2.MORPH_CLOSE, np.ones((2 * round(0.2 * size) + 1, 1), np.uint8), borderType=cv2.BORDER_REPLICATE)
+        dim = (usual - strong).ravel() > 6
+        if (dim & within).any():
+            clear = np.flatnonzero(~dim & ~same)
+            if len(clear) < 0.5 * len(same):
+                continue
+            for row in np.flatnonzero(dim & within):
+                shade[row] = [np.interp(row, clear, shade[clear, 0, c]) for c in range(3)]
+            line = real - shade
+        same = np.flatnonzero(same & ~within)
+        above, below = max([i + 1 for i in same if i < len(part) // 2], default=0), min([i for i in same if i >= len(part) // 2], default=len(part))
+        if below - above < 0.8 * size:
+            continue
+        used = np.s_[above:below]
+        whole, out_of = part, out
+        part, out, shade, line = part[used], out[used], shade[used], line[used]
+        mixed = np.clip(((part - shade) * line).sum(axis=2) / np.maximum((line * line).sum(axis=2), 1), 0, 1)
+        left_over = np.abs(part - (shade + mixed[..., None] * line)).max(axis=2)[~out]
+        # Soft edges are of every kind. Many pixels with about the same mix are a second color behind the text
+        if not left_over.size or np.percentile(left_over, 95) > 48 or np.median(left_over) > 8 or \
+                ((mixed > 0.07) & (mixed < 0.3))[~out].mean() > 0.15 or (mixed < 0.07)[~out].mean() < 0.3 or \
+                (mixed > 0.7)[~out].mean() < 0.03 or \
+                np.percentile(np.abs(part - shade).max(axis=2)[~out & (mixed < 0.07)], 85) > 30 or \
+                _changes_across(part, shade, ~out & (mixed < 0.3)):
+            part, out = whole, out_of
+            continue
+        score = float(left_over.mean())
+        if best is None or score < best[0]:
+            best = score, real, (mixed > 0.25) & ~out, cv2.blur(shade, (1, 3)).reshape(shade.shape), above, below, len(whole)
+        part, out = whole, out_of
+    if best is None:
+        return None
+    _, real, mine, shade, above, below, height = best
+    if above:
+        border[:top + above] = True
+    if below < height:
+        border[top + below:] = True
+    behind = _behind(crop, letters | border, size)
+    behind[top + above:top + below, left:right] = shade.round().astype(np.uint8)
+    mask = np.zeros(letters.shape, bool)
+    mask[top + above:top + below, left:right] = mine
+    return tuple(int(v) for v in real), mask & inside, behind, border
+
+
+def _changes_across(part, shade, seen):
+    """Whether the background has another color in some columns than in the others, like a pattern behind the text."""
+    away = np.ma.median(np.ma.masked_array(np.abs(part - shade).max(axis=2), ~seen), axis=0).filled(0)
+    usual, most = np.percentile(away, (50, 90))
+    return most > 15 and usual < 0.2 * most
+
+
+BLACK, WHITE = (0, 0, 0), (255, 255, 255)
+
+
+def _border(crop, letters, inside, size):
+    """Long lines beside the letters that don't touch them: the border of a button, for example. They have to stay."""
+    lines = _frame_lines(crop, _behind(crop, letters, size), letters, inside, size)
+    return cv2.dilate(lines.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & ~letters if lines.any() else lines
+
+
+def _soft_cover(crop, letters, cover, size, inside=None, button=None):
+    if button:
+        behind, border = button[2:]
+    else:
+        border = _border(crop, letters, inside, size) if inside is not None else np.zeros(letters.shape, bool)
+        behind = _behind(crop, letters | border, size)
     soft = max(2, round(size * 0.18))
     wide = cv2.dilate(cover.astype(np.uint8), np.ones((2 * soft + 1, 2 * soft + 1), np.uint8)).astype(np.float32)
     edge = cv2.GaussianBlur(wide, (0, 0), soft / 2)
     alpha = np.where(cover, 1.0, edge)
+    alpha[border] = 0
     return np.dstack([behind, alpha * 255]).astype(np.uint8)
 
 
@@ -561,13 +670,17 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         between = _color(crop[inside])
         share = [float((_difference(pixels, between) <= PLAIN_TOLERANCE).mean()) for pixels in (crop[inside], ring)]
         if share[0] >= 0.5 and share[1] >= 0.3:
-            background, plain = between, True
+            background, plain = between, not _has_two_tones(crop[inside], ring, between)
     if plain:
         lines = [(a + left, b + top, c + left, d + top) for a, b, c, d in _whole_letters(
             crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], background, size)]
         box = union(lines)
     color, outline, letters = _letter_colors(crop, inside, around, np.asarray(background, float), plain)
-    if color is not None and not plain and contrast(color, background) < 2:
+    button = None if plain or vertical or len(lines) > 1 or box[2] - box[0] > 14 * size else _on_a_button(crop, cover, inside, letters, size, color)
+    if button:
+        color, letters, outline = button[0], button[1], None
+    has_edge = outline is not None and contrast(color, outline) > 4  # letters that can be read in front of anything
+    if color is not None and not plain and contrast(color, background) < 2 and not has_edge and button is None:
         # That was a dark edge around bright letters
         inner = crop[letters & (_difference(crop, np.asarray(background, float)) > 110)]
         if len(inner) > 0.15 * letters.sum() and contrast(_color(inner), background) > 3:
@@ -600,7 +713,7 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         plain = np.count_nonzero(open_) <= 0.01 * np.count_nonzero(letters)
         look.covers = look.covers if plain else []
     if not plain:
-        soft = _soft_cover(crop, letters, cover, size)
+        soft = _soft_cover(crop, letters, cover, size, None if vertical else inside, button)
         look.patch, look.patch_at = np.ascontiguousarray(soft), (left, top)
         look.background = tuple(int(v) for v in soft[cover][:, :3].mean(axis=0))
     return readable(look)

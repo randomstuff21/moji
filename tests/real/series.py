@@ -8,6 +8,7 @@ import argparse
 import ctypes
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -36,6 +37,10 @@ def main():
     parser.add_argument("--name", default="s")
     args = parser.parse_args()
     judges, names, failed = [], [], []
+    if args.moji == "source":  # a copy, so that all rounds test the same code while somebody goes on working on it
+        copy = OUTPUT / f"{args.name}-code"
+        shutil.copytree(ROOT / "src", copy, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
+        args.moji = f"source:{copy}"
 
     def waiting():
         return [j for j in judges if j.poll() is None]

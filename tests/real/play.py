@@ -262,7 +262,7 @@ def play(language, moji, seed, folder, parts=PARTS, whole_screen=False, screen_n
         game = Game(language, *place, borderless=borderless, name=folder.name)
         began = time.monotonic()
         if moji != "none":
-            command = [sys.executable, "-X", "utf8", "-m", "meikipop.main"] if moji == "source" else \
+            command = [sys.executable, "-X", "utf8", "-m", "meikipop.main"] if moji.split(":")[0] == "source" else \
                 [sys.executable, "-X", "utf8", str(ROOT / "tests/real/old_moji.py"), moji[4:]] if moji.startswith("old:") else [os.path.abspath(moji)]
             window = json.dumps(followed_window._describe(game.id)[1:], ensure_ascii=False)
             settings = {"Settings": {"ocr_provider": "Chrome Screen AI (local)", "guide_seen": "true", "online_offer_seen": "true", "app_theme": "Moji", "preset": "Game"},
@@ -270,7 +270,8 @@ def play(language, moji, seed, folder, parts=PARTS, whole_screen=False, screen_n
                                           translate_window=window, translate_engine=engine or Offline.NAME,
                                           offline_download="yes", offline_quality=translator, translate_source_lang=SOURCE[language],
                                           translate_interval_seconds="0.5", control_bar_enabled="false")}
-            app = start_safely.Started(command, settings, link_models, {"QT_QPA_PLATFORM": "windows", "MOJI_RECORDABLE": "1", "MOJI_TIMINGS": "1"})
+            copy = {"PYTHONPATH": moji[7:]} if moji.startswith("source:") else {}  # see series.py
+            app = start_safely.Started(command, settings, link_models, {"QT_QPA_PLATFORM": "windows", "MOJI_RECORDABLE": "1", "MOJI_TIMINGS": "1", **copy})
             app.__enter__()
             app.wait_until_up()
         time.sleep(max(0.0, 7 - (time.monotonic() - began)))
