@@ -21,7 +21,7 @@ PRIVATE = {"deepl_api_key", "google_cloud_api_key", "local_ai_url", "translate_w
 
 
 def hide_names(text: str) -> str:
-    """Also takes the user's name out of paths such as C:\\Users\\Name."""
+    """Also takes the user's name out of the paths of their folders."""
     text = hide_private(text)
     home = os.path.expanduser("~")
     for path in {home, home.replace("\\", "/"), home.replace("\\", "\\\\")}:
