@@ -9,7 +9,7 @@ import json
 import re
 import sys
 from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import tests  # keeps away from the user's settings
@@ -17,6 +17,7 @@ import tests  # keeps away from the user's settings
 import cv2
 import numpy as np
 
+from tests.real import reading
 from tests.real.recorder import load, pictures
 
 cv2.setNumThreads(2)
@@ -401,7 +402,9 @@ def judge(folder, reader=None):
     about = json.loads((folder / "about.json").read_text(encoding="utf-8"))
     game = load(folder / "game.pkl")
     begin, end = about["steps"][0][0], about["steps"][-1][0]
-    lines = find_lines(game, reader or _reader(about["language"]))
+    reader = reader or _reader(about["language"])
+    watching = ThreadPoolExecutor(1).submit(_in_a_process, folder)  # goes through another recording, so it can run beside the rest
+    lines = find_lines(game, reader)
     problems = defaultdict(list)
 
     def step_at(t):
@@ -424,7 +427,7 @@ def judge(folder, reader=None):
             return True
         r = [x.rect[0] + game_at[0], x.rect[1] + game_at[1], x.rect[2] + game_at[0], x.rect[3] + game_at[1]]
         return any(a - 0.1 <= t <= b + 0.15 and _shared(rect, r) for a, b, rect in covers)
-    delays, shown_before, pages, menus = [], {}, defaultdict(list), []
+    delays, waited, shown_before, pages, turns = [], [], {}, defaultdict(list), defaultdict(list)
     for x in lines:
         x.good = False
         for start, stop in x.lives:
@@ -453,10 +456,7 @@ def judge(folder, reader=None):
                     reference = _cut(picture, region).copy()
                     life["reference"], life["region"] = reference, region
                     shown_before[x.number] = True
-                    alive = [y for y in lines if any(a2 <= t < b2 for a2, b2 in y.lives)]
-                    if not _is_one_for_both(x, picture, alive):
-                        _place(x, reference, region, lambda d: note("away from its text", t, x.text, d))
-                    continue
+                    continue  # whether it is in its place, and says the right thing, is checked by reading.py
                 if reference is None:
                     continue
                 if not here and not covered and gap is None and not is_moving(t, t):
@@ -493,16 +493,24 @@ def judge(folder, reader=None):
                     # One line of a dialogue or of subtitles after the other in the same place: the old translation may wait for the next
                     # one, but it has to be gone together with that line, and nothing else may have changed
                     y_stop = next(b2 for a2, b2 in y.lives if abs(a2 - stop) < GONE_WITHIN)
+                    waited.append(left)
                     left = 0.0 if stop + left <= y_stop + GONE_WITHIN else stop + left - y_stop
                 delays.append(left)
+                turns[_page(turns, stop)].append(left)
                 if left > GONE_WITHIN and not is_covered(x, stop):
                     note("old translation stays", stop, x.text, f"{left:.2f} s")
     _strays(seen, lines, game, note, is_moving, end)
-    counts = _shares(pages, end)
-    windows, looked_at = _on_windows(folder, about, note)
+    looks = _looks(about, reader, game, seen, note, lines)
+    counts = _shares(pages, end, looks)
+    windows, looked_at, found = watching.result()
+    for problem in found:
+        note(*problem)
     speed = _speed(pages, end)
+    # A page turn is three texts or more that go together. For how long could the old English be seen on the new page?
+    page_turns = [round(max(v), 3) for v in turns.values() if len(v) >= 3]
     result = dict(round=folder.name, language=about["language"], moji=about["moji"], problems={k: v for k, v in problems.items()},
-                  left=[round(float(np.median(delays)), 3), round(max(delays), 3)] if delays else None, pictures_on_windows=windows,
+                  left=[round(float(np.median(delays)), 3), round(max(delays), 3)] if delays else None, page_turns=page_turns,
+                  waited=[round(w, 3) for w in waited], pictures_on_windows=windows,
                   pictures_checked=looked_at, texts=sum(len(x.lives) for x in lines), load=about["load"], **counts, **speed,
                   frames=_frames(game, about))
     if "-t" in sys.argv:
@@ -623,7 +631,39 @@ def _strays(seen, lines, game, note, is_moving, end):
                     note("late translation of an old page" if t > last + GONE_WITHIN else "old translation stays", moment, gone[0].text, f"at {box}")
 
 
-def _shares(pages, end):
+def _looks(about, reader, game, seen, note, lines):
+    """What somebody would see in the moments in which the translations stood still. Each thing that is wrong is noted once for each time
+    that a page was open, not for every moment."""
+    official = reading.Official(about["language"])
+    looks = reading.look_at_all(reader, official, game, seen, about["steps"], reading.Meanings(about["language"], official))
+    before = set()
+    for t, texts in looks:
+        now = set()
+        for s in texts:
+            for kind, detail in s.wrong:
+                if kind == "words without a text" and any(a - 0.05 <= t <= b + GONE_WITHIN and _shared(x.rect, s.block.rect) for x in lines for a, b in x.lives):
+                    continue  # over a moving picture, the reader misses a text now and then
+                now.add(key := (kind, s.block.meaning or s.block.text, round(s.block.rect[0] / 40), round(s.block.rect[1] / 40)))
+                if key not in before:
+                    note(kind, t, s.block.text, detail)
+        before = now
+    return looks
+
+
+def _can_be_read(life, end, looks):
+    """Whether there was English in the place of this text when it was last seen. A cover without letters is no translation."""
+    if life["first"] is None:
+        return False
+    x, stop = life["line"], min(life["stop"], end)
+    for t, texts in reversed(looks):
+        if life["first"] < t < stop:  # before that it was only slow, which is measured by itself
+            for s in texts:
+                if any(_shared(r, x.rect) > 0.5 * min(_area(r), _area(x.rect)) for r in s.block.rects):
+                    return bool(s.labels) or any(kind == "two labels as one" for kind, _ in s.wrong)
+    return True
+
+
+def _shares(pages, end, looks):
     """How much of the text on pages that stayed for a while was translated in the end."""
     counts = {"plain": [0, 0], "fancy": [0, 0]}
     missed = []
@@ -633,28 +673,44 @@ def _shares(pages, end):
                 continue
             kind = counts["fancy" if life["line"].fancy else "plain"]
             kind[1] += 1
-            kind[0] += life["first"] is not None
-            if life["first"] is None:
+            life["read"] = _can_be_read(life, end, looks)
+            kind[0] += life["read"]
+            if not life["read"]:
                 missed.append(life["line"].text)
     return dict(translated=counts, missed=missed)
 
 
 def _speed(pages, end):
-    """Seconds until 95 of 100 texts of a page can be read, for new pages, pages that were there before, and single lines."""
+    """Seconds until 95 of 100 texts of a page can be read, for new pages, pages that were there before, and single lines. A text that was
+    never translated took at least as long as it was there."""
+    def took(life):
+        return (life["first"] if life["first"] is not None and life.get("read", True) else min(life["stop"], end)) - life["start"]
     kinds = {"new_page": [], "visited_page": [], "single_line": []}
     for start, lives in pages.items():
         lives = [x for x in lives if len(letters(x["line"].text)) > 1 and min(x["stop"], end) - x["start"] > 1.0]
-        got = sorted(x["first"] - x["start"] for x in lives if x["first"] is not None)
-        if not got:
+        got = sorted(map(took, lives))
+        if not got or all(x["first"] is None for x in lives) and max(got) < 1.5:
             continue
         enough = got[max(0, int(np.ceil(0.95 * len(got))) - 1)]
         known = sum(x["was_known"] for x in lives)
         kind = "single_line" if len(lives) < 3 else "visited_page" if known > 0.8 * len(lives) else "new_page"
         if kind == "new_page":
-            fresh = sorted(x["first"] - x["start"] for x in lives if x["first"] is not None and not x["was_known"])
+            fresh = sorted(took(x) for x in lives if not x["was_known"])
             enough = fresh[max(0, int(np.ceil(0.95 * len(fresh))) - 1)]
         kinds[kind].append(round(float(enough), 3))
     return kinds
+
+
+def _taskbar(about):
+    """[(from, until, rect)] in which the Windows taskbar was up over the bottom of the screen. It lies in front of everything."""
+    found, end = [], about["steps"][-1][0]
+    seen = [(t, place) for t, who, place in about["places"] if who == "taskbar"]
+    left, top, width, height = about["screen"]
+    for i, (t, (x0, y0, x1, y1, visible)) in enumerate(seen):
+        rect = max(x0, left), max(y0, top), min(x1, left + width), min(y1, top + height)
+        if visible and rect[2] - rect[0] > 4 and rect[3] - rect[1] > 4:
+            found.append((t, seen[i + 1][0] if i + 1 < len(seen) else end + 9, rect))
+    return found
 
 
 def _covering(about):
@@ -676,7 +732,18 @@ def _covering(about):
     for a, b, r in found:
         front = next((t for t in fronts if a < t < b), None)
         cut.append((a, front or b, (r[0] - 12, r[1] - 50, r[2] + 12, r[3] + 12)))
-    return cut
+    return cut + _taskbar(about)
+
+
+def _in_a_process(folder):
+    with ProcessPoolExecutor(1) as other:
+        return other.submit(_windows_in, folder).result()
+
+
+def _windows_in(folder):
+    found = []
+    about = json.loads((folder / "about.json").read_text(encoding="utf-8"))
+    return *_on_windows(folder, about, lambda *problem: found.append(problem)), found
 
 
 def _on_windows(folder, about, note):
@@ -688,6 +755,7 @@ def _on_windows(folder, about, note):
     events = [w for w in about["windows"] if w["name"] in looks]
     fronts = [t for t, n in about["steps"] if n == "the game comes to the front"]
     bad = checked = 0
+    bars = _taskbar(about)
     before, noted = None, {}
     for t, picture in pictures(load(folder / "screen.pkl")):
         fresh, before = picture is not before, picture
@@ -715,7 +783,11 @@ def _on_windows(folder, about, note):
                     a, b = max(0, -x), max(0, -y)
                     part = picture[y + b:y + look.shape[0], x + a:x + look.shape[1], :3]
                     own = look[b:b + part.shape[0], a:a + part.shape[1]]
-                    differs = (np.abs(part[4:-14, 12:-12].astype(np.int16) - own[4:-14, 12:-12]).max(axis=2) > 48)
+                    differs = np.abs(part.astype(np.int16) - own).max(axis=2) > 48
+                    for a0, b0, bar in bars:  # only this strip: the rest of the window has to look as it does without Moji
+                        if a0 <= t < b0:
+                            differs[max(0, bar[1] - 2 - top - y - b):max(0, bar[3] - top - y - b), max(0, bar[0] - left - x - a):max(0, bar[2] - left - x - a)] = False
+                    differs = differs[4:-14, 12:-12]
                     least = differs if least is None or differs.sum() < least.sum() else least
             checked += 1
             if least is None or least.sum() <= 40:
@@ -741,8 +813,9 @@ def _frames(game, about):
 def show(result):
     counts = {k: len(v) for k, v in result["problems"].items()}
     share = {k: f"{a}/{b}" for k, (a, b) in result["translated"].items()}
+    turns = result["page_turns"]
     print(f"{result['round']}: on windows {result['pictures_on_windows']} of {result['pictures_checked']}, {counts}, translated {share}, "
-          f"old gone {result['left']}, new pages {result['new_page']}, visited {result['visited_page']}, lines {result['single_line']}, "
+          f"old gone {result['left']}, page turns {np.median(turns) if turns else 0:.3f}/{max(turns, default=0):.3f}, new pages {result['new_page']}, visited {result['visited_page']}, lines {result['single_line']}, "
           f"frames {result['frames']}", flush=True)
 
 

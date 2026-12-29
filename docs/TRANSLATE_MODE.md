@@ -60,18 +60,22 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 ## The overlay belongs to a window (v0.3.0)
 
 - Translations never lie above all windows. Each window that has texts gets its own overlay, right in front of that window and behind everything that is in front of it (`utils/window_order.py`, `TranslateController.more`). So Windows itself keeps other windows clear of translations, also between two looks at the screen.
-- A chosen window is captured by itself (`screenshot/window_capture.py`), whatever lies over it. If Windows can't do that, Moji cuts it out of the screen as before. Menus and dialogs of the window count too (`_has_dialog`).
+- A chosen window is captured by itself (`screenshot/window_capture.py`), whatever lies over it. If Windows can't do that, Moji cuts it out of the screen as before. A capture that worked and then stopped, because the graphics driver started again, is started again (`CAPTURES_LOST`). Menus and dialogs of the window count too (`_has_dialog`).
 - If one window moves, only its own overlay is hidden until it is in its place again (`follows_move`). When a window closes, its texts are dropped at once (`_note_windows`, `closed_texts`).
 
 ## A new page
 
 - `_has_turned` decides from the pixels whether the page changed: enough calm texts are gone at the same moment. A few lost labels of a menu that sways don't count, and neither does one line over a film. The old translations go at once, and `offline_translator.drop` ends requests that nobody needs any more.
+- When a page turned, its texts are hidden before anything else is worked out. Colors (`_measure`, `_take_look`) are measured in the background, except for one or two lines.
+- A large word in front of a game (`_is_short_title`, "Start!") goes when its letters are gone, or when three whole readings in a row found nothing there. That holds only while few texts are on the screen, so labels of a menu that sways stay.
+- In short texts, one different letter is a different text (`_same_text`, `LETTERS_PER_SLIP`): 多人游戏 is not 单人游戏.
+- A cover is never drawn without its translation, and labels with a gap between them are never joined (`separate_labels` in `ocr/providers/postprocessing.py`).
 - The lookout (`_look_out`) is a thread that does only this. It looks when the watching thread has been busy for more than `LOOKS_UP`.
 - What is ready comes up together, in one picture (`_release`), so a menu doesn't fill up label by label. It doesn't wait longer than `TOGETHER_FOR`. Nothing fades in: once a translation can be seen, it doesn't change.
 - A page that was seen before is recognized as a whole and comes back without reading (`known_pages`).
 
 **Full speed.** Windows runs a program without a window in front on the slow cores of newer processors. `utils/full_speed.py` asks it
-not to while Moji translates, and puts the watching threads slightly ahead. Helper threads wait for a moment (`_step_aside`) while the
+not to while Moji translates, also for the offline translator, which is a program of its own (a page took 2.4 s instead of 0.7 s), and puts the watching threads slightly ahead. Helper threads wait for a moment (`_step_aside`) while the
 watching thread looks at the screen.
 
 ## The real tests
@@ -85,7 +89,8 @@ venv/Scripts/python -X utf8 -m tests.real.series --rounds 3 --first 1 --load --n
 ```
 
 - `--moji none` plays without Moji, `--moji <path to Moji.exe>` tests a built one, `--load` keeps the graphics card busy as a demanding game would.
-- A round leaves almost 1 GB in `dist/real`. Leave the PC alone while it plays.
+- `python -m tests.real.replay <round>` gives the game pictures of a saved round to Moji again, without the game.
+- A round leaves about 1 GB in `dist/real`. After judging, `series` makes that about 50 to 130 MB (a film instead of pictures), unless you add `--keep`. Leave the PC alone while it plays.
 - `judge.py` measures with OCR and by color, so its list can contain mistakes of its own, mostly in "away from its text". Look at the pictures (`tests.real.show`) before you change Moji because of them.
 - The recorder can't keep up with 60 full pictures a second at 1080p. So `frames` there is a limit of the recorder, not of the game.
 - If the game stays black, its OpenGL pictures don't reach the screen. That happened after the PC had been locked. The tests therefore use its Vulkan mode (`MOJI_TEST_DRIVER`).

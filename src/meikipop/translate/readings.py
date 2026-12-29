@@ -71,12 +71,14 @@ class Place:
     last: str = ""
     in_a_row: int = 0
     missed: int = 0         # readings in a row without it
+    disputed: bool = False  # the last reading said something else, but not often or certainly enough
 
     def add(self, text, weight, now):
         self.votes[text] += weight
         self.read, self.seen_at = self.read + 1, now
         self.in_a_row = self.in_a_row + 1 if text == self.last else 1
         self.last, self.missed = text, 0
+        self.disputed = False
         if self.votes[self.text] <= min(1, self.votes[text]):  # read only once so far, so that one is no better than this one
             self.text = text
         best = max(self.votes, key=lambda t: (self.votes[t], t == self.text))
@@ -84,6 +86,7 @@ class Place:
             self.text = best if self.in_a_row < IN_A_ROW else text
             if self.in_a_row == IN_A_ROW:
                 self.votes = Counter({text: self.votes[text]})
+        self.disputed = shape(self.text) != shape(text)
 
     @property
     def readable(self):
@@ -104,13 +107,15 @@ class Readings:
 
     def __init__(self):
         self.places = []
+        self.disputed = []  # boxes of the texts whose last reading was not believed
 
     def clear(self):
         self.places = []
 
-    def settle(self, paragraphs, now, whole=True) -> list:
+    def settle(self, paragraphs, now, whole=True, changed=()) -> list:
         """The same paragraphs, each with the reading that its place had most often. Without the ones that can't be read
-        reliably: there the original is better than a translation that keeps changing. `whole`: everything on the screen was read."""
+        reliably: there the original is better than a translation that keeps changing. `whole`: everything on the screen was read.
+        `changed`: boxes in which the letters look different than before."""
         self.places = [p for p in self.places if now - p.seen_at < REMEMBER]
         result, by_height, seen = [], {}, set()
         for place in self.places:
@@ -123,7 +128,11 @@ class Readings:
             row = int(box[1] * 20)
             place = next((k for r in (row, row - 1, row + 1) for k in by_height.get(r, ())
                           if _same_place(k.box, box) and any(alike(p.full_text, t) for t in (k.text, *k.votes))), None)
-            if place is not None and place.missed >= AWAY and place.text != p.full_text:
+            # Enabled became Disabled, for example: the letters look different, and the OCR is certain of what it read. Of 980 labels
+            # of a real game, 98% of the right readings were certain, and the only wrong ones among those lacked the end of a word
+            other = place is not None and is_certain(p) and shape(p.full_text) != shape(place.text) and \
+                any(_same_place(c, place.box) for c in changed)
+            if place is not None and (other or place.missed >= AWAY and place.text != p.full_text):
                 self.places = [k for k in self.places if k is not place]
                 by_height[int(place.box[1] * 20)].remove(place)
                 place = None
@@ -140,6 +149,7 @@ class Readings:
             place.add(p.full_text, 1.0 if is_certain(p) else 0.5, now)
             if place.readable:
                 result.append(p if place.text == p.full_text else replace(p, full_text=place.text))
+        self.disputed = [k.box for k in self.places if k.disputed and id(k) in seen]
         for place in self.places if whole else ():
             place.missed += id(place) not in seen
         return result

@@ -76,6 +76,19 @@ def monitor_at(x, y):
     return user.MonitorFromPoint((y & 0xFFFFFFFF) << 32 | (x & 0xFFFFFFFF), 2)
 
 
+def taskbar_at(monitor):
+    """The taskbar of this monitor, or None. One that hides by itself comes up over the game while an app wants attention."""
+    user = ctypes.WinDLL("user32")
+    user.FindWindowExW.restype, user.FindWindowExW.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user.MonitorFromWindow.restype, user.MonitorFromWindow.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint]
+    for kind in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        bar = None
+        while bar := user.FindWindowExW(None, bar, kind, None):
+            if user.MonitorFromWindow(bar, 2) == monitor:
+                return bar
+    return None
+
+
 def link_models(folder):
     """The translator that this PC has. Links to its files, so nothing is copied and the user's own can't be changed or deleted."""
     target = Path(folder) / "offline_translator"
@@ -293,6 +306,8 @@ def play(language, moji, seed, folder, parts=PARTS, whole_screen=False, screen_n
         recorders["screen"] = Helper("tests.real.recorder", "monitor", monitor_at(screen["left"] + 9, screen["top"] + 9), folder / "screen.pkl")
         if app:
             recorders["overlay"] = Helper("tests.real.recorder", "window", places["overlay"], folder / "overlay.pkl", "0,0,0,0")
+        if bar := taskbar_at(monitor_at(screen["left"] + 9, screen["top"] + 9)):
+            places["taskbar"] = bar
         watcher = Watcher(places)
         watcher.start()
         time.sleep(0.5)

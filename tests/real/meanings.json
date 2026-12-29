@@ -1,0 +1,1196 @@
+{
+ "ja": {
+  "いちについて": {
+   "right": [
+    "On Your Marks!"
+   ]
+  },
+  "いつもログイン画面を表示": {
+   "right": [
+    "Always display login screen"
+   ]
+  },
+  "いろいろな設定": {
+   "right": [
+    "Various settings"
+   ]
+  },
+  "きゅうばん目の前にいるライバルのカートに投げつけると相手を後ろへ引っ張り後ろに投げつけると相手の視界を塞ぐことができます": {
+   "poor": [
+    "Throw it at the rival's cart in front of you and pull the opponent back...",
+    "Quick-throw - Throw it at the rival's cart in front of you to pull them back..."
+   ]
+  },
+  "この鍵の付いてるボタンを見かけたら条件を達成してアンロックしよう": {
+   "right": [
+    "Find the button with this key and unlock it by meeting the conditions!"
+   ]
+  },
+  "で加速とで操作してください": {
+   "right": [
+    "Use the up key to accelerate, and use the left and right keys to maneuver."
+   ]
+  },
+  "ぼかし効果のレベル": {
+   "right": [
+    "Blur effect level"
+   ]
+  },
+  "よーい": {
+   "right": [
+    "Ready!",
+    "On Your Marks!"
+   ]
+  },
+  "アドオン": {
+   "right": [
+    "Add-on"
+   ]
+  },
+  "インターネットに接続する": {
+   "right": [
+    "Connect to the internet"
+   ]
+  },
+  "インターネット設定": {
+   "right": [
+    "Internet Settings"
+   ]
+  },
+  "インターフェース": {
+   "right": [
+    "Interface"
+   ]
+  },
+  "ウィンドウの位置を記憶させる": {
+   "right": [
+    "Remember window position"
+   ]
+  },
+  "オフライン対戦": {
+   "right": [
+    "Offline Battle"
+   ]
+  },
+  "オフライン対戦レイアウト": {
+   "right": [
+    "Offline Match / Layout"
+   ]
+  },
+  "オンライン": {
+   "right": [
+    "Online"
+   ]
+  },
+  "オーディオ": {
+   "right": [
+    "Audio"
+   ]
+  },
+  "カスタマイズ": {
+   "right": [
+    "Customize..."
+   ]
+  },
+  "カスタム": {
+   "right": [
+    "Custom"
+   ]
+  },
+  "カメラ": {
+   "right": [
+    "Camera"
+   ]
+  },
+  "カメラ設定": {
+   "right": [
+    "Camera Settings"
+   ]
+  },
+  "カートの種類": {
+   "right": [
+    "Cart Type"
+   ]
+  },
+  "グラフィックス": {
+   "right": [
+    "Graphics"
+   ]
+  },
+  "ケーキライバルのカートに投げつけると爆発します相手の近くにいる時や真っすぐな道で使うと効率的です爆風で近くにいるカートにも有効です": {
+   "poor": [
+    "Throw it at the cake rival's cart and it explodes. When you are near the opponent...",
+    "Throw it at the cake rival's cart and it explodes. When near the opponent or when..."
+   ]
+  },
+  "ゲームモード": {
+   "right": [
+    "Game Mode"
+   ]
+  },
+  "ジッパー使うとカートが急加速します制御が難しくなるのでご注意ください": {
+   "right": [
+    "Using the zipper causes the cart to accelerate rapidly. Be careful, as it becomes difficult to control...",
+    "Using the zipper causes the cart to accelerate rapidly. Please be careful, as control will become difficult.",
+    "Zipper Using this will cause the cart to accelerate rapidly. Please be careful, as it will be",
+    "Zipper"
+   ]
+  },
+  "スタート": {
+   "right": [
+    "Start!"
+   ]
+  },
+  "ストーリー": {
+   "right": [
+    "Story"
+   ]
+  },
+  "スワッパー使うと箱がバナナニトロが風船ガムにそれぞれ入れ替わります": {
+   "right": [
+    "The swapper, when used, swaps the box with a banana, and the nitro with a balloon gum.",
+    "The swapper, when used, swaps the box with a banana, and the nitro with a bubblegum."
+   ]
+  },
+  "チュートリアルをはじめる": {
+   "right": [
+    "Start tutorial"
+   ]
+  },
+  "ドリフトボタンを押すとドリフトが出来ます小刻みにドリフトをすることで小回りもできますドリフトを続けて黄色い火花が出る時に放すとスピードアップします赤い火花が出るまでするとさらに強くスピードアップしますドリフト中は常に曲がっている状態なので方向をうまく決めてからドリフトしましょう": {
+   "right": [
+    "Press the drift button to drift. By drifting in short bursts, you can also make tight turns. If you keep drifting and release it when yellow sparks appear, you will speed up. If you let it go when the red sparks appear, the speed increases even more. While drifting, you are constantly turning, so decide your direction well before drifting..."
+   ]
+  },
+  "ニトロを集めてニトロボタンを押すとスピードアップします画面の右下にあるメーターで現在のニトロの量を見ることができますニトロボタンは操作設定で表示されるものにならってます": {
+   "right": [
+    "Collect nitro and press the nitro button to speed up. You can see the current amount of nitro on the meter in the bottom right of the screen. The nitro button is now displayed in the operation settings."
+   ]
+  },
+  "ハエたたき近寄るカートをぶっ潰していきますカートにくっ付いたパラシュートと爆弾を払いのけることもできますよ": {
+   "right": [
+    "Fly swat - I'll smash the approaching cart. The parachute stuck to the cart..."
+   ]
+  },
+  "バスケットボール一番前の人を追いかけて爆発して攻撃し進路上に他のカートがいたらおしつぶします": {
+   "right": [
+    "Basketball - Chase the person in front and explode to attack, and on the path, other...",
+    "Basketball - Chase the person in front and explode to attack, and other cars on the road..."
+   ]
+  },
+  "バナナ": {
+   "right": [
+    "Banana"
+   ]
+  },
+  "バナナを避けよう": {
+   "right": [
+    "Avoid the banana!"
+   ]
+  },
+  "パラシュート順位が高いカートを急減速させます": {
+   "right": [
+    "Parachute - Rapidly decelerates the cart with a high rank."
+   ]
+  },
+  "パワーアップ": {
+   "right": [
+    "Power-up"
+   ]
+  },
+  "フルスクリーン": {
+   "right": [
+    "Fullscreen"
+   ]
+  },
+  "プレイヤー": {
+   "right": [
+    "Players"
+   ]
+  },
+  "プレイヤーハンデを有効にする": {
+   "right": [
+    "Enable player handicap"
+   ]
+  },
+  "ヘルプ": {
+   "right": [
+    "Help"
+   ],
+   "wrong": [
+    "Help end closed connection without response)) Offline translator failed: ('Conn RemoteDisconnected('Remote"
+   ]
+  },
+  "ボウリングボール当たるまで真っすぐ転び壁に当たると跳ね返ります後ろを向くと後ろへ投げつけることが出来ます": {
+   "right": [
+    "The bowling ball rolls straight until it hits the wall and bounces back. Then..."
+   ]
+  },
+  "ポーズ": {
+   "right": [
+    "Pause"
+   ]
+  },
+  "マルチプレイヤー": {
+   "right": [
+    "Multiplayer"
+   ]
+  },
+  "レンダリング解像度": {
+   "right": [
+    "Rendering resolution"
+   ]
+  },
+  "レースが始まる直前よーいの時に加速ボタンを長押してスタートダッシュができます": {
+   "right": [
+    "Hold the accelerate button down when it says \"Get ready\" right before the race to get a start dash."
+   ]
+  },
+  "レースをやめる": {
+   "right": [
+    "Quit race"
+   ]
+  },
+  "レースをやり直す": {
+   "right": [
+    "Restart race"
+   ],
+   "wrong": [
+    "new race"
+   ]
+  },
+  "レースを続ける": {
+   "right": [
+    "Continue race",
+    "Continue the race"
+   ]
+  },
+  "一人で遊ぶ": {
+   "right": [
+    "Single Player"
+   ]
+  },
+  "効果音": {
+   "right": [
+    "Sound Effects"
+   ]
+  },
+  "勝利するのに回収できるパワーアップがあります": {
+   "right": [
+    "There are power-ups you can collect to win:"
+   ]
+  },
+  "垂直同期": {
+   "right": [
+    "V-Sync"
+   ]
+  },
+  "基本設定": {
+   "right": [
+    "Basic Settings"
+   ]
+  },
+  "操作": {
+   "right": [
+    "Controls"
+   ]
+  },
+  "新しいレースを設定": {
+   "right": [
+    "New Race",
+    "Set up a new race"
+   ],
+   "wrong": [
+    "Start a Set",
+    "Set a new race Set",
+    "Set"
+   ],
+   "poor": [
+    "Set a new race"
+   ]
+  },
+  "新しい解像度を適用する": {
+   "right": [
+    "Apply new resolution"
+   ]
+  },
+  "最大fps": {
+   "right": [
+    "Max FPS"
+   ]
+  },
+  "有効": {
+   "right": [
+    "Enable"
+   ]
+  },
+  "標準": {
+   "right": [
+    "Standard"
+   ]
+  },
+  "横": {
+   "right": [
+    "Horizontal"
+   ]
+  },
+  "特殊効果レベル": {
+   "right": [
+    "Special Effect Level"
+   ]
+  },
+  "現在のキーバインドは設定で変更できます": {
+   "right": [
+    "Current keybinds can be changed in settings"
+   ]
+  },
+  "画面の解像度": {
+   "right": [
+    "Screen resolution"
+   ]
+  },
+  "言語": {
+   "right": [
+    "Language"
+   ]
+  },
+  "設定": {
+   "right": [
+    "Settings"
+   ]
+  },
+  "読み込み中": {
+   "right": [
+    "Loading..."
+   ]
+  },
+  "青いプレゼントを集めよう中には武器や色んなパワーアップが入ってるよ": {
+   "right": [
+    "Let's collect blue presents; some contain weapons and various power-ups."
+   ]
+  },
+  "音量": {
+   "right": [
+    "Volume"
+   ]
+  },
+  "風船ガム身を守るために使うことができ後ろに足止めガムとして落とすことも出来ます": {
+   "right": [
+    "Balloon gum - can be used for self-defense, or as a rear-guard gum to set someone up..."
+   ]
+  }
+ },
+ "ko": {
+  "개인설정": {
+   "right": [
+    "Personal settings.."
+   ]
+  },
+  "게임모드": {
+   "right": [
+    "Game Mode"
+   ]
+  },
+  "경주다시시작": {
+   "right": [
+    "Restart Race"
+   ]
+  },
+  "경주로돌아가기": {
+   "right": [
+    "Return to race"
+   ]
+  },
+  "경주종료": {
+   "right": [
+    "End Race"
+   ]
+  },
+  "교환선물상자들은바나나로니트로캔은풍선껌으로그리고그반대로짧은시간동안바뀝니다": {
+   "poor": [
+    "Exchange - Gift boxes are bananas, nitro cans are bubblegum, and vice versa short poems..."
+   ]
+  },
+  "그래픽": {
+   "right": [
+    "Graphics"
+   ]
+  },
+  "그래픽효과레벨": {
+   "right": [
+    "Graphics effect level"
+   ]
+  },
+  "기타옵션": {
+   "right": [
+    "Other Options"
+   ]
+  },
+  "낙하산모든카트들의속도를늦춰줍니다": {
+   "right": [
+    "Parachute - Slows down the speed of all carts."
+   ]
+  },
+  "농구공1위플레이어뒤에튕겨서가는길에카트를뭉개고속도를늦출수있습니다": {
+   "right": [
+    "The basketball bounces off the top player and can destroy the cart on its way, slowing down its speed.",
+    "Basketball - Bounce off the top player, smash a cart on the way, and slow down..."
+   ]
+  },
+  "니트로를모으면원할때마다해당키또는버튼을눌러가속부스트를얻을수있도록해줘요현재니트로수치게이지는경주화면아래오른쪽에서볼수있어요": {
+   "right": [
+    "Collect Nitro to gain a boost whenever you press the corresponding key or button. You can see the nitro gauge value in the bottom right of the race screen.",
+    "Collect Nitro to gain a boost whenever you press the corresponding key or button. The current nitro gauge value can be seen in the bottom right of the race screen."
+   ]
+  },
+  "당신은경주가시작되기전셋에가속버튼을눌러출발부스트를얻을수있습니다": {
+   "poor": [
+    "Before Gyeongju begins, 'Three!' Press the accelerate button to get a boost."
+   ]
+  },
+  "당신은특수키또는버튼을눌러스키드할수있습니다연속적인짧은스키드는날카롭게회전하는데도움을줍니다중간스키드는속도를높이고긴스키드는더높여줄것입니다당신은스키드하는동안회전을멈출수없으므로먼저당신의카트를조심히향해주세요": {
+   "right": [
+    "You can slide by pressing a special key or button. Continuous short slides help you turn sharply. Medium skis increase speed, and long skis will give you more height. You can't stop turning while you're skiing, so please steer your kart first!",
+    "You can slide by pressing a special key or button. Consecutive short slides help you rotate sharply. The middle ski will increase speed, and the long ski will increase height. You can't stop turning while you're skidding, so please steer your cart first!",
+    "You can use a special key or button to slide. Consecutive short slides help you rotate sharply. The middle ski will increase speed, and the long ski will increase height. You can't stop turning while skiing, so please steer your cart first!"
+   ]
+  },
+  "당신이이기기위해사용할수있는몇가지파워업들이있습니다": {
+   "right": [
+    "Here are a few power-ups you can use to win:"
+   ]
+  },
+  "도움말": {
+   "right": [
+    "Help"
+   ]
+  },
+  "디스플레이": {
+   "right": [
+    "Display"
+   ]
+  },
+  "뚫어뻥상대방뒤에던져서상대방을뒤로당기거나뒤를돌아볼때던져시야를가립니다": {
+   "right": [
+    "Plunger - Throw behind the opponent to pull them back, or throw it when they turn around to obscure their vision..."
+   ]
+  },
+  "레디": {
+   "right": [
+    "Ready"
+   ]
+  },
+  "렌더러해상도": {
+   "right": [
+    "Renderer resolution"
+   ]
+  },
+  "로가속하고및으로회전하세요": {
+   "right": [
+    "Accelerate up, and turn left and right."
+   ]
+  },
+  "멀티플레이어": {
+   "right": [
+    "Multiplayer"
+   ]
+  },
+  "바나나": {
+   "right": [
+    "Banana"
+   ]
+  },
+  "바나나를피하세요": {
+   "right": [
+    "Avoid the bananas!"
+   ]
+  },
+  "볼링공스트라이크하기전까지는직진하나벽에부딪치면튕겨나갑니다만약뒤를돌아본채로던지면뒤쪽으로던져집니다": {
+   "right": [
+    "Bowling ball - it goes straight until it hits a wall, then it bounces off. If..."
+   ]
+  },
+  "부가기능": {
+   "right": [
+    "Additional features",
+    "Add-on"
+   ]
+  },
+  "분할화면멀티플레이": {
+   "right": [
+    "Split-screen multiplayer"
+   ]
+  },
+  "분할화면멀티플레이어레이아웃": {
+   "right": [
+    "Split-screen multiplayer layout"
+   ]
+  },
+  "불러오는중": {
+   "right": [
+    "Loading..."
+   ]
+  },
+  "사용자설정": {
+   "right": [
+    "Custom..."
+   ]
+  },
+  "새경주설정": {
+   "right": [
+    "New Race Settings"
+   ]
+  },
+  "새해상도적용": {
+   "right": [
+    "Apply new resolution"
+   ]
+  },
+  "성능테스트": {
+   "right": [
+    "Performance Test"
+   ]
+  },
+  "셋": {
+   "right": [
+    "Ready!"
+   ]
+  },
+  "수직동기화": {
+   "right": [
+    "V-Sync"
+   ]
+  },
+  "수평": {
+   "right": [
+    "Horizontal"
+   ]
+  },
+  "슈퍼턱스카트도움말": {
+   "poor": [
+    "Super Tights Help",
+    "Super Tactus Help"
+   ]
+  },
+  "슈퍼턱스카트옵션": {
+   "poor": [
+    "Super Tights Options"
+   ]
+  },
+  "싱글플레이어": {
+   "right": [
+    "Single Player"
+   ]
+  },
+  "언어": {
+   "right": [
+    "Language"
+   ]
+  },
+  "오디오": {
+   "right": [
+    "Audio"
+   ]
+  },
+  "온라인": {
+   "right": [
+    "Online"
+   ]
+  },
+  "온라인로비에서채팅활성화": {
+   "right": [
+    "Enable chat in online lobby"
+   ]
+  },
+  "온라인매치에서채팅활성화": {
+   "right": [
+    "Enable chat in online matches"
+   ]
+  },
+  "옵션": {
+   "right": [
+    "Options"
+   ]
+  },
+  "위로가족하고왼쪽및오른쪽으로회전하세요": {
+   "right": [
+    "Accelerate up, and turn left and right."
+   ]
+  },
+  "음량": {
+   "poor": [
+    "Master Volume"
+   ]
+  },
+  "음악": {
+   "right": [
+    "Music"
+   ]
+  },
+  "이렇게생긴잠금이있는버튼이보이면도전을완료하여잠금을풀어야해요": {
+   "right": [
+    "If you see a button with this kind of lock, you have to complete the challenge to unlock it."
+   ]
+  },
+  "이름": {
+   "wrong": [
+    "This"
+   ]
+  },
+  "이야기모드": {
+   "right": [
+    "Story Mode"
+   ]
+  },
+  "인터넷에연결": {
+   "right": [
+    "Connect to the internet"
+   ]
+  },
+  "인터넷옵션": {
+   "right": [
+    "Internet Options"
+   ]
+  },
+  "인터페이스": {
+   "right": [
+    "Interface"
+   ]
+  },
+  "일반": {
+   "right": [
+    "General"
+   ]
+  },
+  "일시정지": {
+   "right": [
+    "Pause"
+   ]
+  },
+  "전체화면": {
+   "right": [
+    "Fullscreen"
+   ]
+  },
+  "조작": {
+   "right": [
+    "Controls"
+   ]
+  },
+  "지퍼당신에게강력한스피드부스트를줄것입니다그렇지만당신의카트가중심을잃지않도록조심하세요": {
+   "poor": [
+    "Zipper - This will give you a powerful speed boost. But your cart is mid..."
+   ]
+  },
+  "창위치기억": {
+   "right": [
+    "Remember window position"
+   ]
+  },
+  "최대fps": {
+   "right": [
+    "Max FPS",
+    "Maximum FPS"
+   ]
+  },
+  "카메라": {
+   "right": [
+    "Camera"
+   ]
+  },
+  "카메라설정": {
+   "right": [
+    "Camera Settings"
+   ]
+  },
+  "카트등급": {
+   "right": [
+    "Kart Rank"
+   ]
+  },
+  "케이크가장가까운경쟁자에게던지며좁은범위와긴직선방향에서효과적입니다또한가까운다른카트에도폭발의영향을줍니다": {
+   "right": [
+    "Cake - Effective when thrown at the nearest opponent with a narrow range and long straight trajectory..."
+   ]
+  },
+  "튜토리얼시작": {
+   "right": [
+    "Start Tutorial"
+   ]
+  },
+  "파란선물상자를모으세요파워업을줄것입니다": {
+   "right": [
+    "Collect blue gift boxes, they will give you power-ups."
+   ]
+  },
+  "파리채카트를가까이에서뭉개서적들의속도를늦춥니다낙하산과폭탄을제거하는데에도사용될수있습니다": {
+   "poor": [
+    "Whip - Crush the cart up close to slow down the enemy's speed. Drop the parachute and the bomb..."
+   ]
+  },
+  "파워업": {
+   "right": [
+    "Power Up"
+   ]
+  },
+  "표준": {
+   "right": [
+    "Standard"
+   ]
+  },
+  "풍선껌방어막으로자신을상대방의공격으로부터1회방어하거나또는뒤를돌아볼때사용하여자신뒤에끈적한분홍웅덩이를남깁니다": {
+   "right": [
+    "Bubble Gum - Defend yourself from an opponent's attack once, or turn around..."
+   ]
+  },
+  "플레이어": {
+   "right": [
+    "Players"
+   ]
+  },
+  "플레이어마다핸디캡을활성화": {
+   "right": [
+    "Activate handicap for each player"
+   ]
+  },
+  "항상로그인화면을보여주기": {
+   "right": [
+    "Always show the login screen"
+   ]
+  },
+  "해상도": {
+   "right": [
+    "Resolution"
+   ]
+  },
+  "현재설정에서성능테스트": {
+   "right": [
+    "Performance Test in current settings"
+   ]
+  },
+  "현재키할당은옵션메뉴에서볼변경할수있습니다": {
+   "right": [
+    "Current key assignments can be viewed/changed in the options menu."
+   ]
+  },
+  "활성화": {
+   "right": [
+    "Enable"
+   ]
+  },
+  "효과음": {
+   "right": [
+    "Sound Effects"
+   ]
+  },
+  "흐림효과레벨": {
+   "poor": [
+    "Fog effect level"
+   ]
+  }
+ },
+ "zh_CN": {
+  "supertuxkart帮助": {
+   "right": [
+    "SuperTuxkart help"
+   ]
+  },
+  "supertuxkart选项": {
+   "right": [
+    "SuperTuxkart options"
+   ]
+  },
+  "下面这些道具可以帮助您取得游戏的胜利": {
+   "right": [
+    "These items can help you win the game:"
+   ]
+  },
+  "互联网设置": {
+   "right": [
+    "Internet Settings"
+   ]
+  },
+  "交换器使得箱子和香蕉皮氮气和泡泡糖在短时间内暂时交换": {
+   "right": [
+    "Exchanger - Temporarily swaps boxes and banana peels, nitrogen, and bubble gum in a short time."
+   ]
+  },
+  "使用新的分辨率": {
+   "right": [
+    "Use new resolution"
+   ]
+  },
+  "保存窗口位置": {
+   "right": [
+    "Save window position"
+   ]
+  },
+  "保龄球在击中车辆前一直向前滚动碰到墙壁会反弹在向后看的时候保龄球可以向后发射": {
+   "right": [
+    "Bowling - keeps rolling forward until it hits a vehicle, bounces off walls, and when looking backward, the bowling...",
+    "Bowling ball - keeps rolling forward before hitting a vehicle, bounces off walls when looking backward, the bowling ball..."
+   ]
+  },
+  "全屏幕": {
+   "right": [
+    "Fullscreen"
+   ]
+  },
+  "分屏多人游戏": {
+   "right": [
+    "Split-screen multiplayer game"
+   ]
+  },
+  "分屏方式": {
+   "right": [
+    "Split screen mode"
+   ]
+  },
+  "分辨率": {
+   "right": [
+    "Resolution"
+   ]
+  },
+  "剧情模式": {
+   "right": [
+    "Story Mode"
+   ]
+  },
+  "加速会使您速度提升但要注意不要失去对赛车的控制": {
+   "right": [
+    "Boost - This will increase your speed. But be careful not to lose control of the car!"
+   ]
+  },
+  "单人游戏": {
+   "right": [
+    "Single Player"
+   ],
+   "wrong": [
+    "Multiplayer"
+   ]
+  },
+  "可以在选项菜单中查看更改当前按键设置": {
+   "right": [
+    "* You can view/change current key settings in the \"Options\" menu."
+   ]
+  },
+  "各就各位": {
+   "right": [
+    "On Your Marks!"
+   ]
+  },
+  "图像": {
+   "right": [
+    "Graphics"
+   ]
+  },
+  "图形特效等级": {
+   "right": [
+    "Graphics Effect Level"
+   ]
+  },
+  "在比赛中开启聊天": {
+   "right": [
+    "Open chat during the match"
+   ]
+  },
+  "在游戏大堂中开启聊天": {
+   "right": [
+    "Open chat in the game lobby"
+   ]
+  },
+  "在线": {
+   "right": [
+    "Online"
+   ]
+  },
+  "在预备显示时按加速按钮可以得到启动加速": {
+   "right": [
+    "Press the accelerate button when \"Prepare\" is displayed to get startup acceleration."
+   ]
+  },
+  "垂直同步": {
+   "right": [
+    "V-Sync"
+   ]
+  },
+  "多人游戏": {
+   "wrong": [
+    "Single Player"
+   ],
+   "right": [
+    "Multiplayer"
+   ]
+  },
+  "如果您看到一个按钮带有像这样的锁的图标您就必须要先完成其它一些挑战赛才能解锁它": {
+   "right": [
+    "If you see a button with a lock icon like this, you must complete some other challenges first to unlock it."
+   ]
+  },
+  "已启用": {
+   "right": [
+    "Enabled"
+   ]
+  },
+  "帮助": {
+   "right": [
+    "Help"
+   ]
+  },
+  "常规": {
+   "right": [
+    "General"
+   ]
+  },
+  "开启每个玩家的让赛功能": {
+   "poor": [
+    "Enable the challenge feature for each player"
+   ]
+  },
+  "开始": {
+   "right": [
+    "Start!",
+    "Ready!"
+   ]
+  },
+  "开始教学关": {
+   "right": [
+    "Start Tutorial Level"
+   ]
+  },
+  "开始新游戏": {
+   "right": [
+    "New Game"
+   ]
+  },
+  "性能测试": {
+   "right": [
+    "Performance Test"
+   ]
+  },
+  "总是显示登录界面": {
+   "right": [
+    "Always shows the login screen"
+   ]
+  },
+  "您可以通过按特殊键或按钮来漂移短距离的漂移有助于急转弯而中等长度的漂移将提高您的速度长的更是如此在漂移时您不能停止转弯所以您要小心地控制您的赛车": {
+   "right": [
+    "You can drift by pressing a special key or button. Short drifts help with sharp turns. And medium length drifts will increase your speed, and longer ones even more so. You can't stop"
+   ]
+  },
+  "按下键加速和控制方向": {
+   "right": [
+    "Press <Up> to accelerate, and use <Left> and <Right> to control direction."
+   ]
+  },
+  "操控": {
+   "right": [
+    "Controls"
+   ]
+  },
+  "收集氮气作为燃料当您按下正确的按键使用它时赛车可以得到很大的加速您可以在屏幕右侧看到当前燃料的数量": {
+   "right": [
+    "Collect nitrogen as fuel, and when you press the correct button to use it, the car will get a big boost. You can see the current fuel amount on the right side of the screen."
+   ]
+  },
+  "收集蓝色礼盒他们会助您一臂之力": {
+   "right": [
+    "Collect blue gift boxes, and they will help you."
+   ]
+  },
+  "显示": {
+   "right": [
+    "Display"
+   ]
+  },
+  "暂停": {
+   "right": [
+    "Pause"
+   ]
+  },
+  "最大fps": {
+   "right": [
+    "Max FPS",
+    "Max FP"
+   ]
+  },
+  "杂项": {
+   "right": [
+    "Miscellaneous"
+   ]
+  },
+  "标准": {
+   "right": [
+    "Standard"
+   ]
+  },
+  "模糊等级": {
+   "right": [
+    "Blur level"
+   ]
+  },
+  "横向分屏": {
+   "right": [
+    "Horizontal split screen"
+   ]
+  },
+  "正在读取": {
+   "right": [
+    "Loading"
+   ]
+  },
+  "泡泡糖用大泡泡来保护您或者在向后看时用在您身后留下一坨粘糊糊的粉红色的恶心东西": {
+   "right": [
+    "Bubble Gum - Use the big bubbles to protect you, or when looking back, leave a sticky mess behind you...",
+    "Bubble Gum - Use the big bubbles to protect you, or when looking back, leave a sticky, pink blob behind you..."
+   ]
+  },
+  "注意香蕉皮": {
+   "right": [
+    "Watch out for the banana peel!"
+   ]
+  },
+  "渲染分辨率": {
+   "right": [
+    "Render Resolution"
+   ]
+  },
+  "游戏模式": {
+   "right": [
+    "Game Mode"
+   ]
+  },
+  "玩家": {
+   "right": [
+    "Players"
+   ]
+  },
+  "界面": {
+   "right": [
+    "Interface"
+   ]
+  },
+  "相机": {
+   "right": [
+    "Camera"
+   ]
+  },
+  "相机设置": {
+   "right": [
+    "Camera Settings"
+   ]
+  },
+  "篮球跳向领先的玩家并可能会压扁其他赛车让其减速": {
+   "poor": [
+    "Jump onto the leading player and might flatten other cars to slow them down.",
+    "Jump towards the leading player and may flatten other cars to slow them down."
+   ]
+  },
+  "继续游戏": {
+   "right": [
+    "Continue"
+   ]
+  },
+  "自定义": {
+   "right": [
+    "Custom..."
+   ]
+  },
+  "自定义设置": {
+   "right": [
+    "Custom Settings..."
+   ]
+  },
+  "苍蝇拍会拍扁靠近的赛车使它们减速也可用于移除降落伞和炸弹": {
+   "right": [
+    "Fly swatter - can flatten nearby cars, causing them to slow down, and can also be used to remove parachutes and bombs."
+   ]
+  },
+  "蛋糕自动瞄准最近的敌人适合于短距离或正前方的对手它也会同时打击到其它靠近爆炸的车辆": {
+   "right": [
+    "Cake - Auto-aims at the nearest enemy, suitable for short-range or head-on opponents. It will also strike..."
+   ]
+  },
+  "语言": {
+   "right": [
+    "Language"
+   ]
+  },
+  "赛车种类": {
+   "right": [
+    "Race Types"
+   ]
+  },
+  "连接网络": {
+   "right": [
+    "Connect to network"
+   ]
+  },
+  "退出比赛": {
+   "right": [
+    "Exit match"
+   ]
+  },
+  "选项": {
+   "right": [
+    "Options"
+   ]
+  },
+  "道具": {
+   "right": [
+    "Items"
+   ]
+  },
+  "重新开始游戏": {
+   "right": [
+    "Restart Game"
+   ]
+  },
+  "附加组件": {
+   "right": [
+    "Add-ons"
+   ]
+  },
+  "降落伞减慢您前方所有玩家的速度": {
+   "right": [
+    "Parachute - Slows down the speed of all players in front of you."
+   ]
+  },
+  "音乐": {
+   "right": [
+    "Music"
+   ]
+  },
+  "音效": {
+   "right": [
+    "Sound Effects"
+   ]
+  },
+  "音量": {
+   "right": [
+    "Volume"
+   ]
+  },
+  "音频": {
+   "right": [
+    "Audio"
+   ]
+  },
+  "预备": {
+   "right": [
+    "Ready!",
+    "On Your Marks!"
+   ]
+  },
+  "香蕉": {
+   "right": [
+    "Banana"
+   ]
+  },
+  "马桶揣子向前发射可以把前面玩家向后拉同时您也会得到加速向后发射则可以把别人的视线挡住让他们看不清方向": {
+   "poor": [
+    "Toilet pouch - firing forward can pull the player in front backward, and you will also get a speed boost. Firing backward will..."
+   ]
+  }
+ }
+}

@@ -16,7 +16,7 @@ from .chrome_screen_ai_pb2 import VisualAnnotation
 from meikipop.config.config import config
 from meikipop.ocr.interface import OcrProvider, Paragraph, Word, BoundingBox
 from meikipop.ocr.providers.postprocessing import group_lines_into_paragraphs, is_korean, is_wanted, \
-    join_korean_words, without_icons
+    join_korean_words, separate_labels, without_icons
 from meikipop.utils.download import download_file
 from meikipop.utils.paths import paths
 
@@ -382,4 +382,5 @@ class ScreenAiOcr(OcrProvider):
                 block=getattr(line_box, 'block_id', None) if config.translate_enabled else None
             ))
 
-        return group_lines_into_paragraphs(join_korean_words(raw_lines, img_w / img_h))
+        lines = join_korean_words(raw_lines, img_w / img_h)
+        return group_lines_into_paragraphs(separate_labels(lines) if config.translate_enabled else lines)

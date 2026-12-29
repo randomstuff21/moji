@@ -14,8 +14,8 @@ class _State(ctypes.Structure):
     _fields_ = [("version", ctypes.c_ulong), ("decided", ctypes.c_ulong), ("throttled", ctypes.c_ulong)]
 
 
-def ask(on=True) -> bool:
-    """For Moji's own process. `on=False` leaves the decision to Windows again. Returns whether Windows agreed."""
+def ask(on=True, process=None) -> bool:
+    """For Moji's own process, or for one that it started: they don't get it from Moji. `process` is its handle. `on=False` leaves the decision to Windows again. Returns whether Windows agreed."""
     if sys.platform != "win32":
         return False
     try:
@@ -23,7 +23,7 @@ def ask(on=True) -> bool:
         kernel.GetCurrentProcess.restype = ctypes.c_void_p
         kernel.SetProcessInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
         state = _State(1, EXECUTION_SPEED if on else 0, 0)
-        return bool(kernel.SetProcessInformation(kernel.GetCurrentProcess(), POWER_THROTTLING, ctypes.byref(state), ctypes.sizeof(state)))
+        return bool(kernel.SetProcessInformation(process or kernel.GetCurrentProcess(), POWER_THROTTLING, ctypes.byref(state), ctypes.sizeof(state)))
     except (OSError, AttributeError):  # older than Windows 10 1709
         logger.debug("Windows can't be asked for full speed", exc_info=True)
         return False

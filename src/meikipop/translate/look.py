@@ -155,7 +155,7 @@ def _letter_colors(crop, inside, around, background, plain):
     sample = crop.reshape(-1, 3)[places[::max(1, len(places) // 3000)]].astype(np.float32)
     count = min(5, len(sample))
     cv2.setRNGSeed(1)  # the same picture must always give the same colors
-    _, _, centers = cv2.kmeans(sample, count, None, (3, 12, 2.0), 1, cv2.KMEANS_PP_CENTERS)
+    _, _, centers = cv2.kmeans(sample, count, None, (3, 12, 2.0), 3, cv2.KMEANS_PP_CENTERS)  # one try sometimes takes orange letters for the sand behind them
     # The nearest color for each pixel: |p - c|^2 = |p|^2 - 2pc + |c|^2, and |p|^2 is the same for every c
     away = cv2.transform(crop.astype(np.float32), np.hstack([-2 * centers, (centers ** 2).sum(axis=1, keepdims=True)]))
     labels = cv2.reduceArgMin(away.reshape(-1, count), 1).reshape(crop.shape[:2]).astype(np.uint8)

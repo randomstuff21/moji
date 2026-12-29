@@ -34,6 +34,7 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from meikipop.config.config import config
+from meikipop.utils import full_speed
 from meikipop.utils.graphics import graphics_memory, on_battery
 from meikipop.utils.paths import paths
 
@@ -546,6 +547,8 @@ class OfflineTranslator:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
                                     creationflags=flags, cwd=os.path.dirname(self._server_path()))
         job = _kill_with_parent(proc)
+        if sys.platform == "win32":  # it has no window, so Windows would run it on the slow cores: a page took 2.4 s instead of 0.7 s
+            full_speed.ask(process=int(proc._handle))
         with self._lock:
             self._proc, self._job, self._url, self._loaded = proc, job, "", level
         url = f"http://127.0.0.1:{port}"
@@ -671,7 +674,7 @@ class OfflineTranslator:
         """None if a short text got such a long answer that it can't be right."""
         began, job = time.perf_counter(), getattr(self._doing, "job", None)
         is_label = bool(context) and self._loaded == "lightweight" and len(text) <= EXPLAINS_ITSELF
-        r = self._http.post(url + "/v1/chat/completions", timeout=90, **({"stream": True} if job else {}), json={
+        r = self._post(url + "/v1/chat/completions", timeout=90, **({"stream": True} if job else {}), json={
             **({"stream": True} if job else {}), "temperature": 0, "max_tokens": 6 + 3 * len(text) if is_label else min(1024, 64 + 4 * len(text)),
             **build_request(MODELS[self._loaded or "original"].prompts, text, target_name, context)})
         r.raise_for_status()
@@ -689,6 +692,15 @@ class OfflineTranslator:
         if target_name == "English":  # the Gemma models often stop in the middle of this word, whatever it is translated from: 卸下, 해제, 装備解除
             answer = re.sub(r"^Une\b", "Unequip", answer)
         return answer
+
+    def _post(self, address, **request):
+        """The engine closes connections that weren't used for a few seconds, sometimes just when one is needed again."""
+        try:
+            return self._http.post(address, **request)
+        except requests.ConnectionError:
+            if not self._running():
+                raise
+            return self._http.post(address, **request)
 
     @staticmethod
     def _listen(response, job):

@@ -5,7 +5,6 @@
 Every language gets that many rounds, each a little different. The rounds need the second screen, so they run one after the other.
 The judges only work with the recordings: they run beside them, with less priority, so that they don't slow down the game."""
 import argparse
-import ctypes
 import json
 import os
 import shutil
@@ -13,14 +12,19 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
 from tests.real.play import OUTPUT, PARTS, ROOT
 
 
-def low():
-    ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)
+def judge(name, small):
+    with open(OUTPUT / name / "judge.txt", "w", encoding="utf-8") as log:
+        run = [sys.executable, "-X", "utf8", "-m"]
+        judged = subprocess.run([*run, "tests.real.judge", str(OUTPUT / name), "-v"], cwd=ROOT, stdout=log, stderr=log, creationflags=0x4000)
+        if small and not judged.returncode:
+            subprocess.run([*run, "tests.real.recorder", "small", str(OUTPUT / name)], cwd=ROOT, stdout=log, stderr=log, creationflags=0x4000)
 
 
 def main():
@@ -35,15 +39,16 @@ def main():
     parser.add_argument("--engine")
     parser.add_argument("--judges", type=int, default=3)
     parser.add_argument("--name", default="s")
+    parser.add_argument("--keep", action="store_true", help="keep the full recordings, 1 GB a round, instead of small ones")
     args = parser.parse_args()
-    judges, names, failed = [], [], []
+    judges, names, failed, pool = [], [], [], ThreadPoolExecutor(args.judges)
     if args.moji == "source":  # a copy, so that all rounds test the same code while somebody goes on working on it
         copy = OUTPUT / f"{args.name}-code"
         shutil.copytree(ROOT / "src", copy, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
         args.moji = f"source:{copy}"
 
     def waiting():
-        return [j for j in judges if j.poll() is None]
+        return [j for j in judges if not j.done()]
     for seed in range(args.first, args.first + args.rounds):
         for language in args.languages:
             name = f"{args.name}-{language}-{seed}"
@@ -58,9 +63,7 @@ def main():
             names.append(name)
             while len(waiting()) >= args.judges:
                 time.sleep(0.5)
-            log = open(OUTPUT / name / "judge.txt", "w", encoding="utf-8")
-            judges.append(subprocess.Popen([sys.executable, "-X", "utf8", "-m", "tests.real.judge", str(OUTPUT / name), "-v"], cwd=ROOT,
-                                           stdout=log, stderr=log, creationflags=0x4000))
+            judges.append(pool.submit(judge, name, not args.keep))
     while waiting():
         time.sleep(0.5)
     summary(names, failed)

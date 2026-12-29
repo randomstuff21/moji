@@ -98,4 +98,4 @@ Code paths are relative to `src/meikipop/`.
 
 ## Handoff file
 
-`Documents\Handoff\MOJI.md` tells another AI how to take over this project. When the user finalizes a decision, a milestone is reached or the next steps change, update it in the same task. Replace old lines instead of adding to them, keep it under two pages, and leave out bugs, daily progress, keys and passwords.
+`Documents\Handoff\MOJI.md` tells another AI how to take over this project. Only update it when I ask, never automatically. When you do, replace old lines instead of adding to them, keep it under two pages, and leave out bugs, daily progress, keys and passwords.

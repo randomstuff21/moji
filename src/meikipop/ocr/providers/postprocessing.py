@@ -112,6 +112,61 @@ def _letter_width(line: Paragraph) -> float:
     return statistics.median(steps) if steps else 0.0
 
 
+LABEL_GAP = 0.7  # letters of empty space between two labels of a row, at least
+
+
+def _edges(b: BoundingBox):
+    return b.center_x - b.width / 2, b.center_y - b.height / 2, b.center_x + b.width / 2, b.center_y + b.height / 2
+
+
+def separate_labels(lines: List[Paragraph]) -> List[Paragraph]:
+    """Two buttons that stand close beside each other are sometimes read as one line. The space between them doesn't prove it,
+    because a sentence may have one too, so what stands around them has to: the second line of one label is centered below
+    that label only, or there are more labels in the same row."""
+    result = list(lines)
+    for line in lines:
+        if line.is_vertical or len(line.words) < 4:
+            continue
+        letter = _letter_width(line)
+        gaps = [(_edges(b.box)[0] - _edges(a.box)[2], i) for i, (a, b) in enumerate(zip(line.words, line.words[1:]), 1)]
+        cuts = [i for gap, i in gaps if letter and gap > LABEL_GAP * letter]
+        parts = [line.words[a:b] for a, b in zip([0, *cuts], [*cuts, len(line.words)])]
+        if not cuts or min(sum(bool(CJK.match(w.text)) for w in part) for part in parts) < 2 or \
+                not _stands_beside_others(line, parts, lines, letter):
+            continue
+        # No longer in one block: the engine was wrong about what belongs together here
+        result[next(i for i, p in enumerate(result) if p is line)] = None
+        result += [Paragraph("".join(w.text for w in part).strip(), [*part[:-1], replace(part[-1], text=part[-1].text.rstrip())],
+                             _merge_bounding_boxes([w.box for w in part]), False, line.block) for part in parts]
+    return [p for p in result if p is not None]
+
+
+def _stands_beside_others(line, parts, lines, letter) -> bool:
+    left, _, right, _ = _edges(line.box)
+    row = 0
+    for other in lines:
+        if other is line or other.is_vertical or not 0.6 < other.box.height / line.box.height < 1.6:
+            continue
+        x0, _, x1, _ = _edges(other.box)
+        away = abs(other.box.center_y - line.box.center_y)
+        if away < 0.35 * line.box.height:
+            row += x0 - right > LABEL_GAP * letter or left - x1 > LABEL_GAP * letter
+        elif away < 1.9 * line.box.height and abs(x0 - left) > 0.6 * letter and abs(other.box.center_x - line.box.center_x) > 0.6 * letter:
+            for part in parts:
+                a, b = _edges(part[0].box)[0], _edges(part[-1].box)[2]
+                if x0 > a - 0.5 * letter and x1 < b + 0.5 * letter and abs((a + b) / 2 - other.box.center_x) < 0.6 * letter:
+                    return True
+    return row >= 2 and max(map(len, parts)) <= 12 and not re.search(r"[、。，,!?！？]", line.full_text)
+
+
+def _is_wrapped_end(a: Paragraph, b: Paragraph) -> bool:
+    """The last letter or two of a centered label that was too long for one line, such as the \u5b9a of \u65b0\u3057\u3044\u30ec\u30fc\u30b9\u3092\u8a2d\u5b9a."""
+    letter = _letter_width(a)
+    return config.translate_enabled and bool(re.fullmatch(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]{1,2}", b.full_text.strip())) and \
+        len(a.words) >= 6 and abs(a.box.center_x - b.box.center_x) < 0.6 * letter and \
+        0.8 < b.box.height / a.box.height < 1.25 and b.box.center_y - a.box.center_y < 1.6 * a.box.height
+
+
 # A line that ends or begins like this is in the middle of a sentence. A label isn't
 GOES_ON = re.compile(r"([をにがはもとでてへの、,・（(「『]|(\S+\s.*|\S{4,})[을를은는에고며],?)$")  # 무기고 (armory) is a whole word
 WENT_ON = re.compile(r"^[、。,.!?！？ぁぃぅぇぉっゃゅょァィゥェォッャュョーん々をがはにの）)」』]")
@@ -129,6 +184,8 @@ def _are_separate_labels(a: Paragraph, b: Paragraph, long_blocks=()) -> bool:
         return False
     if a.box.center_y > b.box.center_y:
         a, b = b, a
+    if _is_wrapped_end(a, b):
+        return False
     count = [len(re.sub(r"[\W_]", "", p.full_text)) for p in (a, b)]
     if _is_rest(b.full_text) and count[0] >= 7 and not re.search(r"[。.!?！？…]$", a.full_text.strip()) and \
             abs((a.box.center_x - a.box.width / 2) - (b.box.center_x - b.box.width / 2)) < 0.5 * a.box.width / count[0]:
