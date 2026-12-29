@@ -303,5 +303,66 @@ class TestOnScreen(unittest.TestCase):
         self.assertTrue((after != screen()).any())
 
 
+class TestLastCharacter(unittest.TestCase):
+    """スタート！ is centered with its wide exclamation mark, also when the OCR missed that one."""
+
+    def right(self, color=(255, 170, 10), outline=(0, 0, 0)):
+        image = np.full((160, 500, 3), 150, np.uint8)
+
+        def bar(x, wide, color, outline):
+            image[46:104, x - 4:x + wide + 4] = outline
+            image[50:100, x:x + wide] = color
+        for x in range(100, 300, 24):
+            bar(x, 12, (255, 170, 10), (0, 0, 0))
+        bar(325, 8, color, outline)
+        return looks.read_look(image, [(98, 48, 284, 102)], 52.0, False).ink[2]
+
+    def test_it_belongs_to_the_text(self):
+        self.assertEqual(self.right(), 333)
+
+    def test_something_else_beside_it_does_not(self):
+        self.assertLess(self.right(color=(60, 200, 80)), 310)
+        self.assertLess(self.right(outline=(150, 150, 150)), 310)
+
+
+class TestRowsOfAList(unittest.TestCase):
+    """Long rows fill their boxes from one end to the other, but they all begin at the same edge."""
+
+    def rows(self, *ends):
+        found = [looks.Look([(622, 221 + 94 * i, end, 255 + 94 * i)], 33.5, (0, 0, 0), (230, 200, 160), room=(621, 207 + 94 * i, 1873, 281 + 94 * i))
+                 for i, end in enumerate(ends)]
+        for look in found:
+            look.patch = np.zeros((1, 1, 3), np.uint8)
+        looks.set_alignment(found, 1920)
+        return [look.align for look in found]
+
+    def test_all_of_them_begin_at_the_left(self):
+        self.assertEqual(set(self.rows(1839, 1837, 1804, 1819, 1830, 1235, 1822, 1844, 1844)), {"left"})
+        self.assertEqual(set(self.rows(1844, 1846)), {"left"})
+
+
+class TestSwappedDots(unittest.TestCase):
+    def test_a_row_with_dots_in_the_wrong_order_is_one_line(self):
+        def word(x, y, w, h):
+            return Word("x", "", BoundingBox((x + w / 2) / 1000, (y + h / 2) / 100, w / 1000, h / 100))
+        words = [word(100 + 30 * i, 20, 28, 30) for i in range(8)] + [word(346, 45, 5, 5), word(343, 45, 5, 5)]
+        lines, _, _ = looks.text_lines(Paragraph("", words, BoundingBox(0.2, 0.4, 0.3, 0.3), False), 1000, 100)
+        self.assertEqual(len(lines), 1)
+        words = [word(100 + 30 * i, 20, 28, 30) for i in range(8)] + [word(100, 55, 28, 30)]
+        self.assertEqual(len(looks.text_lines(Paragraph("", words, BoundingBox(0.2, 0.4, 0.3, 0.3), False), 1000, 100)[0]), 2)
+
+
+class TestRoom(unittest.TestCase):
+    def test_a_label_diagonally_above_does_not_push_a_centered_one_aside(self):
+        room, box = QRectF(546, 546, 344, 78), QRectF(686, 593, 63, 30)
+        kept = blend._keep_clear(QRectF(room), box, [QRectF(456, 519, 227, 42)])
+        self.assertEqual((kept.left(), kept.right()), (room.left(), room.right()))
+        self.assertGreaterEqual(kept.top(), 561)
+
+    def test_text_beside_it_still_limits_the_room(self):
+        room, box = QRectF(100, 100, 400, 60), QRectF(100, 110, 80, 30)
+        self.assertLess(blend._keep_clear(QRectF(room), box, [QRectF(300, 105, 90, 30)]).right(), 300)
+
+
 if __name__ == "__main__":
     unittest.main()

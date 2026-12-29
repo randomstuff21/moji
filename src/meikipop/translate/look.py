@@ -15,6 +15,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
+LARGE = 36         # pixels. Letters of this size are a title, or a word in the middle of the picture
 BOLD = 0.1              # strokes this thick, compared to the size. Regular Chinese, Japanese and Korean fonts have up to 0.09, bold ones 0.09 to 0.12
 PLAIN_TOLERANCE = 7     # color difference (0-255) that still counts as the same plain background
 PLAIN_SHARE = 0.72      # how much of the surroundings must have that color
@@ -87,7 +88,8 @@ def text_lines(paragraph, width, height):
             a, b = (0, 2) if vertical else (1, 3)       # across the line
             c = 1 if vertical else 0                    # along the line
             shared = min(line[b], r[b]) - max(line[a], r[a])
-            if shared > 0.3 * min(line[b] - line[a], r[b] - r[a]) and r[c] >= groups[-1][-1][c] - 2:
+            # Beside it, and not back at the start of a line. The dots of "..." are sometimes in the wrong order
+            if shared > 0.3 * min(line[b] - line[a], r[b] - r[a]) and r[c] >= groups[-1][-1][c] - max(2, 0.4 * (line[b] - line[a])):
                 groups[-1].append(r)
                 continue
         groups.append([r])
@@ -255,6 +257,10 @@ def _ink(crop, lines, letters, color, outline, background, size):
         if not found:
             boxes.append((a, b, c, d))
             continue
+        if outline is not None and len(lines) == 1 and size >= LARGE:
+            right = _end_of_the_last_one(fill, _difference(crop, outline) <= 75, found, size)
+            if right > found[2]:
+                found, c = (*found[:2], right, found[3]), right
         rows, columns = np.flatnonzero(ours.any(axis=1)), np.flatnonzero(ours.any(axis=0))
         # The OCR's box is often too wide, but a side that is far inside it means that a letter has another color
         inner = round(size * 0.45), size if 1 in sparks else grow, round(size * 0.45), size if 3 in sparks else grow
@@ -265,6 +271,27 @@ def _ink(crop, lines, letters, color, outline, background, size):
         slants.append((_lean(ours), len(columns)))
     slant = max(slants, key=lambda s: s[1])[0] if slants else 0.0
     return boxes, slant, bool(depths) and statistics.median(depths) > BOLD
+
+
+def _end_of_the_last_one(fill, edges, found, size) -> int:
+    """The OCR often misses a wide "！" behind a large text. If one more character of the same color and outline stands right
+    beside the others, it belongs to them: the text would not be centered without it."""
+    _, b, c, d = found
+    x1, reach = min(fill.shape[1], c + round(1.2 * size)), round(0.9 * size)
+    if x1 - c < 4:
+        return c
+    y0, y1 = max(0, b - 2), min(fill.shape[0], d + 2)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(fill[y0:y1, c:x1].astype(np.uint8), connectivity=8)
+    right, tall = c, 0
+    for i in range(1, count):
+        x, y, w, h, n = stats[i]
+        if n < 0.01 * size * size or x > reach or x + w >= x1 - c or y == 0 or y + h >= y1 - y0:
+            continue
+        piece = (labels == i).astype(np.uint8)
+        around = (cv2.dilate(piece, np.ones((3, 3), np.uint8), iterations=2) > 0) & (cv2.dilate(piece, np.ones((3, 3), np.uint8)) == 0)
+        if edges[y0:y1, c:x1][around].mean() > 0.7:
+            right, tall = max(right, c + x + w), max(tall, h)
+    return int(right) if tall >= 0.45 * (d - b) else c
 
 
 def _drop_specks(own, stats, size):
@@ -937,6 +964,8 @@ def set_alignment(looks, width):
             best = "center"  # a button that is just as wide as its text
         if best == "left" and votes["center"] >= votes["left"] and look.room[0] > 0 and before > 1.5 * look.size:
             best = "center"  # the same beside icons. A text that lines up on the left has its edge there
+        if votes["left"] and x1 - x0 > 12 * look.size:
+            best = "left"  # the rows of a list. Long ones fill it, so their other ends are about the same too, which says nothing
         if votes[best] and best != "right" or votes["right"] > 1:
             look.align = best
             continue

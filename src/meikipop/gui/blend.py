@@ -103,18 +103,23 @@ def _rect(edges, scale):
 
 
 def _keep_clear(room: QRectF, box: QRectF, others):
-    """Shrink the room so the translation can't run into other text."""
+    """Shrink the room so the translation can't run into other text. If the other one is diagonally beside it, only the smaller
+    part of the room is given up: a centered label would move to the side otherwise."""
     for other in others:
         if not room.intersects(other) or box.intersects(other):
             continue
+        ways = []  # (how much of the room is lost, what to do)
         if other.left() >= box.right():
-            room.setRight(min(room.right(), other.left() - 4))
+            ways.append(((room.right() - other.left() + 4) / room.width(), room.setRight, min(room.right(), other.left() - 4)))
         elif other.right() <= box.left():
-            room.setLeft(max(room.left(), other.right() + 4))
-        elif other.top() >= box.bottom():
-            room.setBottom(min(room.bottom(), other.top() - 2))
+            ways.append(((other.right() + 4 - room.left()) / room.width(), room.setLeft, max(room.left(), other.right() + 4)))
+        if other.top() >= box.bottom():
+            ways.append(((room.bottom() - other.top() + 2) / room.height(), room.setBottom, min(room.bottom(), other.top() - 2)))
         elif other.bottom() <= box.top():
-            room.setTop(max(room.top(), other.bottom() + 2))
+            ways.append(((other.bottom() + 2 - room.top()) / room.height(), room.setTop, max(room.top(), other.bottom() + 2)))
+        if ways:
+            _, change, to = min(ways, key=lambda way: way[0])
+            change(to)
     return room
 
 
@@ -258,7 +263,13 @@ def _line_up(placed, fixed=()):
             return p.fits and (len(p.look.lines) == 1 if row else p.look.align == "left")
 
         def middle(p):
-            return p.rect.center().y() if row else p.rect.left()
+            if row:
+                return p.rect.center().y()
+            if not p.line_height or not p.text:
+                return p.rect.left()
+            font = _styled(p.base, p.look)  # fonts leave a different space before each letter, see _onto_letters
+            font.setPixelSize(p.font_px)
+            return p.rect.left() + QFontMetricsF(font).leftBearing(p.text[0])
         left_over = [p for p in placed if usable(p)]
         while left_over:
             first = left_over.pop(0)

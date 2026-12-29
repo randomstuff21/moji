@@ -11,6 +11,7 @@ import numpy as np
 from PyQt6.QtWidgets import QApplication
 
 from meikipop.config.config import config
+from meikipop.gui import translate_overlay
 from meikipop.gui.translate_overlay import TranslateController
 from meikipop.translate import offline, watch, worker as worker_module
 from meikipop.utils import window_order
@@ -362,6 +363,19 @@ class TestBackInPlace(unittest.TestCase):
         self.works = True
         self.controller._check_order()
         self.assertFalse(self.overlay.parked)
+
+    def test_it_tries_again_much_sooner_but_not_forever(self):
+        self.controller._order_timer.start(translate_overlay.ORDER_EVERY)
+        self.works = False
+        self.controller._check_order()
+        self.assertEqual(self.controller._order_timer.interval(), translate_overlay.SOON_EVERY)
+        for _ in range(translate_overlay.SOON_TRIES):
+            self.controller._check_order()
+        self.assertEqual(self.controller._order_timer.interval(), translate_overlay.ORDER_EVERY)
+        self.works = True
+        self.controller._check_order()
+        self.assertFalse(self.overlay.parked)
+        self.assertEqual(self.controller._order_timer.interval(), translate_overlay.ORDER_EVERY)
 
     def test_not_while_the_window_is_still_moved(self):
         self.overlay.parked = True

@@ -44,6 +44,7 @@ RECORDABLE = "MOJI_RECORDABLE" in os.environ  # for the tests, which record what
 STILL_AFTER = 90      # milliseconds without moving until a window counts as put down. Its translations come back then
 FADE = 100            # milliseconds in which the translations of a new page fade in
 ORDER_EVERY = 40      # milliseconds between two looks at the order of the windows, in case Windows didn't tell about a change
+SOON_EVERY, SOON_TRIES = 4, 50  # the same right after it did not work, and how many times
 
 
 def physical_to_logical(rect: dict) -> QRect:
@@ -495,6 +496,7 @@ class TranslateController(QObject):
         self._put_down = QTimer(self, singleShot=True, interval=STILL_AFTER)
         self._put_down.timeout.connect(self._windows_stand_still)
         self._order_timer = QTimer(self, interval=ORDER_EVERY)
+        self._soon = 0  # how many more times to look much more often
         self._order_timer.timeout.connect(self._check_order)
         worker.signals.result.connect(self._on_result)
         worker.signals.notice.connect(lambda text: self.mode_label.flash(text, 10000))
@@ -609,7 +611,8 @@ class TranslateController(QObject):
             overlay.show_blocks(area, group, host, frame)
             if self._put_down.isActive() or not chosen and host and window_order.frame_of(host) != frame:
                 overlay.park()
-        self._order_timer.start()
+        if not self._order_timer.isActive():
+            self._order_timer.start(ORDER_EVERY)
 
     def _window_changed(self, window, moved):
         """Windows says so. Right away, because every picture counts."""
@@ -619,17 +622,26 @@ class TranslateController(QObject):
             if window == overlay.host and window_order.frame_of(window) != overlay.host_frame:
                 overlay.park()  # it moves, or it was closed or minimized. What Moji draws would always be a little behind
                 self._put_down.start()
-            elif not overlay.parked and not moved:
-                overlay.put_in_order()
+            elif not overlay.parked and not moved and not overlay.put_in_order():
+                self._try_soon()
+
+    def _try_soon(self):
+        """Windows is just putting its windows in another order. The translations shouldn't be away for longer than that takes."""
+        self._soon = SOON_TRIES
+        self._order_timer.start(SOON_EVERY)
 
     def _check_order(self):
         for host in {o.host for o in self._overlays() if o.isVisible() and o.host}:
             self._window_changed(host, True)
         for overlay in self._overlays():
-            if overlay.isVisible() and not overlay.parked:
-                overlay.put_in_order()
+            if overlay.isVisible() and not overlay.parked and not overlay.put_in_order():
+                self._try_soon()
         if not self._put_down.isActive():  # Windows may have been too busy with its windows to put it in its place
             self._windows_stand_still()
+        if self._soon:
+            self._soon = self._soon - 1 if any(o.isVisible() and o.parked for o in self._overlays()) else 0
+            if not self._soon:
+                self._order_timer.start(ORDER_EVERY)
 
     def _windows_stand_still(self):
         """The translations of a window that was moved, or that could not be put in their place, come back."""

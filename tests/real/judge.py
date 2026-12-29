@@ -36,7 +36,7 @@ class Line:
     def __init__(self, text, rect, picture, fancy, number):
         self.text, self.rect, self.fancy, self.number = text, rect, fancy, number
         self.look = _gray(_cut(picture, rect))
-        self.ink = _ink(picture, rect)
+        self.ink = _ink(picture, rect, fancy)
         self.lives = []     # [start, end]
 
 
@@ -57,12 +57,20 @@ def _alike(a, b):
     return float((a * b).sum() / size) if size > 1 else 0.0
 
 
-def _ink(picture, rect):
+def _colored(part):
+    part = part[..., :3].astype(np.int16)
+    return (part.max(axis=-1) - part.min(axis=-1) > 110) & (part.max(axis=-1) > 180)
+
+
+def _ink(picture, rect, fancy=False):
     """The exact box of the letters."""
     k = max(5, (rect[3] - rect[1]) // 4 | 1)  # thin strokes, and not the edges of what is behind the letters
     x, y = max(rect[0] - 2 * k, 0), max(rect[1] - 2 * k, 0)  # with some space around: a narrow strip of background isn't a stroke
     gray = _gray(_cut(picture, (x, y, rect[2] + 2 * k, rect[3] + 2 * k)))
     thin = np.maximum(cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, np.ones((k, k))), cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((k, k))))
+    if fancy:  # only what has the color of the titles: over a moving picture there are strokes everywhere
+        color = _colored(_cut(picture, (x, y, rect[2] + 2 * k, rect[3] + 2 * k))).astype(np.uint8)
+        thin = thin * cv2.morphologyEx(color, cv2.MORPH_TOPHAT, np.ones((k, k), np.uint8))
     beside = thin[rect[1] - y:rect[3] - y]
     thin = beside[:, rect[0] - x:rect[2] - x]
     away = thin > max(0.22 * np.percentile(thin, 97), 12)  # dark letters may lie partly on something dark
@@ -117,10 +125,11 @@ def read(reader, picture):
             rect = max(rect[0], 0), max(rect[1], 0), min(rect[2], width), min(rect[3], height)
             if rect[2] - rect[0] < 8 or rect[3] - rect[1] < 8:
                 continue
+            colors = _colored(_cut(picture, rect))
             part = _cut(picture, rect).reshape(-1, 4)[:, :3].astype(int)
             behind = np.median(part, axis=0)
             # The game's titles: orange letters with a dark edge, over a picture
-            colored = ((part.max(1) - part.min(1) > 110) & (part.max(1) > 180)).mean() > 0.12 and behind.max() - behind.min() < 60
+            colored = colors.mean() > 0.12 and behind.max() - behind.min() < 60
             found.append((f"{text}#{i}" if len(lines) > 1 else text, rect, bool(colored)))
     return found
 
@@ -149,7 +158,7 @@ def find_lines(frames, reader):
                           _alike(x.look, _gray(_cut(picture, x.rect))) > 0.8), None)
             if known is None:
                 lines.append(Line(text, rect, picture, fancy, len(lines)))
-    here = {}
+    here, inks = {}, defaultdict(list)
     end = frames[-1][0]
     before = None
     for t, picture in pictures(frames):
@@ -160,12 +169,16 @@ def find_lines(frames, reader):
             if before is not None and before.shape == picture.shape and np.array_equal(part, _cut(before, x.rect)):
                 continue
             now = part.shape[:2] == x.look.shape and _alike(x.look, _gray(part)) > (0.72 if x.number in here else 0.8)
+            if now and before is not None and len(inks[x.number]) < 15:  # over a moving picture, one look isn't exact
+                inks[x.number].append(_ink(picture, x.rect, x.fancy))
             if now and x.number not in here:
                 here[x.number] = t
             elif not now and x.number in here:
                 x.lives.append([here.pop(x.number), t])
         before = picture
     for x in lines:
+        if len(inks[x.number]) >= 5:
+            x.ink = tuple(int(np.median(side)) for side in zip(*inks[x.number]))
         if x.number in here:
             x.lives.append([here[x.number], end])
         joined = []  # a light that passes over a text
@@ -231,6 +244,31 @@ def _strokes(part):
         return np.zeros(solid.shape, bool)
     away = np.abs(gray - np.median(gray[solid]))
     return (away > max(45, 0.45 * np.percentile(away[solid], 99.5))) & solid
+
+
+def _thin(part):
+    """Which pixels are lines and not whole areas: the cover may show two colors, because what is behind it has two."""
+    k = max(5, part.shape[0] // 3 | 1)
+    solid = part[..., 3] > 235
+    shape = np.ones((k, k), np.uint8)
+    thin = cv2.morphologyEx(solid.astype(np.uint8), cv2.MORPH_TOPHAT, shape) > 0  # letters beside the cover
+    if (area := solid & ~thin).any():
+        gray = _gray(part)
+        gray[~solid] = np.median(gray[area])
+        thin |= np.maximum(cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, shape), cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, shape)) > 30
+    return thin
+
+
+def _of_one_color(part, marks):
+    """Only the strokes with the color that most of the clearest ones have: a cover's edges have others."""
+    if marks.sum() < 20:
+        return marks
+    colors, gray = part[..., :3].astype(np.int16), _gray(part)
+    behind = np.median(gray[part[..., 3] > 235])
+    clear = marks & (np.abs(gray - behind) >= np.percentile(np.abs(gray - behind)[marks], 60))
+    usual = np.median(colors[clear], axis=0)
+    own = marks & (np.abs(colors - usual).max(axis=2) <= 30)
+    return own if own.sum() >= 0.3 * marks.sum() else marks
 
 
 def _same_drawing(a, b):
@@ -311,6 +349,8 @@ def judge(folder, reader=None):
             pages[_page(pages, start)].append(life)
             reference, region, gap, changed = None, None, None, False
             begin_at = np.searchsorted(times, start - 1e-6, "right") - 1
+            # The translation of the line before may wait for this one, see below. Until then it isn't this one's
+            waits = any(abs(e - start) < GONE_WITHIN and _next_line(o, e, lines) is x for o in lines for _, e in o.lives)
             for k in range(max(begin_at, 0), len(seen)):
                 t, picture = seen[k]
                 t = max(t, start)
@@ -320,7 +360,7 @@ def judge(folder, reader=None):
                 here = picture is not None and float((_cut(picture, x.rect)[..., 3] > 100).mean()) >= 0.5
                 if here and reference is None:
                     earlier = seen[begin_at][1] if begin_at >= 0 else None
-                    if k == begin_at or t - start < GONE_WITHIN and earlier is not None and \
+                    if k == begin_at or (waits or t - start < GONE_WITHIN) and earlier is not None and \
                             _same_drawing(_cut(earlier, x.rect), _cut(picture, x.rect)):
                         continue  # still what was there before this text
                     life["first"] = life["first"] or t
@@ -330,7 +370,9 @@ def judge(folder, reader=None):
                     reference = _cut(picture, region).copy()
                     life["reference"], life["region"] = reference, region
                     shown_before[x.number] = True
-                    _place(x, reference, region, lambda d: note("away from its text", t, x.text, d))
+                    alive = [y for y in lines if any(a2 <= t < b2 for a2, b2 in y.lives)]
+                    if not _is_one_for_both(x, picture, alive):
+                        _place(x, reference, region, lambda d: note("away from its text", t, x.text, d))
                     continue
                 if reference is None:
                     continue
@@ -401,9 +443,30 @@ def _page(pages, start):
     return next((p for p in pages if abs(p - start) < 0.12), start)
 
 
+def _is_one_for_both(x, picture, alive):
+    """Whether this line and the next one below or above it, which were read as two texts, are one sentence with one translation of a
+    single line. That one belongs in the middle between them."""
+    for y in alive:
+        upper, lower = sorted((x.rect, y.rect), key=lambda r: r[1])
+        if y is x or abs(upper[0] - lower[0]) > 4 or not -6 < lower[1] - upper[3] < 0.7 * (upper[3] - upper[1]):
+            continue
+        both = min(upper[0], lower[0]), upper[1], max(upper[2], lower[2]), lower[3]
+        part = _cut(picture, both)
+        rows = np.flatnonzero((_strokes(part) & _thin(part)).any(axis=1))
+        if len(rows) and np.diff(rows).max(initial=1) <= 4 and abs(rows[0] + rows[-1] - (both[3] - both[1])) / 2 <= AWAY + 1:
+            return True
+    return False
+
+
 def _place(x, reference, region, tell):
     """Is the translation where the text is? It may line up with it on the left, in the middle or on the right."""
-    marks = _strokes(reference)
+    marks = _strokes(reference) & _thin(reference)
+    marks = _of_one_color(reference, marks)
+    _, pieces, sizes, _ = cv2.connectedComponentsWithStats(marks.astype(np.uint8), connectivity=8)
+    # The edge of a cover is as tall as it, or a line of a pixel or two along it. The strip is half as tall again as the text
+    edge = (sizes[:, 3] > 0.85 * marks.shape[0]) | (sizes[:, 3] <= 2) & (sizes[:, 2] > 8)
+    if (left_over := marks & ~edge[pieces]).any():
+        marks = left_over
     rows, columns = np.flatnonzero(marks.sum(1) > 0), np.flatnonzero(marks.sum(0) > 0)
     if len(rows) < 3 or "#" in x.text:  # of several lines, only the whole has to fit
         return

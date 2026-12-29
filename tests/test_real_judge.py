@@ -40,6 +40,33 @@ class TestReach(unittest.TestCase):
         self.assertEqual(self.found((100, 160), (280, 460)), (72, 186))
         self.assertEqual(self.found((280, 460), (100, 160)), (240, 490))
 
+    def test_two_colors_behind_the_letters(self):
+        self.label((60, 200), (100, 160), 200, 0)
+        self.picture[16:44, 60:85, :3] = 40  # the left end of the cover is dark, like the picture behind it
+        self.picture[10:50, 196:200] = (20, 20, 20, 255)  # and its other edge
+        told, rect = [], (100, 20, 160, 40)
+        region = judge._reach(N(rect=rect), self.picture, [rect])
+        judge._place(N(text="設定", ink=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
+        self.assertEqual(told, [])
+
+    def test_one_translation_for_two_lines(self):
+        above, below = N(rect=(100, 5, 200, 25)), N(rect=(100, 32, 160, 52))
+        self.picture[3:55, 95:205] = (150, 150, 150, 255)
+        for x in range(100, 180, 8):
+            self.picture[20:38, x:x + 2, :3] = 0
+        self.assertTrue(judge._is_one_for_both(above, self.picture, [above, below]))
+        self.assertTrue(judge._is_one_for_both(below, self.picture, [above, below]))
+
+    def test_two_labels_of_a_list_are_two(self):
+        above, below = N(rect=(100, 5, 200, 25)), N(rect=(100, 32, 160, 52))
+        self.picture[3:55, 95:205] = (150, 150, 150, 255)
+        for x in range(100, 180, 8):
+            self.picture[8:22, x:x + 2, :3] = 0
+            self.picture[35:49, x:x + 2, :3] = 0
+        self.assertFalse(judge._is_one_for_both(above, self.picture, [above, below]))
+        self.picture[35:49, :, :3] = 150  # and one that is only on the first line isn't in the middle
+        self.assertFalse(judge._is_one_for_both(above, self.picture, [above, below]))
+
     def test_a_translation_in_a_wrong_place_is_still_reported(self):
         self.label((100, 160), (92, 212), 150, 0)
         told = []
@@ -47,6 +74,15 @@ class TestReach(unittest.TestCase):
         region = judge._reach(N(rect=rect), self.picture, [rect])
         judge._place(N(text="設定", ink=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
         self.assertEqual(len(told), 1)
+
+    def test_five_pixels_are_too_many(self):
+        for shift, times in ((0, 0), (3, 0), (5, 1), (-5, 1)):
+            self.setUp()
+            self.label((100, 160), (72 + shift, 191 + shift), 150, 0)
+            told, rect = [], (100, 20, 160, 40)
+            region = judge._reach(N(rect=rect), self.picture, [rect])
+            judge._place(N(text="設定", ink=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
+            self.assertEqual(len(told), times, (shift, told))
 
 
 if __name__ == "__main__":
