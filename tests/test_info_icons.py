@@ -98,7 +98,7 @@ class TestInfoIcons(SettingsCase):
                     icon.rect().translated(icon.mapToGlobal(QPoint(0, 0)))))
                 titles.append(icon.title)
         for title in list(settings_dialog.HELP) + [m.title for m in MODELS.values()]:
-            if title != "Magpie Compatibility":  # only on Windows
+            if title != "Right Place With Magpie":  # only on Windows
                 self.assertIn(title, titles)
         self.assertEqual(len(titles), len(set(titles)))
 

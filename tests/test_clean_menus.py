@@ -24,8 +24,19 @@ from meikipop.translate.readings import Readings, alike
 from tests.goals.features.fresh import FreshMoji
 
 app = QApplication.instance() or QApplication([])
-if "Yu Gothic UI" not in QFontDatabase.families():  # Qt's pretend desktop knows no Windows fonts
-    QFontDatabase.addApplicationFont(os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", "YuGothM.ttc"))
+FONT = os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", "YuGothM.ttc")
+usual_font = app.font()
+
+
+def setUpModule():
+    if "Yu Gothic UI" not in QFontDatabase.families():  # Qt's pretend desktop knows no Windows fonts
+        QFontDatabase.addApplicationFont(FONT)
+
+
+def tearDownModule():
+    """The other files were written for the pretend desktop's own font. FreshMoji sets another one too."""
+    QFontDatabase.removeAllApplicationFonts()
+    app.setFont(usual_font)
 
 
 def line(text, x, y, letter, block, sure=1.0):
@@ -91,7 +102,7 @@ class TestLabels(unittest.TestCase):
         self.assertEqual(len(self.texts(line("途中で終了", 100, 100, 30, 0), line("すると記録", 100, 145, 30, 0), line("が消えます", 100, 190, 30, 0))), 1)
 
 
-@unittest.skipUnless("Yu Gothic UI" in QFontDatabase.families(), "needs a Japanese Windows font")
+@unittest.skipUnless(os.path.exists(FONT), "needs a Japanese Windows font")
 class TestLetters(unittest.TestCase):
     def picture(self, slant):
         image = QImage(700, 200, QImage.Format.Format_RGB32)

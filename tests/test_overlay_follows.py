@@ -353,11 +353,12 @@ class TestCovered(FollowCase):
     def test_a_window_that_still_has_the_color_of_the_page(self):
         """Many windows are blank for a moment when they open. Only their edge can be seen then."""
         self.start_long()
+        end = next(b for b in self.shown if b.original == "設定を変更する").spot.drawn[2]  # depends on the PC's fonts
         x0, y0, x1, y1 = final = (300, 60, 760, 400)
         self.windows.insert(0, Window(2, final, "Another window"))
         edge = (120, 60, 60)
-        self.screen.front = [((x0, y0, x0 + 6, y1), edge), ((x1 - 6, y0, x1, y1), edge),
-                             ((x0, y0, x1, y0 + 6), edge), ((x0, y1 - 6, x1, y1), edge)]
+        self.screen.front = [((x0, y0, x0 + 16, y1), edge), ((x1 - 16, y0, x1, y1), edge),
+                             ((x0, y0, x1, y0 + 16), edge), ((x0, y1 - 16, x1, y1), edge)]
         self.look(every=0.03)
         blank = self.cut()
         self.screen.front = [(final, edge)]
@@ -365,7 +366,7 @@ class TestCovered(FollowCase):
         self.assertEqual(blank, self.cut())
         self.assertEqual(len(blank), 1)
         self.assertEqual(blank[0][0], 300)
-        self.assertGreater(blank[0][2], 600)  # up to the end of the translation
+        self.assertEqual(blank[0][2], end)  # up to the end of the translation
 
     def test_a_see_through_window_cuts_only_where_something_can_be_seen(self):
         self.start_long()
