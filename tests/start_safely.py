@@ -54,44 +54,66 @@ def windows_of(pids):
     return found
 
 
+class Started:
+    """Moji with a temporary folder, for as long as a `with` block runs. `settings`: other values than SETTINGS, as {section: {name:
+    value}}. `more(folder)` can put more files there before the start."""
+
+    def __init__(self, command, settings=None, more=None, env=None):
+        self.command, self.settings, self.more, self.env = command, settings or {}, more, env or {}
+
+    def __enter__(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="moji-start-", ignore_cleanup_errors=True)
+        self.folder = folder = self.temporary.name
+        with open(os.path.join(folder, "dictionary.pkl"), "wb") as f:
+            pickle.dump(DICTIONARY, f)
+        with open(os.path.join(folder, "config.ini"), "w", encoding="utf-8") as f:
+            for section in {**SETTINGS, **self.settings}:
+                values = {**SETTINGS.get(section, {}), **self.settings.get(section, {})}
+                f.write(f"[{section}]\n" + "".join(f"{k} = {v}\n" for k, v in values.items()))
+        if self.more:
+            self.more(folder)
+        self.output, self.log = os.path.join(folder, "output.txt"), os.path.join(folder, "moji.log")
+        with open(self.output, "w", encoding="utf-8") as out:
+            self.app = subprocess.Popen(self.command, env={**os.environ, "MOJI_DATA_DIR": folder,
+                                        "HF_HOME": os.path.join(folder, "models"), **self.env}, stdout=out, stderr=out)
+        return self
+
+    def read(self):
+        with open(self.log if os.path.exists(self.log) else self.output, encoding="utf-8", errors="replace") as f:
+            return f.read()
+
+    def wait_until_up(self, seconds=45):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and self.app.poll() is None and "is running" not in self.read():
+            time.sleep(0.2)
+
+    def is_safe(self):
+        """Whether it really used the temporary folder."""
+        return os.path.join(self.folder, "dictionary.pkl").lower() in self.read().lower()
+
+    def __exit__(self, *error):
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.app.pid)], capture_output=True)  # only our own
+        self.app.wait()
+        self.text = self.read()
+        self.temporary.cleanup()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("exe", nargs="?")
     parser.add_argument("--seconds", type=int, default=45, help="give up if Moji is not up by then")
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="moji-start-", ignore_cleanup_errors=True) as folder:
-        with open(os.path.join(folder, "dictionary.pkl"), "wb") as f:
-            pickle.dump(DICTIONARY, f)
-        with open(os.path.join(folder, "config.ini"), "w", encoding="utf-8") as f:
-            for section, values in SETTINGS.items():
-                values = {**values, **dict(s.split("=", 1) for s in args.set)} if section == "Translate" else values
-                f.write(f"[{section}]\n" + "".join(f"{k} = {v}\n" for k, v in values.items()))
-        output = os.path.join(folder, "output.txt")
-        command = [os.path.abspath(args.exe)] if args.exe else [sys.executable, "-X", "utf8", "-m", "meikipop.main"]
-        with open(output, "w", encoding="utf-8") as out:
-            app = subprocess.Popen(command, env={**os.environ, "MOJI_DATA_DIR": folder,
-                                                    "HF_HOME": os.path.join(folder, "models")}, stdout=out, stderr=out)
-        log = os.path.join(folder, "moji.log")
-
-        def read():
-            with open(log if os.path.exists(log) else output, encoding="utf-8", errors="replace") as f:
-                return f.read()
-        try:
-            end = time.monotonic() + args.seconds
-            while time.monotonic() < end and app.poll() is None and "is running" not in read():
-                time.sleep(0.2)
-            time.sleep(3)  # for windows that come up a moment later, and early crashes
-            running, windows = app.poll() is None, windows_of(children_of(app.pid))
-        finally:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(app.pid)], capture_output=True)  # only our own
-            app.wait()
-        text = read()
-        safe = os.path.join(folder, "dictionary.pkl").lower() in text.lower()
-        print(text)
-        print(f"still running at the end: {running}\nused the temporary folder: {safe}")
-        print("windows (title, left, top, width, height):", *(windows or ["none"]), sep="\n  ")
-        return 0 if running and safe and "is running" in text else 1
+    command = [os.path.abspath(args.exe)] if args.exe else [sys.executable, "-X", "utf8", "-m", "meikipop.main"]
+    with Started(command, {"Translate": dict(s.split("=", 1) for s in args.set)}) as moji:
+        moji.wait_until_up(args.seconds)
+        time.sleep(3)  # for windows that come up a moment later, and early crashes
+        running, windows = moji.app.poll() is None, windows_of(children_of(moji.app.pid))
+        safe = moji.is_safe()
+    print(moji.text)
+    print(f"still running at the end: {running}\nused the temporary folder: {safe}")
+    print("windows (title, left, top, width, height):", *(windows or ["none"]), sep="\n  ")
+    return 0 if running and safe and "is running" in moji.text else 1
 
 
 if __name__ == "__main__":
