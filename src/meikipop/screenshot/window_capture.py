@@ -17,7 +17,8 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 BGRA = 87               # DXGI_FORMAT_B8G8R8A8_UNORM
-BUFFERS = 2             # pictures that Windows keeps ready
+BUFFERS = 3             # pictures that Windows keeps ready. When all are full, it doesn't add newer ones
+STALE = 0.025           # a picture that is this old isn't the newest one, if there was no room for that
 
 
 class Shot:
@@ -201,13 +202,27 @@ class Capture:
     def latest(self, rect=None):
         """The newest picture as a Shot, or None if nothing was drawn since the last one. `rect`: only this part of it, as
         (left, top, right, bottom) or a function that gets the size of the picture and returns that."""
-        frame = None
-        while newer := self._next():
-            if frame:
-                self._done(frame)
-            frame = newer
-            self.count += 1
+        frame, taken, until = None, 0, 0.0
+        while True:
+            newer = self._next()
+            if newer:
+                if frame:
+                    self._done(frame)
+                frame, taken = newer, taken + 1
+                self.count += 1
+            elif taken >= self._buffers and time.perf_counter() < (until := until or time.perf_counter() + STALE):
+                if time.perf_counter() - self._moment(frame) < STALE:
+                    break
+                time.sleep(0.001)  # there was no room for newer ones until now, so the next one comes at once
+            else:
+                break
         return self._read(frame, rect) if frame else None
+
+    @staticmethod
+    def _moment(frame) -> float:
+        moment = ctypes.c_int64()
+        _call(frame, 7, ctypes.byref(moment), types=(P,))
+        return moment.value / 1e7
 
     def each(self, rect=None):
         """Every picture since the last time, the oldest first. For recordings."""

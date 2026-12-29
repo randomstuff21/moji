@@ -36,7 +36,7 @@ class Line:
     def __init__(self, text, rect, picture, fancy, number):
         self.text, self.rect, self.fancy, self.number = text, rect, fancy, number
         self.look = _gray(_cut(picture, rect))
-        self.ink = _ink(_cut(picture, rect), rect)
+        self.ink = _ink(picture, rect)
         self.lives = []     # [start, end]
 
 
@@ -57,16 +57,27 @@ def _alike(a, b):
     return float((a * b).sum() / size) if size > 1 else 0.0
 
 
-def _ink(part, rect):
+def _ink(picture, rect):
     """The exact box of the letters."""
-    gray = _gray(part)
     k = max(5, (rect[3] - rect[1]) // 4 | 1)  # thin strokes, and not the edges of what is behind the letters
+    x, y = max(rect[0] - 2 * k, 0), max(rect[1] - 2 * k, 0)  # with some space around: a narrow strip of background isn't a stroke
+    gray = _gray(_cut(picture, (x, y, rect[2] + 2 * k, rect[3] + 2 * k)))
     thin = np.maximum(cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, np.ones((k, k))), cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((k, k))))
-    away = thin > 0.5 * max(np.percentile(thin, 97), 1)
+    beside = thin[rect[1] - y:rect[3] - y]
+    thin = beside[:, rect[0] - x:rect[2] - x]
+    away = thin > max(0.22 * np.percentile(thin, 97), 12)  # dark letters may lie partly on something dark
     rows, columns = np.flatnonzero(away.sum(1) > 0), np.flatnonzero(away.sum(0) > 0)
     if not len(rows) or not len(columns):
         return rect
-    return rect[0] + int(columns[0]), rect[1] + int(rows[0]), rect[0] + int(columns[-1]) + 1, rect[1] + int(rows[-1]) + 1
+    left, right = rect[0] - x + int(columns[0]), rect[0] - x + int(columns[-1]) + 1
+    strokes = (beside > max(0.22 * np.percentile(thin, 97), 12)).any(axis=0)
+    if right == rect[2] - x:  # the OCR's box may end within the last letter
+        while right < len(strokes) and strokes[right]:
+            right += 1
+    if left == rect[0] - x:
+        while left > 0 and strokes[left - 1]:
+            left -= 1
+    return x + left, rect[1] + int(rows[0]), x + right, rect[1] + int(rows[-1]) + 1
 
 
 def _shared(a, b):

@@ -255,7 +255,10 @@ class Watched:
         if not _inside(self.rect, frame):
             return False
         useful = self.letter_count[1:] >= 4
-        varied = self._spread_of(cut(frame, self.rect))[1:] >= 0.4 * self.spread[1:]
+        now = cut(frame, self.rect)
+        if self.outlined and np.count_nonzero(self._in_letter_color(now) & (self.cells > 0)) < 0.1 * self.letter_count[1:].sum():
+            return False  # letters with an outline have their color in front of any picture, and none of it is left
+        varied = self._spread_of(now)[1:] >= 0.4 * self.spread[1:]
         return bool(useful.any() and varied[useful].mean() >= 0.5)
 
     def text_here(self, frame) -> bool:
@@ -277,8 +280,10 @@ class Watched:
             return True
         # New text that is only just being typed: the first character is there, in the same dialogue box
         around = difference(now, self.last)[self.cells == 0]
+        varied = self._spread_of(now)
+        # In front of a game's scenery everything varies, so there that says nothing about letters
         started = per_cell[:2].max(initial=0) >= 0.3 * usual or \
-            (self._spread_of(now)[1:3] >= 0.5 * self.spread[1:3]).any()
+            varied[0] < 0.25 * np.median(self.spread[1:]) and (varied[1:3] >= 0.5 * self.spread[1:3]).any()
         if (around > NOTICEABLE).mean() < 0.15:
             return bool(started)
         # Over a moving picture: a long label of a menu may have been replaced by one with a single letter

@@ -704,7 +704,20 @@ def match_styles(new, existing=()):
         bold = sum(new[i].bold for i in group) * 2 >= len(group)
         for i in group:
             result[i] = replace(with_style(new[i], size, color), slant=slant, bold=bold)
-    return result
+    return _same_colors(new, result)
+
+
+def _same_colors(before, after):
+    """Dark labels on a dark picture become white, or nobody could read them. Then the ones beside them that lie on a brighter
+    part of it do too: a menu whose labels are partly black and partly white looks broken."""
+    turned = [i for i, look in enumerate(after) if look.patch is not None or before[i].outline is None
+              if color_distance(look.color, before[i].color) > 150 and contrast(look.color, before[i].color) > 10]
+    for i in turned:
+        for k, look in enumerate(after):
+            if look.patch is not None and color_distance(look.color, before[i].color) <= ALIKE_COLOR and before[k].size / before[i].size < 1.3 and \
+                    abs(look.box[1] + look.box[3] - after[i].box[1] - after[i].box[3]) / 2 <= 0.4 * look.size:
+                after[k] = with_style(look, look.size, after[i].color)
+    return after
 
 
 def with_style(look, size, color):
@@ -737,6 +750,13 @@ def like_the_page(looks) -> list:
     """When a menu comes up, one of its labels may just lie under a highlight, and then its color can't be measured well.
     It gets the color that most others have, if that can be read there: the highlight moves on in a moment."""
     result = list(looks)
+    if len(looks) >= 6:  # nor can the weight of a single label. A page seldom has two for letters of the same size and color
+        for i, look in enumerate(looks):
+            same = [o for o in looks if 0.8 < o.size / look.size < 1.25 and color_distance(o.color, look.color) <= ALIKE_COLOR]
+            if len(same) >= 6:
+                bold = sum(o.bold for o in same) >= 0.5 * len(same)
+                slant = 0.0 if sum(o.slant > 0 for o in same) < 0.3 * len(same) else look.slant
+                looks[i] = result[i] = replace(look, bold=bold, slant=slant)
     for i, look in enumerate(looks):
         same = [o for o in looks if 0.8 < o.size / look.size < 1.25 and o is not look]
         usual = [o.color for o in same if o.patch is not None]
@@ -783,10 +803,16 @@ def set_alignment(looks, width):
         best = max(votes, key=votes.get)
         if best == "left" and in_button and votes["center"] == votes["left"]:
             best = "center"  # labels of about the same length in buttons below each other
+        if in_button and abs(before - after) <= slack and votes[best] <= 1 + votes["center"]:
+            best = "center"  # one other label that happens to end at the same place says less than the button around it
         if best == "left" and votes["center"] >= votes["left"] and look.room[0] > 0 and before > 1.5 * look.size:
             best = "center"  # the same beside icons. A text that lines up on the left has its edge there
         if votes[best] and best != "right" or votes["right"] > 1:
             look.align = best
             continue
         in_area = abs((x0 + x1) - width) <= width * 0.03
-        look.align = "center" if in_button or in_area else "left"
+        # Labels in a row, such as below the pictures of a game's main menu: each one belongs to what is above its middle
+        row = sum(o is not look and not o.vertical and abs(o.box[1] + o.box[3] - y0 - y1) <= slack and 0.8 < o.size / look.size < 1.25 and
+                  max(o.box[0] - x1, x0 - o.box[2]) > 1.5 * look.size for o in looks)
+        in_row = row >= 2 and look.patch is not None or row >= 3
+        look.align = "center" if in_button or in_area or in_row else "left"

@@ -86,7 +86,7 @@ def _onto_letters(item):
     y = (y0 + y1) / 2 - (metrics.ascent() - metrics.capHeight() / 2)
     part = {"left": 0, "right": 1}.get(item.look.align, 0.5)
     if item.look.patch is None and not item.look.slant and abs(y - item.rect.top()) <= 2.5 and \
-            abs(x + wide * part - item.rect.left() - item.rect.width() * part) <= 2.5:
+            abs(x + wide * part - item.rect.left() - item.rect.width() * part) <= item.scale:
         return item  # on a plain background it is good as it is
     limit = max(3.0, 0.45 * item.font_px)  # it only ever has to go a little. Anything else is a mistake
     if abs(y - item.rect.top()) <= limit and item.room.left() - limit <= x + box.left() and x + box.right() <= item.room.right() + 1:

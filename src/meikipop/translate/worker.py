@@ -1257,7 +1257,7 @@ class TranslateWorker(threading.Thread):
             shift = (0, 0) if is_at(b, (0, 0)) else None
             if shift is None and try_moved and now - b.hidden_since < 4:
                 shift = next((s for s, _ in self.shifts if is_at(b, s)), None)
-                if shift is None and b.searches < 4:
+                if shift is None and b.searches < 4 and b.hidden_since > self.turned_at:  # on another page, only the same place counts
                     searches += 1
                     b.searches += 1
                     shift = b.watched.find(frame.gray) or (searches <= 3 and b.watched.find(frame.gray, frame.half))

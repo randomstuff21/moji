@@ -1,0 +1,205 @@
+"""A new page of a game: nothing of the old one stays, and the new translations come up together. And the window order that keeps
+translations off other windows. Uses the pretend screen, OCR and translator of test_overlay_follows."""
+import tests  # first: a temporary settings folder, and hands off the mouse
+
+import unittest
+from types import SimpleNamespace as N
+from unittest import mock
+
+import numpy as np
+
+from meikipop.translate import offline, watch, worker as worker_module
+from meikipop.utils import window_order
+from tests.test_overlay_follows import SIZE, FollowCase, letter, noise
+
+OLD = [("設定を変更する", 100, 100), ("装備を強化する", 100, 200), ("地図を広げてみ", 100, 300)]
+NEW = [("冒険を続けよう", 300, 120), ("音量を調整する", 300, 220), ("言語を選択せよ", 300, 320)]
+
+
+class TestTurning(FollowCase):
+    def setUp(self):
+        super().setUp()
+        self.screen.texts = list(OLD)
+        self.start()
+
+    def test_nothing_of_the_old_page_stays_for_even_one_look(self):
+        self.screen.texts = list(NEW)
+        self.look()
+        self.assertFalse(self.texts() & {t for t, _, _ in OLD})
+
+    def test_also_when_the_new_page_has_text_in_the_same_places(self):
+        self.screen.texts = [(new, x, y) for (new, _, _), (_, x, y) in zip(NEW, OLD)]
+        self.look()
+        self.assertFalse(self.texts() & {t for t, _, _ in OLD})
+        self.look(6)
+        self.assertEqual(self.texts(), {t for t, _, _ in NEW})
+
+    def test_a_page_that_comes_back_is_not_translated_again(self):
+        self.screen.texts = list(NEW)
+        self.look(8)
+        self.asked.clear()
+        self.screen.texts = list(OLD)
+        self.look(6)
+        self.assertEqual(self.texts(), {t for t, _, _ in OLD})
+        self.assertEqual(self.asked, [])
+
+    def test_one_label_that_changes_is_no_new_page(self):
+        self.screen.texts = [NEW[0][:1] + OLD[0][1:]] + OLD[1:]
+        self.look()
+        self.assertEqual(self.texts(), {t for t, _, _ in OLD})  # the old translation waits for the new one
+        self.look(6)
+        self.assertEqual(self.texts(), {NEW[0][0], OLD[1][0], OLD[2][0]})
+
+
+class TestTogether(unittest.TestCase):
+    """The page's translations are ready one after the other."""
+
+    def setUp(self):
+        self.now = 100.0
+        self.worker = worker_module.TranslateWorker(N(running=False), N(ocr_lock=None, ocr_backend=None))
+        self.worker.pools = ()
+        self.worker.turned_at, self.worker.merged_at = 100.0, 100.1
+        patch = mock.patch.object(worker_module.time, "perf_counter", lambda: self.now)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def block(self, translated=""):
+        return N(translated=translated, waits=False, released=False, failed=False, outgoing=0.0, first_seen=100.1, fades=False, watched=None,
+                 original="x", uid=0)
+
+    def test_they_come_up_in_one_step(self):
+        page = self.worker.blocks = [self.block("a"), self.block("b"), self.block(), self.block()]
+        self.now = 100.4
+        self.assertFalse(self.worker._release())
+        for b in page:
+            b.translated = "c"
+        self.assertTrue(self.worker._release())
+        self.assertTrue(all(b.released and b.fades for b in page))
+
+    def test_one_slow_text_does_not_hold_up_the_others_for_long(self):
+        page = self.worker.blocks = [self.block("a"), self.block("b"), self.block("c"), self.block()]
+        self.now = 100.1 + worker_module.TOGETHER_FOR + 0.01
+        self.assertTrue(self.worker._release())
+        self.assertEqual([b.released for b in page], [True, True, True, False])
+
+    def test_a_single_line_never_waits(self):
+        self.worker.blocks = [self.block("a"), self.block()]
+        self.now = 100.2
+        self.assertTrue(self.worker._release())
+
+
+class TestScenery(unittest.TestCase):
+    """What is left when a text in front of a game's picture goes away."""
+
+    def picture(self, behind, *chars, color=(250, 250, 250)):
+        image = behind.copy()
+        for i, c in enumerate(chars):
+            area = image[100:100 + SIZE, 100 + i * SIZE:100 + (i + 1) * SIZE]
+            area[letter(c)] = color
+        return image
+
+    def test_the_scenery_is_not_taken_for_the_next_line(self):
+        rng = np.random.default_rng(5)
+        behind = rng.integers(20, 200, (600, 800, 1), np.uint8).repeat(3, axis=2)
+        behind = behind // 2 + noise(3) // 2
+        text = watch.Watched(self.picture(behind, *"始まるよ"), [(100, 100, 100 + 4 * SIZE, 100 + SIZE)], SIZE, color=(250, 250, 250))
+        self.assertEqual(text.compare(behind), watch.GONE)
+        self.assertFalse(text.text_here(behind))
+
+    def test_the_first_letter_of_the_next_line_in_a_box_is_noticed(self):
+        for color in ((250, 250, 250), (250, 210, 90)):  # also if somebody else speaks, in another color
+            behind = np.full((600, 800, 3), 40, np.uint8)
+            text = watch.Watched(self.picture(behind, *"始まるよ"), [(100, 100, 100 + 4 * SIZE, 100 + SIZE)], SIZE, color=(250, 250, 250))
+            self.assertTrue(text.text_here(self.picture(behind, "次", color=color)))
+            self.assertFalse(text.text_here(behind))
+
+
+class TestSentences(unittest.TestCase):
+    def test_a_long_text_is_cut_and_nothing_is_lost(self):
+        text = "青いプレゼントを集めよう。中には武器や色んなパワーアップが入ってるよ。バナナには気をつけてね！"
+        parts = offline.sentences(text)
+        self.assertEqual(len(parts), 3)
+        self.assertEqual("".join(parts), text)
+
+    def test_what_belongs_together_stays_together(self):
+        for text in ("短い文。もう一つ。", "彼は「行こう。早く行こう。もう時間がない。みんなが待っている」と大きな声で何度も言った"):
+            self.assertEqual(offline.sentences(text), [text])
+
+    def test_numbers_are_not_cut(self):
+        text = "이 게임의 새로운 버전은 1.5.2 이며 이전 버전보다 훨씬 더 빠르고 안정적으로 실행됩니다"
+        self.assertEqual(offline.sentences(text), [text])
+
+    def test_less_context_for_a_page(self):
+        context = "\n".join(["Other text on the screen:"] + ["とても長い説明の文がここにあります"] * 20)
+        self.assertEqual(offline.brief("青いプレゼントを集めよう、中には武器", context), "")
+        short = offline.brief("設定", context)
+        self.assertTrue(short.startswith("Other text on the screen:"))
+        self.assertLess(len(short), 120)
+
+    def test_only_old_requests_that_nobody_needs_are_dropped(self):
+        translator = offline.OfflineTranslator()
+        jobs = translator._jobs = [offline._Job("古い", 1.0), offline._Job("まだある", 1.0), offline._Job("新しい", 3.0)]
+        translator.drop({"まだある"}, 2.0)
+        self.assertEqual([j.dropped for j in jobs], [True, False, False])
+
+
+class PretendWindows:
+    """Windows' order of windows, the front one first. Only the numbers in `above_all` are always on top."""
+
+    def __init__(self, *order, above_all=(), hidden=()):
+        self.order, self.above_all, self.hidden = list(order), set(above_all), set(hidden)
+
+    def GetWindow(self, window, which):
+        at = self.order.index(window)
+        return self.order[at - 1] if at else None
+
+    def IsWindow(self, window):
+        return window in self.order
+
+    def IsWindowVisible(self, window):
+        return window not in self.hidden
+
+    def GetWindowLongW(self, window, _):
+        return window_order.ABOVE_ALL if window in self.above_all else 0
+
+    def SetWindowPos(self, window, after, *_):
+        self.order.remove(window)
+        if after == window_order.NOT_TOPMOST:
+            self.above_all.discard(window)
+        if after == window_order.TOPMOST:
+            self.above_all.add(window)
+        at = 0 if after == window_order.TOPMOST else \
+            sum(w in self.above_all for w in self.order) if after in (window_order.TOP, window_order.NOT_TOPMOST) else self.order.index(after) + 1
+        if after and after > 0 and after in self.above_all:
+            self.above_all.add(window)
+        self.order.insert(at, window)
+        return 1
+
+
+class TestOrder(unittest.TestCase):
+    OWN, GAME, CHAT, BAR = 1, 2, 3, 4
+
+    def put(self, *order, **more):
+        windows = PretendWindows(*order, **more)
+        with mock.patch.object(window_order, "_load", lambda: windows):
+            self.assertTrue(window_order.put_directly_above(self.OWN, self.GAME, (self.BAR,)))
+        return windows
+
+    def test_right_above_the_game_and_behind_every_other_window(self):
+        for order in ((1, 3, 2), (3, 2, 1), (2, 3, 1), (3, 1, 2)):
+            windows = self.put(*order)
+            self.assertEqual(windows.order.index(self.OWN) + 1, windows.order.index(self.GAME), order)
+            self.assertEqual(windows.order.index(self.CHAT) < windows.order.index(self.OWN), order.index(3) < order.index(2), order)
+
+    def test_not_above_all_windows_unless_the_game_is(self):
+        self.assertNotIn(self.OWN, self.put(1, 3, 2, above_all=(1,)).above_all)
+        self.assertIn(self.OWN, self.put(2, 3, 1, above_all=(2,)).above_all)
+
+    def test_a_game_that_was_closed(self):
+        windows = PretendWindows(1, 3)
+        with mock.patch.object(window_order, "_load", lambda: windows):
+            self.assertFalse(window_order.put_directly_above(self.OWN, self.GAME))
+
+
+if __name__ == "__main__":
+    unittest.main()
