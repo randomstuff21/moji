@@ -26,7 +26,7 @@ AWAY = 3                # pixels
 ANIMATION = 0.35        # seconds in which Windows itself draws a window smaller or see-through while it opens or closes
 LATE = 0.03             # the recording of a window that comes up again starts with what it showed before. The screen doesn't
 FADES_IN = 0.2          # seconds that a new translation may take to fade in. It can be read from its first picture on
-SETTLED = 0.03
+SETTLED = 0.06          # seconds without another picture, then it has faded in. Next to a busy game two of them can be 0.04 apart
 FRAME = 0.034           # the recordings of two windows can be two pictures apart
 
 
@@ -316,8 +316,9 @@ def judge(folder, reader=None):
                 covered = is_covered(x, t)
                 here = picture is not None and float((_cut(picture, x.rect)[..., 3] > 100).mean()) >= 0.5
                 if here and reference is None:
-                    if k == begin_at or t - start < GONE_WITHIN and k and seen[k - 1][1] is not None and \
-                            np.array_equal(_cut(seen[k - 1][1], x.rect), _cut(picture, x.rect)):
+                    earlier = seen[begin_at][1] if begin_at >= 0 else None
+                    if k == begin_at or t - start < GONE_WITHIN and earlier is not None and \
+                            _same_drawing(_cut(earlier, x.rect), _cut(picture, x.rect)):
                         continue  # still what was there before this text
                     life["first"] = life["first"] or t
                     if k + 1 < len(seen) and seen[k + 1][0] - life["first"] < FADES_IN and min(seen[k + 1][0], stop) - t < SETTLED:

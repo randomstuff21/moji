@@ -28,6 +28,7 @@ from meikipop.gui import blend, dialogs
 from meikipop.gui.ui_theme import CARD_RADIUS
 from meikipop.translate.engines import MicrosoftFree, Offline
 from meikipop.translate.offline import MODELS, offline_translator
+from meikipop.utils.slow_looks import say
 from meikipop.utils.downloads import InUse, moji_files, readable_size
 from meikipop.utils import window_order
 from meikipop.utils.followed_window import followed_window
@@ -226,6 +227,10 @@ class InPlaceOverlay(QWidget):
         if not spot.rect or spot.text != block.translated:
             spot.text, spot.px, spot.fits, spot.drawn = block.translated, px, fits, tuple(drawn)
             spot.rect = tuple(v / self.scale for v in rect.getRect())
+            if look := getattr(block, "look", None):
+                x, y, w, h = spot.rect
+                say("placed", len(block.original), "characters", look.align, "text", look.ink or look.box, "room", look.room, "at",
+                    tuple(round(v) for v in (x, y, x + w, y + h)), "size", px, "" if look.patch is None else "patch")
 
     def _clip(self, painter, block):
         """Don't draw over a window or menu that is in front of the text's surroundings."""

@@ -113,6 +113,38 @@ class TestLookout(FollowCase):
         self.assertEqual(self.texts(), {t for t, _, _ in OLD})
 
 
+class TestLeft(FollowCase):
+    """Another page comes up while the OCR still reads this one."""
+
+    def setUp(self):
+        super().setUp()
+        self.screen.texts = list(OLD)
+        self.look()
+        self.worker.pools = ()
+        self.before = self.frame()
+        self.read = self.screen.scan(None)
+
+    def frame(self):
+        return worker_module.Frame(self.screen.shot(), self.now, (), self.worker.area)
+
+    def left(self, texts):
+        self.screen.texts = texts
+        self.worker.frame = self.frame()
+        return self.worker._has_left(self.read, self.before)
+
+    def test_a_page_that_is_gone_is_not_translated(self):
+        self.assertTrue(self.left(list(NEW)))
+        self.assertTrue(self.left([]))
+
+    def test_the_same_page_or_one_new_label_is_fine(self):
+        self.assertFalse(self.left(list(OLD)))
+        self.assertFalse(self.left([*OLD[:2], NEW[2]]))
+
+    def test_it_never_waits_forever_for_a_page_that_stays(self):
+        self.worker.left_in_a_row = 2
+        self.assertFalse(self.left(list(NEW)))
+
+
 class TestTogether(unittest.TestCase):
     """The page's translations are ready one after the other."""
 

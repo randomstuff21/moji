@@ -35,7 +35,7 @@ from meikipop.dictionary.lookup import normalize_long_vowels
 from meikipop.gui.ui_theme import display_name
 from meikipop.ocr.interface import BoundingBox, Paragraph
 from meikipop.ocr.ocr import DEFAULT_PROVIDER
-from meikipop.translate import look as looks, watch
+from meikipop.translate import menu_words, look as looks, watch
 from meikipop.translate import modern_kanji, second_look
 from meikipop.translate.offline import PARALLEL, PROMPTS_VERSION, describe_context, detect_language, offline_translator
 from meikipop.translate.readings import Readings, is_certain
@@ -102,6 +102,8 @@ MENU = 8                   # this many texts at once are a page or a menu
 COVER_EVERY = 0.03         # how often covers follow a moving background
 COVER_TIME_PER_LOOK = 0.02  # seconds that this may take at each look, so that nothing else has to wait
 STAYS_THERE = 0.3          # seconds that a text which moved a few pixels must stand still before its translation follows
+ONCE_IS_ENOUGH = 0.4       # seconds that a new text stands still in the place of another one, although the OCR read it only once
+LEFT = "left"               # the answer of a reading whose page was gone by the time it was done
 LOOKS_UP = 0.03             # seconds after which the lookout looks at the screen, because the watching thread is still busy
 FLOATS_THERE = 2           # the same for one that kept floating: a game that stutters stands still for a moment too
 STILL_FOR = 0.06           # seconds without any change before a text that was covered is shown again
@@ -479,6 +481,7 @@ class TranslateWorker(threading.Thread):
         self.appearances = []    # all of them in the last 3 seconds
         self.cut_at = 0.0        # when nearly everything changed at once: a menu, or another scene of a film
         self.reading = False
+        self.left_in_a_row = 0   # how many pages were gone before they had been read
         self.readings = Readings()  # how often each text was read in which way
         self.reads_again = False  # at once, because the last reading was not good enough
         self.nudges = False      # the next picture is moved a little, because the OCR reads the same one the same way
@@ -800,6 +803,9 @@ class TranslateWorker(threading.Thread):
                 self.read_took = self.last_read_end - self.read_frame.taken_at if self.read_frame else 0.0
                 if answer is None:
                     self.read_frame = None  # the OCR engine isn't ready: try again
+                elif answer is LEFT:
+                    say("that page has gone meanwhile")
+                    self.read_frame, self.reads_again = None, True
                 else:
                     self._merge(*answer)
                     # While most of a page is new, everything has to be read a second time anyway, and that comes first
@@ -1475,6 +1481,10 @@ class TranslateWorker(threading.Thread):
         say("read in", round(time.perf_counter() - began, 3), "picture was", round(began - frame.taken_at, 3), "old,", len(paragraphs or ()), "texts")
         if paragraphs is None:
             return None
+        if self._has_left(paragraphs, frame):
+            self.left_in_a_row += 1
+            return LEFT
+        self.left_in_a_row = 0
         paragraphs = [part for p in paragraphs for part in self._by_window(p, frame)]
         if modern_kanji.are_japanese([p.full_text for p in paragraphs], config.translate_source_lang):
             paragraphs = [replace(p, full_text=modern_kanji.modern(p.full_text)) for p in paragraphs]
@@ -1502,6 +1512,27 @@ class TranslateWorker(threading.Thread):
         found.sort(key=lambda f: (round(f.y, 2), f.x))
         say("reading done after", round(time.perf_counter() - began, 3))
         return found, frame, moves
+
+    def _has_left(self, paragraphs, frame) -> bool:
+        """Whether another page came up while this one was being read. Then nobody needs its translations any more, and
+        the next page would have to wait for them."""
+        later = self.frame
+        if self.subtitles or self.pools is None or self.left_in_a_row >= 2 or later is None or later is frame or \
+                later.dots.shape != frame.dots.shape or self.restless is None:
+            return False
+        height, width = frame.dots.shape[:2]
+        new = gone = 0
+        for p in paragraphs:
+            if _clean(p.full_text) in frame.texts:
+                continue
+            x0, x1 = (round((p.box.center_x + side * p.box.width / 2) * width) for side in (-1, 1))
+            y0, y1 = (round((p.box.center_y + side * p.box.height / 2) * height) for side in (-1, 1))
+            here = np.s_[max(y0, 0):y1 + 1, max(x0, 0):x1 + 1]
+            if not self.restless[here].size or self.restless[here].mean() > 0.3:
+                continue  # something moves behind it all the time, so this says nothing
+            new += 1
+            gone += np.count_nonzero(watch.difference(frame.dots[here], later.dots[here]) > SUDDEN) > 0.05 * self.restless[here].size
+        return new >= TOGETHER and gone >= 0.7 * new
 
     def _read_twice(self, paragraphs, frame, backend) -> list:
         """A new page has to be read twice before it is shown. The second time can be while its colors and sizes are still being
@@ -2101,6 +2132,10 @@ class TranslateWorker(threading.Thread):
     def _look_up(self, keys):
         """Get the translations of earlier sessions, and note which texts have none, so that nobody looks again."""
         new = [k for k in keys if k not in self.cache and k not in self.not_saved]
+        if self.effective_engine() == Offline.NAME:  # next to a game it needs a moment for every text
+            words = {k: word for k in new if (word := menu_words.translation(k[3], *k[1:3]))}
+            self.cache.update(words)
+            new = [k for k in new if k not in words]
         if new:
             saved = remembered_translations.get_many(new)
             self.cache.update(saved)
@@ -2188,6 +2223,9 @@ class TranslateWorker(threading.Thread):
         came_together = b.first_seen >= self.turned_at > 0  # with a whole page, so nobody is typing it
         if not b.settled and self.frame.taken_at - b.read_at >= (SETTLE_MENU if came_together else SETTLE):
             b.settled = is_certain(b.paragraph) and not self._changed_nearby(b)  # otherwise it has to be read the same way twice, see _merge
+        if not b.settled and not b.doubt_since and self.frame.taken_at - b.read_at >= ONCE_IS_ENOUGH and \
+                any(o.outgoing for o in self.blocks if o.uid in b.replaces):
+            b.settled = True  # the OCR often misses a single large letter, and what is shown until then is certainly wrong by now
         return b.settled
 
     def _is_line_ready(self, b):
