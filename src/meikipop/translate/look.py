@@ -15,6 +15,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
+BOLD = 0.1              # strokes this thick, compared to the size. Regular Chinese, Japanese and Korean fonts have up to 0.09, bold ones 0.09 to 0.12
 PLAIN_TOLERANCE = 7     # color difference (0-255) that still counts as the same plain background
 PLAIN_SHARE = 0.72      # how much of the surroundings must have that color
 MIN_CONTRAST = 4.5      # below this the original text color would be hard to read
@@ -162,19 +163,38 @@ def _letter_colors(crop, inside, around, background, plain):
     extra = share_inside - share_around
     letters = [i for i in range(count) if extra[i] > 0.03 and
                (not plain or np.abs(centers[i] - background).max() > 30)]
+    # The color of a small button goes on right beside the letters, even if most of the surroundings are not the button any more
+    mark = inside.astype(np.uint8)
+    edge = shares((cv2.dilate(mark, np.ones((7, 7), np.uint8)) & ~cv2.dilate(mark, np.ones((3, 3), np.uint8)) & 1).astype(bool))
+    if not plain and len(letters) > 1:
+        others = [i for i in letters if edge[i] <= max(0.3, 0.9 * share_inside[i])]
+        if others and max(extra[i] for i in others) > 0.08:
+            letters = others
     if not letters:
         return None, None, np.zeros(inside.shape, bool)
+    likely = letters
+    if not plain:  # a button gets darker toward its middle, and only the text has that color around it
+        behind = [i for i in range(count) if edge[i] > 0.3]
+        likely = [i for i in letters if all(np.abs(centers[i] - centers[k]).max() > 45 for k in behind)]
+        likely = likely if sum(extra[i] for i in likely) > 0.05 else letters
     own = np.zeros(256, np.uint8)
     own[letters] = 1
     mask = cv2.LUT(labels, own).astype(bool) & inside
     # An outline lies around the letter, so the letter's own color is the one deepest inside
     depth = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3)
-    biggest = max(extra[i] for i in letters)
-    main = [i for i in letters if extra[i] >= 0.3 * biggest]
+    biggest = max(extra[i] for i in likely)
+    main = [i for i in likely if extra[i] >= 0.3 * biggest]
     # Soft edges look a lot like the background, so colors far from it count more
     depths = {i: cv2.mean(depth, (mask & (labels == i)).astype(np.uint8))[0] *
               min(np.abs(centers[i] - background).max(), 100) for i in main}
     fill = max(main, key=depths.get)
+    for i in main:  # thin letters: what seemed to be their color may only be the soft edge between the real one and the background
+        line, strong = centers[i] - background, np.abs(centers[i] - background).max()
+        if strong > 1.25 * np.abs(centers[fill] - background).max():
+            t = np.clip((centers[fill] - background) @ line / max(line @ line, 1), 0, 1)
+            deeper = [cv2.mean(depth, (mask & (labels == k)).astype(np.uint8))[0] for k in (fill, i)]
+            if np.abs(centers[fill] - (background + t * line)).max() < 25 and deeper[0] < 1.25 * deeper[1]:
+                fill = i
     chosen = mask & (labels == fill)
     fill_pixels = crop[chosen]
     if plain:  # thin letters are mostly soft edges: the pixels furthest from the background are the real color
@@ -244,7 +264,7 @@ def _ink(crop, lines, letters, color, outline, background, size):
         depths.append(2 * int(ours.sum()) / max(around, 1) / max(size, (rows[-1] - rows[0]) / 0.95))  # how thick the strokes are
         slants.append((_lean(ours), len(columns)))
     slant = max(slants, key=lambda s: s[1])[0] if slants else 0.0
-    return boxes, slant, bool(depths) and statistics.median(depths) > 0.09
+    return boxes, slant, bool(depths) and statistics.median(depths) > BOLD
 
 
 def _drop_specks(own, stats, size):
@@ -473,7 +493,7 @@ def _room(image, box, background, plain, size, pad):
     if not plain:
         return _room_in_picture(image, box, size)
     room = _room_on_one_color(image, box, background, size, pad)
-    if room[0] >= x0 - 2 and room[2] <= x1 + 2:  # a button whose color changes from top to bottom, for example. That is no edge
+    if room[2] < x1 + 8 * size:  # a button whose color changes from top to bottom, for example, or a pattern. That is no edge
         inside = _room_in_picture(image, box, size)
         return min(room[0], inside[0]), min(room[1], inside[1]), max(room[2], inside[2]), max(room[3], inside[3])
     return room
@@ -533,7 +553,9 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
     plain = float((_difference(ring, background) <= PLAIN_TOLERANCE).mean()) >= (
         PLAIN_SHARE if old is None else PLAIN_SHARE + (0.12 if old.patch is not None else -0.12))  # don't flip-flop
 
-    if not plain:
+    if plain and _has_two_tones(crop[inside], ring, background):
+        plain = False  # an even color would show as a box there, or leave the letters on the other color uncovered
+    elif not plain:
         # Right at the edge of a window, half of the surroundings belong to something else. What counts then is
         # that the space between the letters has one color, which some of the surroundings have too.
         between = _color(crop[inside])
@@ -571,11 +593,27 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
                 room=old.room if known else _room(image, box, background, plain, size, pad), letters=letters, letters_at=(left, top))
     if plain:
         look.covers = [_trimmed(image, (a - pad, b - pad, c + pad, d + pad), background, size) for a, b, c, d in lines]
-    else:
+        open_ = letters.copy()
+        for a, b, c, d in look.covers:
+            open_[max(0, b - top):max(0, d - top), max(0, a - left):max(0, c - left)] = False
+        # The even color ends within the text, so some letters would stay. Then what is behind each of them has to be guessed
+        plain = np.count_nonzero(open_) <= 0.01 * np.count_nonzero(letters)
+        look.covers = look.covers if plain else []
+    if not plain:
         soft = _soft_cover(crop, letters, cover, size)
         look.patch, look.patch_at = np.ascontiguousarray(soft), (left, top)
         look.background = tuple(int(v) for v in soft[cover][:, :3].mean(axis=0))
     return readable(look)
+
+
+def _has_two_tones(inside, ring, background) -> bool:
+    """Whether the edge between two even colors runs through the text, as on a checkered picture."""
+    other = ring[_difference(ring, background) > PLAIN_TOLERANCE]
+    if len(other) < 0.05 * len(ring):
+        return False
+    tone = np.median(other, axis=0)
+    return color_distance(tone, background) > PLAIN_TOLERANCE and all(
+        float((_difference(pixels, tone) <= PLAIN_TOLERANCE).mean()) > share for pixels, share in ((inside, 0.06), (ring, 0.05)))
 
 
 def readable(look):
@@ -587,8 +625,20 @@ def readable(look):
     else:
         if look.outline is None and contrast(look.color, look.background) < MIN_CONTRAST / 1.5:
             look.color = black_or_white(look.background)
-        look.outline = black_or_white(look.color)
+        look.outline = black_or_white(look.color) if look.outline is not None or not _is_clear(look) else None
     return look
+
+
+def _is_clear(look) -> bool:
+    """Whether the text can be read well everywhere on what is behind it, so that it needs no outline that the original doesn't have."""
+    x, y = look.patch_at
+    x0, y0, x1, y1 = look.box
+    behind = look.patch[max(0, y0 - y):max(1, y1 - y):2, max(0, x0 - x):max(1, x1 - x):3, :3].reshape(-1, 3)
+    if not len(behind):
+        return False
+    bright = behind.astype(int).sum(axis=1)
+    ends = behind[np.argsort(bright)[[len(bright) // 50, -1 - len(bright) // 50]]]
+    return min(contrast(look.color, tuple(int(v) for v in end)) for end in ends) >= MIN_CONTRAST
 
 
 def moved(look, dx, dy):
@@ -675,6 +725,8 @@ def with_background(old: Look, new: Look, recolored=True) -> Look:
         return old
     look = replace(old, background=new.background, patch=new.patch, patch_at=new.patch_at, covers=new.covers,
                    own_color=old.own_color or old.color)
+    if look.outline is None and look.patch is not None and not _is_clear(look) and contrast(look.color, look.background) >= 1.5:
+        look.outline = black_or_white(look.color)  # it was easy to read without one until now
     if look.outline is None:
         look.color = look.own_color if not recolored or contrast(look.own_color, look.background) >= 3 else \
             old.color if contrast(old.color, look.background) >= 3 else black_or_white(look.background)
@@ -727,10 +779,12 @@ def set_alignment(looks, width):
         # The same space on both sides, such as in a button or a subtitle, means centered
         before, after = x0 - look.room[0], look.room[2] - x1
         in_button = 0 < look.room[0] and look.room[2] < width and abs(before - after) <= 2 * slack and \
-            (before < 12 * look.size if look.patch is None else 0.5 * look.size < before < 5.5 * look.size)
+            (before < 12 * look.size if look.patch is None else 0.4 * look.size < before < 5.5 * look.size)
         best = max(votes, key=votes.get)
         if best == "left" and in_button and votes["center"] == votes["left"]:
             best = "center"  # labels of about the same length in buttons below each other
+        if best == "left" and votes["center"] >= votes["left"] and look.room[0] > 0 and before > 1.5 * look.size:
+            best = "center"  # the same beside icons. A text that lines up on the left has its edge there
         if votes[best] and best != "right" or votes["right"] > 1:
             look.align = best
             continue
