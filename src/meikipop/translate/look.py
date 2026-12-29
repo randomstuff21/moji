@@ -402,7 +402,7 @@ def _on_a_button(crop, cover, inside, letters, size, color):
             continue
         score = float(left_over.mean())
         if best is None or score < best[0]:
-            best = score, real, (mixed > 0.25) & ~out, cv2.blur(shade, (1, 3)).reshape(shade.shape), above, below, len(whole)
+            best = score, real, (mixed > 0.25) & ~out, cv2.blur(shade, (1, 3)).reshape(shade.shape) + _across(part, shade, ~out & (mixed < 0.07)), above, below, len(whole)
         part, out = whole, out_of
     if best is None:
         return None
@@ -412,17 +412,31 @@ def _on_a_button(crop, cover, inside, letters, size, color):
     if below < height:
         border[top + below:] = True
     behind = _behind(crop, letters | border, size)
-    behind[top + above:top + below, left:right] = shade.round().astype(np.uint8)
+    behind[top + above:top + below, left:right] = shade.clip(0, 255).round().astype(np.uint8)
     mask = np.zeros(letters.shape, bool)
     mask[top + above:top + below, left:right] = mine
     return tuple(int(v) for v in real), mask & inside, behind, border
 
 
 def _changes_across(part, shade, seen):
-    """Whether the background has another color in some columns than in the others, like a pattern behind the text."""
+    """Whether the background has another color in some columns than in the others, like a pattern behind the text. A button may
+    be darker at both ends."""
     away = np.ma.median(np.ma.masked_array(np.abs(part - shade).max(axis=2), ~seen), axis=0).filled(0)
-    usual, most = np.percentile(away, (50, 90))
-    return most > 15 and usual < 0.2 * most
+    edge = max(2, round(0.12 * len(away)))
+    usual, most = np.percentile(away[edge:-edge], (50, 90)) if len(away) > 3 * edge else (0, 0)
+    left, right = sorted((np.median(away[:edge // 2 + 1]), np.median(away[-(edge // 2 + 1):])))
+    return most > 15 and usual < 0.2 * most or right > 15 and left < 0.3 * right
+
+
+def _across(part, shade, seen):
+    """How much lighter or darker each column is than the middle of the button."""
+    enough = np.flatnonzero(seen.sum(axis=0) >= max(3, 0.15 * len(part)))
+    if len(enough) < 0.3 * part.shape[1]:
+        return np.zeros((1, part.shape[1], 3), np.float32)
+    column = np.ma.median(np.ma.masked_array(part - shade, np.repeat(~seen[..., None], 3, axis=2)), axis=0).filled(0)
+    column = np.stack([np.interp(np.arange(part.shape[1]), enough, column[enough, c]) for c in range(3)], axis=1)
+    wide = max(3, part.shape[1] // 20 | 1)
+    return cv2.blur(cv2.medianBlur(column[None].astype(np.float32), 5), (wide, 1), borderType=cv2.BORDER_REPLICATE)
 
 
 BLACK, WHITE = (0, 0, 0), (255, 255, 255)
@@ -918,11 +932,15 @@ def set_alignment(looks, width):
             best = "center"  # labels of about the same length in buttons below each other
         if in_button and abs(before - after) <= slack and votes[best] <= 1 + votes["center"]:
             best = "center"  # one other label that happens to end at the same place says less than the button around it
+        if look.patch is not None and 0 < look.room[0] and look.room[2] < width and max(before, after) <= 0.9 * look.size and \
+                votes[best] <= 1 + votes["center"]:
+            best = "center"  # a button that is just as wide as its text
         if best == "left" and votes["center"] >= votes["left"] and look.room[0] > 0 and before > 1.5 * look.size:
             best = "center"  # the same beside icons. A text that lines up on the left has its edge there
         if votes[best] and best != "right" or votes["right"] > 1:
             look.align = best
             continue
+        in_button |= best == "center"
         in_area = abs((x0 + x1) - width) <= width * 0.03
         # Labels in a row, such as below the pictures of a game's main menu: each one belongs to what is above its middle
         row = sum(o is not look and not o.vertical and abs(o.box[1] + o.box[3] - y0 - y1) <= slack and 0.8 < o.size / look.size < 1.25 and

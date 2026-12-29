@@ -746,7 +746,11 @@ class TranslateWorker(threading.Thread):
         text too, so then everything is cut out of the screen."""
         now = time.perf_counter()
         if now - self.dialog[0] >= DIALOG_EVERY:
-            self.dialog = now, self._find_dialog(area)
+            if self.helpers and self.dialog[0]:  # asking Windows about every window sometimes takes long
+                self.dialog = now, self.dialog[1]
+                self.helpers.submit(lambda: setattr(self, "dialog", (now, self._find_dialog(area))))
+            else:
+                self.dialog = now, self._find_dialog(area)
         return self.dialog[1]
 
     def _find_dialog(self, area) -> bool:
@@ -1375,7 +1379,9 @@ class TranslateWorker(threading.Thread):
                 return
             self.changed_since = self.changed_since or now
             interval = max(config.translate_interval_seconds, 0.2) if self.pools else 0
-            if counted or local and any(self._is_complete(b, now) for b in self.blocks):
+            if local and self.read_frame is not None and self.turned_at > self.read_frame.taken_at:
+                at_once = True  # what was read last is of the page before
+            elif counted or local and any(self._is_complete(b, now) for b in self.blocks):
                 at_once = True  # the second reading, which makes it certain
             elif local and any(not b.settled and not b.translated and not b.outgoing and not self._is_busy(b, now) and self._changed_nearby(b)
                                for b in self.blocks):
