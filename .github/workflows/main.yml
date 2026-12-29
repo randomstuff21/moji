@@ -67,8 +67,5 @@ jobs:
           print(f"::notice::{result.testsRun - len(result.skipped)} of {expected} offline translator tests ran, {len(result.skipped)} skipped")
           sys.exit(0 if expected and result.wasSuccessful() and not result.skipped else 1)
 
-      - name: run all tests
-        run: xvfb-run -a python -m unittest discover -s tests
-
   build-windows:
     uses: ./.github/workflows/build-windows.yml

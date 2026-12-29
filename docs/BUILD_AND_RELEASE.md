@@ -17,7 +17,7 @@ Pushing a `v*` tag publishes a release. Don't do that unless I ask. It needs a m
 
 ## Automatic tests on GitHub
 
-- Every push to `main` runs the tests on Windows and Linux and builds the Windows app (`.github/workflows/main.yml`). It never publishes a release.
+- Every push to `main` runs all tests on Windows, only the offline translator tests on Linux, and builds the Windows app (`.github/workflows/main.yml`). It never publishes a release.
 - `TestOffline` is skipped on Windows, so a local run does not test `translate/offline.py`. The Linux job runs it and fails if any of it is skipped. Say so when you change that file. `tests/test_offline_windows.py` covers unpacking, starting and stopping on Windows with a pretend translator.
 - After changing the offline translator, its engine or its model, start the `offline translator check` job by hand (Actions tab). It runs the real one through the built `Moji.exe` on a PC without a graphics card and reports the translations and times.
 - Pull requests and releases are Windows only. The Linux and macOS build files are kept but unused.

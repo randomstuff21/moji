@@ -48,7 +48,7 @@ venv/Scripts/python -m tests.goals                    # measures everything and 
 ```
 
 - Tests use plain `unittest`. There is no pytest or linter.
-- `TestOffline` is skipped on Windows, so a local run does not test `translate/offline.py`. Say so when you change that file.
+- `TestOffline` is skipped on Windows, so a local run does not test `translate/offline.py`. Say so when you change that file. GitHub runs all tests on Windows, and only the offline translator tests on Linux.
 
 These **overwrite the user's `dictionary.pkl`**, so ask before running them:
 
