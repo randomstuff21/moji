@@ -7,12 +7,18 @@ Two styles:
   - "box": one box with all the text, just under (or above) the dragged region.
 Clicks pass straight through both, and on Windows they're hidden from screenshots so Moji
 never reads its own English back in.
+
+On Windows, the translations in place lie directly above the window that their text is in, and not above everything: see
+utils/window_order.py. If the texts of a whole screen are in several windows, each window gets an overlay of its own.
 """
 import html
 import logging
+import math
+import os
 import sys
+import time
 
-from PyQt6.QtCore import Qt, QObject, pyqtSignal, QRect, QRectF, QTimer, QPoint
+from PyQt6.QtCore import Qt, QObject, pyqtSignal, QRect, QRectF, QSize, QTimer, QPoint
 from PyQt6.QtGui import QCursor
 from PyQt6.QtGui import QColor, QFont, QPainter, QFontMetricsF, QRegion, QTextOption
 from PyQt6.QtWidgets import QWidget, QLabel, QVBoxLayout, QApplication
@@ -23,6 +29,7 @@ from meikipop.gui.ui_theme import CARD_RADIUS
 from meikipop.translate.engines import Offline
 from meikipop.translate.offline import MODELS, offline_translator
 from meikipop.utils.downloads import InUse, moji_files, readable_size
+from meikipop.utils import window_order
 from meikipop.utils.followed_window import followed_window
 
 logger = logging.getLogger(__name__)
@@ -31,6 +38,11 @@ GAP = 6
 MIN_FONT_PX = 10
 WINDOW_FLAGS = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool |
                 Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus)
+IN_ORDER = sys.platform == "win32"  # translations lie above their own window instead of above everything
+RECORDABLE = "MOJI_RECORDABLE" in os.environ  # for the tests, which record what is on the screen
+STILL_AFTER = 90      # milliseconds without moving until a window counts as put down. Its translations come back then
+FADE = 100            # milliseconds in which the translations of a new page fade in
+ORDER_EVERY = 40      # milliseconds between two looks at the order of the windows, in case Windows didn't tell about a change
 
 
 def physical_to_logical(rect: dict) -> QRect:
@@ -42,6 +54,16 @@ def physical_to_logical(rect: dict) -> QRect:
             return QRect(int(geo.x() + (x - geo.x()) / ratio), int(geo.y() + (y - geo.y()) / ratio),
                          int(w / ratio), int(h / ratio))
     return QRect(x, y, w, h)
+
+
+def scaling_at(rect: dict) -> float:
+    """How many pixels one of Qt's units has there: 1.5 on a screen that is set to 150%."""
+    x, y = rect["left"], rect["top"]
+    for screen in QApplication.screens():
+        geo, ratio = screen.geometry(), screen.devicePixelRatio()
+        if geo.x() <= x < geo.x() + geo.width() * ratio and geo.y() <= y < geo.y() + geo.height() * ratio:
+            return ratio
+    return 1.0
 
 
 def screen_number_at(pos: QPoint) -> int:
@@ -57,7 +79,7 @@ def screen_number_at(pos: QPoint) -> int:
 
 def hide_from_screen_capture(widget: QWidget, hidden=True):
     """Windows 10 2004+: keep this window out of screenshots (but visible to you)."""
-    if sys.platform != "win32":
+    if sys.platform != "win32" or RECORDABLE:
         return
     try:
         import ctypes
@@ -78,7 +100,7 @@ class InPlaceOverlay(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setWindowFlags(WINDOW_FLAGS)
+        self.setWindowFlags(WINDOW_FLAGS & ~Qt.WindowType.WindowStaysOnTopHint if IN_ORDER else WINDOW_FLAGS)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.blocks = []
@@ -88,36 +110,111 @@ class InPlaceOverlay(QWidget):
         self._style = None  # the font the translations were placed with
         self._capture_hidden = False
         self.keep_clear = QRect()  # where the control bar is
+        self.area = None        # what it covers, in pixels of the screen
+        self.host = None        # the window that these texts are in. None: unknown, so it is above everything
+        self.host_frame = None  # where that was when the texts were there
+        self.siblings = ()      # Moji's other overlays, which may be right next to it in the order of the windows
+        self._shown_since = {}  # uid -> when it came up, for the ones that fade in
+        self._fade = QTimer(self, timerType=Qt.TimerType.PreciseTimer, interval=15)
+        self._fade.timeout.connect(self._go_on_fading)
+        self.parked = False     # nothing can be seen of it for now, because its window moves or is gone
 
-    def show_blocks(self, area: dict, blocks: list):
+    @staticmethod
+    def _is_real():
+        return IN_ORDER and QApplication.platformName() == "windows"
+
+    def show_blocks(self, area: dict, blocks: list, host=None, host_frame=None):
+        """`host`: the window that the texts are in, `host_frame`: where that was when they were read."""
         self.blocks = blocks
-        geo = physical_to_logical(area)
-        scale = geo.width() / max(area["width"], 1)
-        style = (blend.overlay_font().toString(), config.translate_font_size)
-        if self.size() == geo.size() and self.scale == scale and self._style == style:
-            if self.pos() != geo.topLeft():
+        ratio, geo = scaling_at(area), physical_to_logical(area)
+        # Never smaller than the area, and the scale is exact, so that nothing is a pixel off at the far end
+        size = QSize(math.ceil(area["width"] / ratio - 0.001), math.ceil(area["height"] / ratio - 0.001))
+        scale, style = 1 / ratio, (blend.overlay_font().toString(), config.translate_font_size)
+        if self.size() == size and self.scale == scale and self._style == style:
+            if self.area is None or (self.area["left"], self.area["top"]) != (area["left"], area["top"]):
                 self.move(geo.topLeft())  # the chosen window was moved
         else:
-            self.setGeometry(geo)
+            self.setGeometry(QRect(geo.topLeft(), size))
             self.placed, self.boxes = [], []  # nothing is where it was
             for b in blocks:
                 b.spot.rect = ()
-        self.scale, self._style = scale, style
+        self.area, self.scale, self._style = dict(area), scale, style
+        now = time.perf_counter()
+        self._shown_since = {b.uid: self._shown_since.get(b.uid, now) for b in blocks if getattr(b, "fades", False)}
+        if any(self._opacity(b) < 1 for b in blocks):
+            self._fade.start()
         real = [b for b in blocks if b.translated and not b.translated.startswith("⚠")]
         self.placed = blend.arrange([b for b in real if b.look], self.scale, blend.overlay_font(),
-                                    QRectF(0, 0, geo.width(), geo.height()), self.placed)
+                                    QRectF(0, 0, size.width(), size.height()), self.placed)
         for item in self.placed:
             self._remember(item.block, item.font_px, item.rect, item.fits, blend.covered_area(item, self.scale))
         self._arrange_boxes([b for b in real if not b.look])
+        self.host, self.host_frame = host, host_frame
+        fresh = not self.isVisible()
+        if fresh:
+            self._cloak(True)  # until it is painted and in its place
         self.show()
         if not self._capture_hidden:
             hide_from_screen_capture(self)
             self._capture_hidden = True
+        if self._is_real():
+            window_order.place(int(self.winId()), area["left"], area["top"])
+        if fresh or self.parked:
+            self.repaint()
+            self.unpark()
+        else:
+            self.put_in_order()
+            self.update()
+
+    def _opacity(self, block) -> float:
+        """New translations of a page fade in together."""
+        since = self._shown_since.get(getattr(block, "uid", None))
+        return 1.0 if since is None else min(1.0, 0.25 + 750 / FADE * (time.perf_counter() - since))
+
+    def _go_on_fading(self):
+        if all(self._opacity(b) == 1 for b in self.blocks):
+            self._fade.stop()  # this last picture shows all of it
         self.update()
+
+    def _cloak(self, hidden):
+        if self._is_real():
+            window_order.cloak(int(self.winId()), hidden)
+
+    def park(self):
+        """Out of sight at once, but everything stays as it is."""
+        if not self.parked:
+            self.parked = True
+            self._cloak(True)
+
+    def unpark(self):
+        self.parked = not self.put_in_order()
+        self._cloak(self.parked)
+
+    def put_in_order(self) -> bool:
+        """Directly above the window that the texts are in, so whatever is in front of that is in front of this too."""
+        if not self._is_real():
+            return True
+        host = self.host or window_order.TOPMOST
+        if host == window_order.TOPMOST:
+            self.raise_()
+            return True
+        if window_order.put_directly_above(int(self.winId()), host, self.siblings):
+            return True
+        if not self.parked:
+            self.park()
+        return False
+
+    def move_to(self, area: dict):
+        """Its window was put down somewhere else."""
+        self.area = dict(area)
+        self.move(physical_to_logical(area).topLeft())
+        if self._is_real():
+            window_order.place(int(self.winId()), area["left"], area["top"])
 
     def setVisible(self, visible):
         # Windows keeps the last picture of a hidden window and shows it again until a new one is painted
         if not visible and self.isVisible():
+            self._cloak(True)
             blocks, self.blocks = self.blocks, []
             self.repaint()
             self.blocks = blocks
@@ -222,12 +319,15 @@ class InPlaceOverlay(QWidget):
             painter.drawText(rect.adjusted(12, 10, -12, -10), errors[0], option)
         for item in self.placed:
             self._clip(painter, item.block)
+            painter.setOpacity(self._opacity(item.block))
             blend.paint_cover(painter, item, self.scale)
         for item in self.placed:  # after all covers, so no cover can hide a translation
             self._clip(painter, item.block)
+            painter.setOpacity(self._opacity(item.block))
             blend.paint_text(painter, item, base)
         for b, size, rect in self.boxes:
             self._clip(painter, b)
+            painter.setOpacity(self._opacity(b))
             font = QFont(base)
             font.setPixelSize(size)
             painter.setPen(Qt.PenStyle.NoPen)
@@ -385,6 +485,12 @@ class TranslateController(QObject):
         self.shared_state = shared_state
         self.inplace = InPlaceOverlay()
         self.box = BoxOverlay()
+        self.more = {}  # window -> its own overlay, if the texts are in several windows
+        self._listener = None  # hears from Windows when a window moves or another one comes to the front
+        self._put_down = QTimer(self, singleShot=True, interval=STILL_AFTER)
+        self._put_down.timeout.connect(self._windows_stand_still)
+        self._order_timer = QTimer(self, interval=ORDER_EVERY)
+        self._order_timer.timeout.connect(self._check_order)
         worker.signals.result.connect(self._on_result)
         worker.signals.notice.connect(lambda text: self.mode_label.flash(text, 10000))
         worker.signals.slow.connect(self.offer_lighter)
@@ -416,7 +522,7 @@ class TranslateController(QObject):
 
     def hide_all(self):
         self._latest = None
-        self.inplace.hide()
+        self._hide_in_place()
         self.box.hide()
 
     def _use_box(self):
@@ -428,12 +534,16 @@ class TranslateController(QObject):
             return
         self._latest = area, blocks
         if config.peeking and not self._use_box():
-            self.inplace.hide()
+            self._hide_in_place()
             return  # it comes up when the key is released
-        shown, other = (self.box, self.inplace) if self._use_box() else (self.inplace, self.box)
-        was_visible = shown.isVisible()
-        other.hide()
-        shown.show_blocks(area, blocks)
+        if self._use_box():
+            was_visible = self.box.isVisible()
+            self._hide_in_place()
+            self.box.show_blocks(area, blocks)
+        else:
+            was_visible = self.inplace.isVisible()
+            self.box.hide()
+            self._show_in_place(area, blocks)
         if not was_visible:
             self.overlay_shown.emit()
 
@@ -441,9 +551,93 @@ class TranslateController(QObject):
         """The text itself is still watched meanwhile. So afterwards every translation is where and what it was, and
         what is gone or new by then is right too."""
         if on and not self._use_box():
-            self.inplace.hide()
+            self._hide_in_place()
         elif not on and self._latest:
             self._on_result(*self._latest)
+
+    # ---- translations in place lie directly above the window that their text is in ----
+
+    def _overlays(self) -> list:
+        return [self.inplace, *self.more.values()]
+
+    def _hide_in_place(self):
+        self._order_timer.stop()
+        for overlay in self._overlays():
+            overlay.hide()
+
+    def _show_in_place(self, area, blocks):
+        if not self.inplace._is_real():
+            self.inplace.show_blocks(area, blocks)
+            return
+        if self._listener is None:
+            self._listener = window_order.Listener(self._window_changed)
+        chosen, groups = followed_window.id if config.translate_area == "window" else None, {}
+        for b in blocks:
+            groups.setdefault(chosen or b.host, []).append(b)
+        if None in groups and len(groups) > 1:  # a message to the user goes with the others
+            groups[max((h for h in groups if h), key=lambda h: len(groups[h]))][:0] = groups.pop(None)
+        main = self.inplace.host if self.inplace.host in groups else \
+            max((h for h in groups if h not in self.more), key=lambda h: len(groups[h]), default=next(iter(groups)))
+        for host in [h for h in self.more if h == main or h not in groups]:
+            self.more[host].hide()
+            self.more.pop(host).deleteLater()
+        for host in groups:
+            if host != main and host not in self.more:
+                self.more[host] = InPlaceOverlay()
+        overlays = {host: self.inplace if host == main else self.more[host] for host in groups}
+        for overlay in overlays.values():
+            overlay.siblings = tuple(int(o.winId()) for o in overlays.values() if o is not overlay)
+        for host, group in groups.items():
+            overlay = overlays[host]
+            if chosen:
+                now = followed_window.area()  # it may have moved since then
+                if not now or (now["width"], now["height"]) != (area["width"], area["height"]):
+                    overlay.park()
+                    continue
+                area, frame = now, window_order.frame_of(host)
+                if overlay.host == host and overlay.host_frame and frame != overlay.host_frame:
+                    self._window_changed(host, True)
+            else:
+                at = next((b.host_rect for b in group if b.host_rect), None)
+                frame = at and (at[0] + area["left"], at[1] + area["top"], at[2] + area["left"], at[3] + area["top"])
+            overlay.show_blocks(area, group, host, frame)
+            if self._put_down.isActive() or not chosen and host and window_order.frame_of(host) != frame:
+                overlay.park()
+        self._order_timer.start()
+
+    def _window_changed(self, window, moved):
+        """Windows says so. Right away, because every picture counts."""
+        for overlay in self._overlays():
+            if not overlay.isVisible() or not overlay.host:
+                continue
+            if window == overlay.host and window_order.frame_of(window) != overlay.host_frame:
+                overlay.park()  # it moves, or it was closed or minimized. What Moji draws would always be a little behind
+                self._put_down.start()
+            elif not overlay.parked and not moved:
+                overlay.put_in_order()
+
+    def _check_order(self):
+        for host in {o.host for o in self._overlays() if o.isVisible() and o.host}:
+            self._window_changed(host, True)
+        for overlay in self._overlays():
+            if overlay.isVisible() and not overlay.parked:
+                overlay.put_in_order()
+
+    def _windows_stand_still(self):
+        """The translations of a window that was moved come back, in the new place."""
+        for overlay in self._overlays():
+            if not overlay.isVisible() or not overlay.parked:
+                continue
+            frame = window_order.frame_of(overlay.host)
+            if config.translate_area == "window" and overlay.host == followed_window.id:
+                area = followed_window.area()
+                if not area or not frame or (area["width"], area["height"]) != (overlay.area["width"], overlay.area["height"]):
+                    continue  # the text may be arranged differently now, so it has to be read again
+                overlay.host_frame = frame
+                overlay.move_to(area)
+                overlay.unpark()
+            elif frame and frame == overlay.host_frame:
+                overlay.unpark()  # back where it was. Otherwise the worker finds out where its texts are now
 
     def toggle(self):
         if self._hotkey_ready():
@@ -467,6 +661,8 @@ class TranslateController(QObject):
         if config.translate_area == "region":
             return "Translating Region"
         if config.translate_area == "window":
+            if followed_window.waits_for_game:
+                return "Waiting for your game. Start it, or click Window on the bar to choose it"
             return f"Translating {followed_window.name}" if followed_window.name else "Translating a Window"
         return f"Translating Screen {config.translate_area}"
 
@@ -673,8 +869,16 @@ class TranslateController(QObject):
 
     def settings_replaced(self):
         """A preset was chosen."""
-        if self._after_change():
+        if not self._after_change():
+            return
+        if config.preset == "Game" and config.translate_area == "window" and not followed_window.waits_for_game:
+            self.tell_game()
+        else:
             self.show_mode()
+
+    def tell_game(self):
+        """Moji only guessed which window is the game."""
+        self.mode_label.flash(f"Translating {followed_window.name}. Not your game? Click Window on the bar.", 8000)
 
     def language_changed(self):
         """Translate what is on the screen again, in the new language."""

@@ -24,6 +24,9 @@ LETTERS = r"[\u3041-\u30fa\u3400-\u9fff\uac00-\ud7af]"
 GONE_WITHIN = 0.15      # seconds, for the translations of an old page
 AWAY = 3                # pixels
 ANIMATION = 0.35        # seconds in which Windows itself draws a window smaller or see-through while it opens or closes
+LATE = 0.03             # the recording of a window that comes up again starts with what it showed before. The screen doesn't
+FADES_IN = 0.2          # seconds that a new translation may take to fade in. It can be read from its first picture on
+SETTLED = 0.03
 FRAME = 0.034           # the recordings of two windows can be two pictures apart
 
 
@@ -57,7 +60,9 @@ def _alike(a, b):
 def _ink(part, rect):
     """The exact box of the letters."""
     gray = _gray(part)
-    away = np.abs(gray - np.median(gray)) > 0.45 * max(np.abs(gray - np.median(gray)).max(), 1)
+    k = max(5, (rect[3] - rect[1]) // 4 | 1)  # thin strokes, and not the edges of what is behind the letters
+    thin = np.maximum(cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, np.ones((k, k))), cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((k, k))))
+    away = thin > 0.5 * max(np.percentile(thin, 97), 1)
     rows, columns = np.flatnonzero(away.sum(1) > 0), np.flatnonzero(away.sum(0) > 0)
     if not len(rows) or not len(columns):
         return rect
@@ -78,7 +83,9 @@ def letters(text):
 
 # ---- what could be read ----
 
-def _reader():
+def _reader(language="zh_CN"):
+    from meikipop.config.config import config
+    config.translate_enabled, config.translate_source_lang = True, {"zh_CN": "zh", "en": "auto"}.get(language, language)
     from meikipop.ocr.providers.screenai.provider import ScreenAiOcr
     return ScreenAiOcr()
 
@@ -100,8 +107,9 @@ def read(reader, picture):
             if rect[2] - rect[0] < 8 or rect[3] - rect[1] < 8:
                 continue
             part = _cut(picture, rect).reshape(-1, 4)[:, :3].astype(int)
-            strongest = part[np.argsort(np.abs(part - np.median(part, axis=0)).sum(1))[-max(20, len(part) // 12):]]
-            colored = np.median(strongest.max(1) - strongest.min(1)) > 110  # the game's titles: yellow with a dark edge
+            behind = np.median(part, axis=0)
+            # The game's titles: orange letters with a dark edge, over a picture
+            colored = ((part.max(1) - part.min(1) > 110) & (part.max(1) > 180)).mean() > 0.12 and behind.max() - behind.min() < 60
             found.append((f"{text}#{i}" if len(lines) > 1 else text, rect, bool(colored)))
     return found
 
@@ -175,7 +183,9 @@ def at(places, name, t):
 def drawn(frames, places, inside_size):
     """[(time, picture of what lies over the inside of the game)], only when it changed. Empty pictures are None."""
     width, height = inside_size
-    moments = sorted({t for t, who, _ in places})
+    seen_since = [(t, place[4]) for t, who, place in places if who == "overlay"]
+    came = [t for (t, now), before in zip(seen_since, [False] + [on for _, on in seen_since]) if now and not before]
+    moments = sorted({t for t, who, _ in places} | {t + LATE for t in came})
     result, before, k = [], None, 0
     recorded = [(t, p) for t, p in pictures(frames)]
     times = [t for t, _ in recorded]
@@ -183,6 +193,8 @@ def drawn(frames, places, inside_size):
     def view(t, picture):
         overlay, game = at(places, "overlay", t), at(places, "game", t)
         if overlay is None or game is None or not overlay[4] or picture is None:
+            return None
+        if any(t - LATE < when <= t for when in came):  # its first new picture isn't recorded yet, only what it showed earlier
             return None
         dx, dy = game[0] - overlay[0], game[1] - overlay[1]
         whole = np.zeros((height, width, 4), np.uint8)
@@ -203,7 +215,7 @@ def drawn(frames, places, inside_size):
 
 def _strokes(part):
     """Which pixels are letters of a translation."""
-    gray, solid = _gray(part), part[..., 3] > 100
+    gray, solid = _gray(part), part[..., 3] > 235  # the soft edge of what covers the original isn't a letter
     if solid.sum() < 20:
         return np.zeros(solid.shape, bool)
     away = np.abs(gray - np.median(gray[solid]))
@@ -222,16 +234,26 @@ def _same_drawing(a, b):
     return (x & ~wide_y).sum() <= 0.06 * x.sum() and (y & ~wide_x).sum() <= 0.06 * y.sum()
 
 
-def _reach(x, picture):
+def _reach(x, picture, others=()):
     """The box of everything that was drawn together with a text's translation, on its own rows."""
     r = x.rect
     pad = max(3, (r[3] - r[1]) // 4)
     top, bottom = max(0, r[1] - pad), min(picture.shape[0], r[3] + pad)
     row = (picture[top:bottom, :, 3] > 100).any(axis=0)
     left, right = r[0], r[2]
-    while left > 0 and row[left - 1]:
+    for o in others:  # up to the next text on the same row: the gap between their translations is the widest one there
+        if o == r or min(o[3], r[3]) - max(o[1], r[1]) < 0.3 * min(o[3] - o[1], r[3] - r[1]):
+            continue
+        a, b = (o[2], r[0]) if o[2] <= r[0] + 4 else (r[2], o[0]) if o[0] >= r[2] - 4 else (0, 0)
+        if b - a > 4:
+            marks = _strokes(picture[top:bottom, a:b]).any(axis=0)
+            edges = np.flatnonzero(np.diff(np.concatenate(([1], marks.astype(int), [1]))))
+            gaps = max(zip(edges[::2], edges[1::2]), key=lambda g: g[1] - g[0], default=(b - a, b - a))
+            row[a + gaps[0]:a + gaps[1]] = False
+    space = max(4, round(0.33 * (r[3] - r[1])))  # between two words
+    while left > 0 and row[max(0, left - space):left].any():
         left -= 1
-    while right < len(row) and row[right]:
+    while right < len(row) and row[right:right + space].any():
         right += 1
     return left, top, right, bottom
 
@@ -241,7 +263,7 @@ def judge(folder, reader=None):
     about = json.loads((folder / "about.json").read_text(encoding="utf-8"))
     game = load(folder / "game.pkl")
     begin, end = about["steps"][0][0], about["steps"][-1][0]
-    lines = find_lines(game, reader or _reader())
+    lines = find_lines(game, reader or _reader(about["language"]))
     problems = defaultdict(list)
 
     def step_at(t):
@@ -283,8 +305,11 @@ def judge(folder, reader=None):
                     if k == begin_at or t - start < GONE_WITHIN and k and seen[k - 1][1] is not None and \
                             np.array_equal(_cut(seen[k - 1][1], x.rect), _cut(picture, x.rect)):
                         continue  # still what was there before this text
-                    region = _reach(x, picture)
-                    reference, life["first"] = _cut(picture, region).copy(), t
+                    life["first"] = life["first"] or t
+                    if k + 1 < len(seen) and seen[k + 1][0] - life["first"] < FADES_IN and min(seen[k + 1][0], stop) - t < SETTLED:
+                        continue  # it is still fading in
+                    region = _reach(x, picture, [y.rect for y in lines if any(a2 <= t < b2 for a2, b2 in y.lives)])
+                    reference = _cut(picture, region).copy()
                     life["reference"], life["region"] = reference, region
                     shown_before[x.number] = True
                     _place(x, reference, region, lambda d: note("away from its text", t, x.text, d))
@@ -297,7 +322,7 @@ def judge(folder, reader=None):
                     if t - gap > 0.005:
                         note("blink", gap, x.text, f"gone for {t - gap:.2f} s")
                     gap = None
-                if here and not changed and not _same_drawing(reference, _cut(picture, region)):
+                if here and not changed and not is_moving(t, t) and not _same_drawing(reference, _cut(picture, region)):
                     core = x.rect  # another label next to it may have come up inside the wider box
                     a, b = (core[0] - region[0], core[1] - region[1]), (core[2] - region[0], core[3] - region[1])
                     if not _same_drawing(reference[max(a[1], 0):b[1], max(a[0], 0):b[0]], _cut(picture, core)):
@@ -308,7 +333,7 @@ def judge(folder, reader=None):
             if gap is not None and stop - gap > FRAME and stop < end:
                 note("blink", gap, x.text, f"gone for the last {stop - gap:.2f} s")
             # When the text went away, its translation has to go too
-            if life["first"] is not None and stop < end - GONE_WITHIN:
+            if reference is not None and stop < end - GONE_WITHIN:
                 k = max(np.searchsorted(times, stop, "right") - 1, 0)
                 core = x.rect
                 a = max(core[0] - region[0], 0), max(core[1] - region[1], 0)
@@ -321,6 +346,11 @@ def judge(folder, reader=None):
                 left = end - stop if left is None else left
                 if any(a2 <= stop + left and b2 >= stop and y is not x and letters(y.text) == letters(x.text) and _shared(y.rect, x.rect) for y in lines for a2, b2 in y.lives):
                     left = 0.0  # the same text is there again
+                if left > GONE_WITHIN and (y := _next_line(x, stop, lines)):
+                    # One line of a dialogue or of subtitles after the other in the same place: the old translation may wait for the next
+                    # one, but it has to be gone together with that line, and nothing else may have changed
+                    y_stop = next(b2 for a2, b2 in y.lives if abs(a2 - stop) < GONE_WITHIN)
+                    left = 0.0 if stop + left <= y_stop + GONE_WITHIN else stop + left - y_stop
                 delays.append(left)
                 if left > GONE_WITHIN and not is_covered(x, stop):
                     note("old translation stays", stop, x.text, f"{left:.2f} s")
@@ -332,8 +362,21 @@ def judge(folder, reader=None):
                   left=[round(float(np.median(delays)), 3), round(max(delays), 3)] if delays else None, pictures_on_windows=windows,
                   pictures_checked=looked_at, texts=sum(len(x.lives) for x in lines), load=about["load"], **counts, **speed,
                   frames=_frames(game, about))
+    if "-t" in sys.argv:
+        print("begin", begin)
     (folder / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result
+
+
+def _next_line(x, stop, lines):
+    """The one line that took the place of this one, if nothing else changed at that moment."""
+    gone = [y for y in lines if any(abs(b - stop) < GONE_WITHIN for _, b in y.lives)]
+    came = [y for y in lines if any(abs(a - stop) < GONE_WITHIN for a, _ in y.lives)]
+    if len(gone) > 2 or not 0 < len(came) <= 2:
+        return None
+    r = x.rect
+    return next((y for y in came if y is not x and min(y.rect[3], r[3]) - max(y.rect[1], r[1]) > 0.5 * min(y.rect[3] - y.rect[1], r[3] - r[1]) and
+                 min(y.rect[2], r[2]) > max(y.rect[0], r[0])), None)
 
 
 def _page(pages, start):
@@ -368,7 +411,8 @@ def _strays(seen, lines, game, note, is_moving, end):
             if is_moving(moment, moment) or not t <= moment <= until:
                 continue
             solid = (picture[::2, ::2, 3] > 100).astype(np.uint8)
-            count, _, boxes, _ = cv2.connectedComponentsWithStats(solid)
+            joined = cv2.morphologyEx(solid, cv2.MORPH_CLOSE, np.ones((5, 25), np.uint8))  # the words of a line belong together
+            count, _, boxes, _ = cv2.connectedComponentsWithStats(joined)
             for b in boxes[1:]:
                 box = tuple(2 * int(v) for v in (b[0], b[1], b[0] + b[2], b[1] + b[3]))
                 if b[4] < 60 or any(_shared(box, r) > 0.15 * min(_area(box), _area(r)) for r in alive):

@@ -12,8 +12,10 @@ from meikipop.config.config import config
 from meikipop.gui import presets
 from meikipop.gui.settings_dialog import SettingsDialog
 from meikipop.translate.worker import get_translate_area
+from meikipop.utils import followed_window as module
 from tests.goals.features.fresh import DEFAULTS, FreshMoji
 
+GAME, GAME_AREA = module.Window(77, r"C:\Games\Quest\quest.exe", "Quest", "Quest"), dict(left=40, top=60, width=1280, height=720)
 NAMES = ["Game", "Subtitles", "Manga", "Reading"]
 
 
@@ -54,14 +56,17 @@ class TestPresets(FreshMoji):
         self.assertEqual(self.chosen(self.open()), ["Reading"])
 
     def test_each_suits_its_use(self):
+        self.patch(mock.patch.object(module, "windows", return_value=[GAME]))
+        self.patch(mock.patch.object(module, "area_of", return_value=GAME_AREA))
+        self.patch(mock.patch.object(module.FollowedWindow, "area", lambda window: GAME_AREA if window.id == GAME.id else None))
         dialog, seen = self.open(), {}
         for name in NAMES:
             self.choose(dialog, name)
             area = get_translate_area() if config.translate_enabled else None
             seen[name] = {k: getattr(config, k) for k in DEFAULTS}
             with self.subTest(preset=name):
-                if name == "Game":  # the whole screen, blended in, and no popups that come up by themselves
-                    self.assertTrue(area and config.translate_area != "region")
+                if name == "Game":  # the window of the game, blended in, and no popups that come up by themselves
+                    self.assertEqual((config.translate_area, area), ("window", GAME_AREA))
                     self.assertEqual((config.translate_display, config.translate_style, config.auto_scan_mode), ("inplace", "blend", False))
                 elif name == "Subtitles":  # only the box around them, checked as often as possible
                     self.assertTrue(area and config.translate_area == "region")

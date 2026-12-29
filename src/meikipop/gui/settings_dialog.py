@@ -741,7 +741,7 @@ class SettingsDialog(QDialog):
             for i, mon in enumerate(sct.monitors[1:], start=1):
                 self.translate_area_combo.addItem(f"Full Screen {i} ({mon['width']}×{mon['height']})", str(i))
         if config.translate_area == "window":  # a window is chosen on the bar or in the tray menu
-            self.translate_area_combo.addItem(f"Window: {followed_window.name}", "window")
+            self.translate_area_combo.addItem(f"Window: {followed_window.name or 'Your Game'}", "window")
         idx = self.translate_area_combo.findData(config.translate_area)
         self.translate_area_combo.setCurrentIndex(max(idx, 0))
         self.translate_area_combo.currentIndexChanged.connect(self._update_translate_display_state)

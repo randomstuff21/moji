@@ -116,7 +116,8 @@ class Watcher(threading.Thread):
                 rect, corner = wintypes.RECT(), wintypes.POINT()
                 ctypes.windll.user32.GetClientRect(ctypes.c_void_p(handle), ctypes.byref(rect))
                 ctypes.windll.user32.ClientToScreen(ctypes.c_void_p(handle), ctypes.byref(corner))
-                place = corner.x, corner.y, corner.x + rect.right, corner.y + rect.bottom, bool(ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(handle)))
+                seen = bool(ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(handle))) and not followed_window._is_cloaked(handle)
+                place = corner.x, corner.y, corner.x + rect.right, corner.y + rect.bottom, seen
                 if last.get(name) != place:
                     last[name] = place
                     self.seen.append((time.perf_counter(), name, place))
@@ -269,7 +270,7 @@ def play(language, moji, seed, folder, parts=PARTS, whole_screen=False, screen_n
                                           translate_window=window, translate_engine=engine or Offline.NAME,
                                           offline_download="yes", offline_quality=translator, translate_source_lang=SOURCE[language],
                                           translate_interval_seconds="0.5", control_bar_enabled="false")}
-            app = start_safely.Started(command, settings, link_models, {"QT_QPA_PLATFORM": "windows"})
+            app = start_safely.Started(command, settings, link_models, {"QT_QPA_PLATFORM": "windows", "MOJI_RECORDABLE": "1", "MOJI_TIMINGS": "1"})
             app.__enter__()
             app.wait_until_up()
         time.sleep(max(0.0, 7 - (time.monotonic() - began)))

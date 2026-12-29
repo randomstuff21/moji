@@ -20,6 +20,13 @@ logger = logging.getLogger(__name__)
 OPEN, MINIMIZED, CLOSED = "open", "minimized", "closed"
 SMALLEST = 40            # pixels. A window that is smaller has nothing to read
 LOOK_AGAIN = 1.0         # seconds between two searches for a window that was closed
+ANY_GAME = "game"         # the setting while no game is open: the first one that comes to the front is chosen
+# Programs that people have open next to a game. They can still be chosen by hand
+NOT_GAMES = {"chrome", "firefox", "msedge", "brave", "opera", "vivaldi", "arc", "iexplore", "discord", "slack", "teams", "ms-teams", "zoom", "whatsapp",
+             "telegram", "line", "kakaotalk", "wechat", "weixin", "qq", "explorer", "notepad", "notepad++", "code", "devenv", "windowsterminal", "cmd",
+             "powershell", "pwsh", "conhost", "applicationframehost", "systemsettings", "taskmgr", "steam", "steamwebhelper", "epicgameslauncher",
+             "galaxyclient", "battle.net", "obs64", "spotify", "claude", "chatgpt", "winword", "excel", "powerpnt", "outlook", "olk", "onenote",
+             "acrobat", "acrord32", "meikipop", "moji", "python", "pythonw"}
 NOT_WINDOWS = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow"}  # the desktop and taskbar
 
 
@@ -139,6 +146,20 @@ def area_of(handle) -> Optional[dict]:
     return dict(left=left, top=top, width=width, height=height) if min(width, height) >= SMALLEST else None
 
 
+def find_game() -> Optional[Window]:
+    """The window that most likely is the user's game: one that fills its screen, otherwise the one that was used last."""
+    found = [(w, area_of(w.id)) for w in windows() if os.path.splitext(os.path.basename(w.program).lower())[0] not in NOT_GAMES]
+    found = [(w, area) for w, area in found if area]
+    return next((w for w, area in found if fills_screen(w.id, area)), found[0][0] if found else None)
+
+
+def fills_screen(handle, area) -> bool:
+    monitor = _Monitor(size=ctypes.sizeof(_Monitor))
+    _load().GetMonitorInfoW(_user.MonitorFromWindow(handle, 2), ctypes.byref(monitor))
+    left, top, right, bottom = monitor.whole.tuple()
+    return (area["left"], area["top"], area["width"], area["height"]) == (left, top, right - left, bottom - top)
+
+
 def belongs_to(handle, owner) -> bool:
     """Whether it is that window, or a menu or dialog of it."""
     return handle == owner or sys.platform == "win32" and _load().GetAncestor(handle, 3) == owner
@@ -162,6 +183,10 @@ class FollowedWindow:
         return self._window.id if self._window and self.state != CLOSED else None
 
     @property
+    def title(self) -> str:
+        return self._window.title if self._window else ""
+
+    @property
     def name(self) -> str:
         """Its title, short enough for a button or a message."""
         window = self._window or self._from_settings()
@@ -171,6 +196,19 @@ class FollowedWindow:
     def choose(self, window: Window):
         self._window, self.state, self._searched = window, OPEN, 0.0
         self._saved = config.translate_window = json.dumps(window[1:], ensure_ascii=False)
+
+    def choose_game(self) -> bool:
+        """The user plays a game, and Moji finds out which window that is. If none is open, the next one that is counts."""
+        game = find_game() if sys.platform == "win32" else None
+        if game:
+            self.choose(game)
+        else:
+            self._window, self._saved, self.state, config.translate_window = None, ANY_GAME, CLOSED, ANY_GAME
+        return bool(game)
+
+    @property
+    def waits_for_game(self) -> bool:
+        return config.translate_window == ANY_GAME
 
     @staticmethod
     def _from_settings() -> Optional[Window]:
@@ -184,6 +222,13 @@ class FollowedWindow:
         """Where it is now. None while it is minimized or closed."""
         if sys.platform != "win32" or not config.translate_window:
             return None
+        if config.translate_window == ANY_GAME:
+            now = time.monotonic()
+            if self._searched and now - self._searched < LOOK_AGAIN:
+                return None
+            self._searched = now
+            if not self.choose_game():
+                return None
         if self._window is None or self._saved != config.translate_window:
             self._window, self._saved, self._searched = self._from_settings(), config.translate_window, 0.0
             if self._window is None:

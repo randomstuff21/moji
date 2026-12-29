@@ -472,6 +472,16 @@ def _room(image, box, background, plain, size, pad):
     x0, y0, x1, y1 = box
     if not plain:
         return _room_in_picture(image, box, size)
+    room = _room_on_one_color(image, box, background, size, pad)
+    if room[0] >= x0 - 2 and room[2] <= x1 + 2:  # a button whose color changes from top to bottom, for example. That is no edge
+        inside = _room_in_picture(image, box, size)
+        return min(room[0], inside[0]), min(room[1], inside[1]), max(room[2], inside[2]), max(room[3], inside[3])
+    return room
+
+
+def _room_on_one_color(image, box, background, size, pad):
+    height, width = image.shape[:2]
+    x0, y0, x1, y1 = box
 
     def free(pixels, axis):
         """How many rows or columns are empty, counted from the text."""

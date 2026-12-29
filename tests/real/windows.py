@@ -45,6 +45,7 @@ class Page(QWidget):
             painter.fillRect(0, 0, self.width(), 40, QColor("#D5DCE8"))
             font = QFont("Segoe UI")
             font.setPixelSize(18)
+            font.setStyleStrategy(QFont.StyleStrategy.NoSubpixelAntialias)  # or its letters change color a little when it is covered
             painter.setFont(font)
             painter.setPen(QColor("#303030"))
             painter.drawText(self.rect().adjusted(24, 60, -24, -10), int(Qt.TextFlag.TextWordWrap), STORY)

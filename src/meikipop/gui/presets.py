@@ -1,6 +1,7 @@
 # meikipop/gui/presets.py
 """Ready-made settings for a game, subtitles, manga and reading. One click sets everything that suits that use."""
 import logging
+import sys
 from typing import NamedTuple
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
@@ -12,13 +13,14 @@ from meikipop.gui import dialogs
 from meikipop.gui.translate_overlay import screen_number_at
 from meikipop.gui.ui_theme import resolve_theme
 from meikipop.translate.offline import MODELS, offline_translator
+from meikipop.utils.followed_window import followed_window
 
 logger = logging.getLogger(__name__)
 
 
 class Preset(NamedTuple):
     what: str        # shown below its name
-    area: str        # "screen", "region", or "" if it doesn't translate
+    area: str        # "screen", "region", "game" for the window of the game, or "" if it doesn't translate
     settings: dict   # the same ones for every preset. Everything else, such as languages, always stays
     model: str = ""  # of the offline translator, see _choose_model
 
@@ -30,7 +32,7 @@ def _settings(style, interval, popup, hover=False):
 
 PRESETS = {
     # A game needs its power itself, and a dictionary popup that comes up while playing would be in the way
-    "Game": Preset("Translates the whole screen. Uses Lightweight, so the game keeps the graphics card.", "screen",
+    "Game": Preset("Translates the window of your game. Uses Lightweight, so the game keeps the graphics card.", "game",
                    _settings("blend", 0.5, "visual_novel_mode"), "lightweight"),
     "Subtitles": Preset("Translates a box that you draw, as fast as possible.", "region", _settings("blend", 0.2, "visual_novel_mode"), "balanced"),
     # A solid box can be read on any drawing. Pages stand still, and the text is vertical, so the popup goes beside it
@@ -94,7 +96,10 @@ def use(name, controller, parent=None) -> bool:
         config.offline_quality = model
         if config.offline_download == "yes" and not offline_translator.installed(model):
             config.offline_download = "ask"  # that yes was about another download
-    if preset.area:
+    if preset.area == "game" and sys.platform == "win32":
+        followed_window.choose_game()
+        config.translate_area = "window"
+    elif preset.area:
         config.translate_area = "region" if preset.area == "region" else str(screen_number_at(QCursor.pos()))
     config.preset, config.translate_enabled = name, bool(preset.area)
     config.save()
