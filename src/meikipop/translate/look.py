@@ -210,6 +210,8 @@ def _ink(crop, lines, letters, color, outline, background, size):
     for a, b, c, d in lines:
         x0, y0, x1, y1 = max(0, a - grow), max(0, b - grow), min(crop.shape[1], c + grow), min(crop.shape[0], d + grow)
 
+        sparks = set()  # where one was: the OCR's box is too large there
+
         def find(mask, share):
             part = mask[y0:y1, x0:x1].astype(np.uint8)
             count, labels, stats, _ = cv2.connectedComponentsWithStats(part, connectivity=8)
@@ -217,6 +219,7 @@ def _ink(crop, lines, letters, color, outline, background, size):
             inside = (stats[:, 0] > 0) & (stats[:, 1] > 0) & (stats[:, 0] + stats[:, 2] < x1 - x0) & (stats[:, 1] + stats[:, 3] < y1 - y0)
             own = (known > share * stats[:, 4]) & inside & (stats[:, 4] >= max(3, 0.004 * size * size))
             own[0] = False
+            sparks.update(_drop_specks(own, stats, size))
             ours = own[labels]
             rows, columns = np.flatnonzero(ours.any(axis=1)), np.flatnonzero(ours.any(axis=0))
             return (x0 + columns[0], y0 + rows[0], x0 + columns[-1] + 1, y0 + rows[-1] + 1) if len(rows) else None, ours
@@ -226,13 +229,15 @@ def _ink(crop, lines, letters, color, outline, background, size):
                 wide = fill | (away < 0.8 * _difference(crop, outline if outline is not None else background))
             more, all_ours = find(wide, 0.3)  # only a part of each letter has that color
             if more and (not found or all(m <= f for m, f in zip(more[:2], found[:2])) and all(m >= f for m, f in zip(more[2:], found[2:]))):
-                found, ours = more, all_ours
+                fades = found and max(found[1] - more[1], more[3] - found[3]) > 0.08 * size  # and its darkest end is still missing
+                found = (min(more[0], (more[0] + a) // 2), min(more[1], b), max(more[2], (more[2] + c) // 2), max(more[3], d)) if fades else more
+                ours = all_ours
         if not found:
             boxes.append((a, b, c, d))
             continue
         rows, columns = np.flatnonzero(ours.any(axis=1)), np.flatnonzero(ours.any(axis=0))
         # The OCR's box is often too wide, but a side that is far inside it means that a letter has another color
-        inner = (round(size * 0.45), grow) * 2
+        inner = round(size * 0.45), size if 1 in sparks else grow, round(size * 0.45), size if 3 in sparks else grow
         boxes.append(tuple(int(f) if abs(f - o) <= near else o for f, o, near in zip(found, (a, b, c, d), inner)))
         outlines = cv2.findContours(ours.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)[0]
         around = sum(cv2.arcLength(o, True) for o in outlines)
@@ -240,6 +245,28 @@ def _ink(crop, lines, letters, color, outline, background, size):
         slants.append((_lean(ours), len(columns)))
     slant = max(slants, key=lambda s: s[1])[0] if slants else 0.0
     return boxes, slant, bool(depths) and statistics.median(depths) > 0.09
+
+
+def _drop_specks(own, stats, size):
+    """A spark that drifts past above or below the letters isn't a part of them. `own` says which of the pieces are.
+    Returns the sides where there was one: 1 for the top, 3 for the bottom."""
+    sides = set()
+    for _ in range(3):
+        pieces = np.flatnonzero(own)
+        if len(pieces) < 4:
+            break
+        tops, bottoms = stats[pieces, 1], stats[pieces, 1] + stats[pieces, 3]
+        for side, order, out in ((1, np.argsort(tops), lambda i, k: tops[k] - tops[i]),
+                                 (3, np.argsort(-bottoms), lambda i, k: bottoms[i] - bottoms[k])):
+            first, second = order[:2]
+            beyond, (wide, tall) = out(first, second), stats[pieces[first], 2:4]
+            if beyond > 0.1 * size and max(wide, tall) < (0.6 if beyond > tall else 0.5) * size:
+                own[pieces[first]] = False
+                sides.add(side)
+                break
+        else:
+            break
+    return sides
 
 
 def _lean(letters) -> float:
@@ -319,6 +346,8 @@ def _missed_letters(crop, lines, color, outline, size):
             if reach < 0.08 * size:
                 continue
             x0, x1 = (start, start + reach) if step > 0 else (end - reach, end)
+            if reach > 0.3 * size and thin[max(0, b - top):d - top, x0 - start:x1 - start].mean() < 0.08:
+                continue  # an icon that only has a few dots in the color of the letters
             rects.append((x0, top, x1, bottom))
             strokes = np.zeros(crop.shape[:2], np.uint8)
             strokes[top:bottom, x0:x1] = thin[:, x0 - start:x1 - start]
@@ -562,7 +591,7 @@ def moved(look, dx, dy):
                    letters_at=(look.letters_at[0] + dx, look.letters_at[1] + dy), ink=look.ink and there(look.ink))
 
 
-def _color_distance(a, b):
+def color_distance(a, b):
     return max(abs(x - y) for x, y in zip(a, b))
 
 
@@ -571,7 +600,7 @@ def _belong_together(a, b):
     more: it depends on which characters happen to be in the text."""
     if a.vertical != b.vertical or (a.patch is None) != (b.patch is None):
         return False
-    if _color_distance(a.color, b.color) > (ALIKE_COLOR if a.patch is None else ALIKE_OVER_PICTURES) and not (
+    if color_distance(a.color, b.color) > (ALIKE_COLOR if a.patch is None else ALIKE_OVER_PICTURES) and not (
             a.patch is not None and min(contrast(l.color, l.background) for l in (a, b)) < 3.5):  # that must be the glow, not the letters
         return False
     x, y, slack = a.box, b.box, max(a.size, b.size) * 0.4
@@ -628,7 +657,7 @@ def with_background(old: Look, new: Look, recolored=True) -> Look:
     if (old.patch is None) != (new.patch is None):
         same = False
     elif old.patch is None:
-        same = _color_distance(old.background, new.background) <= PLAIN_TOLERANCE and old.covers == new.covers
+        same = color_distance(old.background, new.background) <= PLAIN_TOLERANCE and old.covers == new.covers
     else:
         same = old.patch.shape == new.patch.shape and old.patch_at == new.patch_at and \
             float(np.abs(old.patch[..., :3].astype(np.int16) - new.patch[..., :3]).mean()) <= SAME_BACKGROUND
@@ -640,6 +669,22 @@ def with_background(old: Look, new: Look, recolored=True) -> Look:
         look.color = look.own_color if not recolored or contrast(look.own_color, look.background) >= 3 else \
             old.color if contrast(old.color, look.background) >= 3 else black_or_white(look.background)
     return look
+
+
+def like_the_page(looks) -> list:
+    """When a menu comes up, one of its labels may just lie under a highlight, and then its color can't be measured well.
+    It gets the color that most others have, if that can be read there: the highlight moves on in a moment."""
+    result = list(looks)
+    for i, look in enumerate(looks):
+        same = [o for o in looks if 0.8 < o.size / look.size < 1.25 and o is not look]
+        usual = [o.color for o in same if o.patch is not None]
+        if look.patch is not None or len(usual) < 0.7 * len(same) or len(usual) < 6:
+            continue
+        color = tuple(int(np.median(c)) for c in zip(*usual))
+        if color_distance(color, look.color) > 60 and contrast(color, look.background) >= 3 and \
+                sum(color_distance(color, c) <= 60 for c in usual) >= 0.7 * len(usual):
+            result[i] = replace(look, color=color, own_color=color)
+    return result
 
 
 def set_alignment(looks, width):

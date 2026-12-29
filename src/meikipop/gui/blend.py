@@ -151,9 +151,13 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, origin
     font = _styled(base, look)
     single = len(look.lines) == 1 and not look.vertical
     flags = int(Qt.TextFlag.TextWordWrap)
+    # Over a picture, two lines that replace a title go around its middle: below it they look like they belong to what comes next
+    title = single and look.patch is not None and bool(look.ink)
+    middle = _rect(look.ink, scale).center().y() if title else 0
+    for_two = 2 * min(middle - room.top(), room.bottom() - middle) if title else room.height()
     if single:
         for px in sizes:
-            if px < full * (0.65 if look.patch is None else 0.8) and room.height() > px * 2.6:
+            if px < full * (0.65 if look.patch is None else 0.8) and for_two > px * 2.6:
                 break  # two larger lines read better than one tiny line
             font.setPixelSize(px)
             metrics = QFontMetricsF(font)
@@ -162,6 +166,12 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, origin
                 return _onto_letters(Placed(text, look, px, _place(box, room, look.align, w, metrics.height(), False), True,
                                             None, room, base, scale, metrics.height()))
     between = (box.width() + room.width()) / 2
+
+    def in_place(w, h):
+        rect = _place(_rect(look.ink, scale) if title else box, room, look.align, w, h, not title)
+        if title and look.align == "left":
+            rect.translate(1 - QFontMetricsF(font).leftBearing(text[0]), 0)  # fonts leave a little space before a letter
+        return rect
     widths = [room.width()] if single else [between, room.width()] if look.vertical else \
         [box.width(), between, room.width()]
     # First try to stay about as tall as the original, then use all the space there is
@@ -172,12 +182,10 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, origin
             for width in widths:
                 need = metrics.boundingRect(QRectF(0, 0, width, 10000), flags, text)
                 if need.height() <= height and need.width() <= width + 1:
-                    return Placed(text, look, px, _place(box, room, look.align, min(need.width() + 2, room.width()),
-                                                         need.height(), True), True)
+                    return Placed(text, look, px, in_place(min(need.width() + 2, room.width()), need.height()), True)
     font.setPixelSize(sizes[-1])
     need = QFontMetricsF(font).boundingRect(QRectF(0, 0, room.width(), 10000), flags, text)
-    return Placed(text, look, sizes[-1], _place(box, room, look.align, max(need.width() + 2, 1), need.height(), True),
-                  False)
+    return Placed(text, look, sizes[-1], in_place(max(need.width() + 2, 1), need.height()), False)
 
 
 def _alike(a, b):

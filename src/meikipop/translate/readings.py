@@ -108,9 +108,9 @@ class Readings:
     def clear(self):
         self.places = []
 
-    def settle(self, paragraphs, now) -> list:
+    def settle(self, paragraphs, now, whole=True) -> list:
         """The same paragraphs, each with the reading that its place had most often. Without the ones that can't be read
-        reliably: there the original is better than a translation that keeps changing."""
+        reliably: there the original is better than a translation that keeps changing. `whole`: everything on the screen was read."""
         self.places = [p for p in self.places if now - p.seen_at < REMEMBER]
         result, by_height, seen = [], {}, set()
         for place in self.places:
@@ -140,6 +140,6 @@ class Readings:
             place.add(p.full_text, 1.0 if is_certain(p) else 0.5, now)
             if place.readable:
                 result.append(p if place.text == p.full_text else replace(p, full_text=place.text))
-        for place in self.places:
+        for place in self.places if whole else ():
             place.missed += id(place) not in seen
         return result
