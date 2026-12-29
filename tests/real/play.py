@@ -325,13 +325,12 @@ def play(language, moji, seed, folder, parts=PARTS, whole_screen=False, screen_n
         if app:
             (folder / "moji.log").write_text(app.read(), encoding="utf-8")
         (folder / "about.json").write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
-    finally:
-        if app:
-            app.__exit__()
-        if game:
-            game.close()
-        for helper in [*recorders.values(), *helpers]:
-            helper.process.kill()
+    finally:  # each one, even if another can't be closed
+        for close in [*(h.process.kill for h in [*recorders.values(), *helpers]), *([game.close] if game else []), *([app.__exit__] if app else [])]:
+            try:
+                close()
+            except Exception as e:
+                print("could not be closed:", repr(e), file=sys.stderr)
     return about
 
 

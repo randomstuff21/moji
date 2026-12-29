@@ -117,5 +117,7 @@ def main():
 
 
 if __name__ == "__main__":
+    from close_together import end_with_me  # started as a file, so `import tests` didn't do it
+    end_with_me()
     sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

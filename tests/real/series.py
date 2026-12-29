@@ -11,12 +11,15 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
 from tests.real.play import OUTPUT, PARTS, ROOT
+
+LONGEST = 10 * 60  # seconds for one round. It takes one or two minutes, so then it hangs
 
 
 def judge(name, small):
@@ -55,7 +58,12 @@ def main():
             command = [sys.executable, "-X", "utf8", "-m", "tests.real.play", "--language", language, "--seed", str(seed), "--moji", args.moji,
                        "--name", name, "--parts", *args.parts] + ["--load"] * args.load + ["--whole-screen"] * args.whole_screen + \
                 (["--engine", args.engine] if args.engine else [])
-            played = subprocess.run(command, cwd=ROOT, capture_output=True, encoding="utf-8")
+            try:
+                played = subprocess.run(command, cwd=ROOT, capture_output=True, encoding="utf-8", timeout=LONGEST)
+            except subprocess.TimeoutExpired:  # it was stopped, and everything it had started with it
+                failed.append(name)
+                print(name, "took too long and was stopped", flush=True)
+                continue
             if played.returncode:
                 failed.append(name)
                 print(name, "could not be played:", played.stderr[-1500:], flush=True)
@@ -98,4 +106,10 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["summary"]:
         summary(sys.argv[2:])
     else:
-        main()
+        try:
+            main()
+        except BaseException as e:  # also Ctrl+C: don't wait for the judges, they end together with this
+            if not isinstance(e, SystemExit):
+                traceback.print_exc()
+            sys.stdout.flush()
+            os._exit(e.code if isinstance(e, SystemExit) and isinstance(e.code, int) else 1)

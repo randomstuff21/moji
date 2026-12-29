@@ -88,6 +88,7 @@ venv/Scripts/python -X utf8 -m tests.real.judge dist/real/try -v                
 venv/Scripts/python -X utf8 -m tests.real.series --rounds 3 --first 1 --load --name s  # all three languages, and the summary
 ```
 
+- Everything that a test starts ends together with it, also if it crashes or is stopped (`tests/close_together.py`, through `import tests`). Start helpers such as `tests.goals.load` only from a test, never by hand in the background.
 - `--moji none` plays without Moji, `--moji <path to Moji.exe>` tests a built one, `--load` keeps the graphics card busy as a demanding game would.
 - `python -m tests.real.replay <round>` gives the game pictures of a saved round to Moji again, without the game.
 - A round leaves about 1 GB in `dist/real`. After judging, `series` makes that about 50 to 130 MB (a film instead of pictures), unless you add `--keep`. Leave the PC alone while it plays.

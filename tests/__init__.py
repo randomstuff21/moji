@@ -2,6 +2,7 @@
 
 - All of Moji's files (settings, dictionary, log, downloads) are in a temporary folder.
 - Windows are not really shown, and code that moves or clicks the real mouse fails.
+- Programs that a test starts end together with it, however it ends (close_together.py).
 
 To start the whole app, use tests/start_safely.py."""
 import atexit
@@ -17,6 +18,10 @@ if "meikipop.utils.paths" in sys.modules:
 SOURCE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 sys.path.insert(0, SOURCE)
 os.environ["PYTHONPATH"] = SOURCE
+
+from tests.close_together import end_with_me
+
+end_with_me()
 
 FOLDER = tempfile.mkdtemp(prefix="moji-tests-")
 atexit.register(shutil.rmtree, FOLDER, ignore_errors=True)

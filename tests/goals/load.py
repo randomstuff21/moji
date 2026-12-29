@@ -3,7 +3,9 @@
 SUPER one picture takes about 11.5 ms, which keeps the card about 70% busy at 60 frames per second. Prints the frames per
 second. Never change the numbers: earlier scores would no longer mean the same."""
 import os
+import stat
 import sys
+import threading
 import time
 
 os.environ["QT_QPA_PLATFORM"] = "windows"  # the graphics card isn't used without this
@@ -13,6 +15,7 @@ from PyQt6.QtOpenGL import (QOpenGLFramebufferObject, QOpenGLShader, QOpenGLShad
                             QOpenGLVersionProfile, QOpenGLVertexArrayObject)
 
 GIGABYTES, WORK, FPS = 6, 2470, 60
+LONGEST = 15 * 60  # seconds. No measurement takes that long, so then it was forgotten: it once held 4.5 GB for two hours
 VERTEX = """#version 410
 void main() { vec2 p = vec2(gl_VertexID % 2 * 4 - 1, gl_VertexID / 2 * 4 - 1); gl_Position = vec4(p, 0, 1); }"""
 FRAGMENT = """#version 410
@@ -21,7 +24,21 @@ void main() { vec3 v = vec3(gl_FragCoord.xy * .001, t);
               for (int i = 0; i < n; i++) v = sin(v.yzx * 1.7 + v * .3 + float(i)); o = vec4(v, 1); }"""
 
 
+def end_when_done():
+    """Ends when whoever started it is gone or closes its input, and after LONGEST in any case."""
+    def wait_for_the_end():
+        while sys.stdin.buffer.read(1024):
+            pass
+        os._exit(0)
+    late = threading.Timer(LONGEST, os._exit, (0,))
+    late.daemon = True
+    late.start()
+    if sys.stdin and stat.S_ISFIFO(os.fstat(sys.stdin.fileno()).st_mode):  # tests.goals gives it no input at all, which says nothing
+        threading.Thread(target=wait_for_the_end, daemon=True).start()
+
+
 def main():
+    end_when_done()
     app = QGuiApplication([])
     wanted = QSurfaceFormat()
     wanted.setVersion(4, 1)
