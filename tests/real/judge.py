@@ -277,7 +277,8 @@ def drawn(frames, places, inside_size):
         whole = np.zeros((height, width, 4), np.uint8)
         x0, y0 = max(0, dx), max(0, dy)
         part = picture[y0:dy + height, x0:dx + width] if dy + height > 0 and dx + width > 0 else picture[:0]
-        whole[y0 - dy:y0 - dy + part.shape[0], x0 - dx:x0 - dx + part.shape[1]] = part
+        if part.size:  # while the game is minimized, the two are far away from each other
+            whole[y0 - dy:y0 - dy + part.shape[0], x0 - dx:x0 - dx + part.shape[1]] = part
         return whole if whole[..., 3].any() else None
     all_times = sorted([(t, 1, p) for t, p in recorded] + [(t, 0, None) for t in moments if times and t > times[0]], key=lambda x: x[:2])
     now = None

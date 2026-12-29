@@ -28,7 +28,8 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 - The lookup popup is Yomitan-style: large word with furigana, part-of-speech tags, then definitions. No "forms" section, and frequency stays an optional setting that is off by default.
 - Chrome Screen AI is the default OCR. If it can't load, Meiki OCR fills in for that session. Google Lens is never picked automatically, because it sends screenshots online.
 - Free Google is never used for whole-screen translation, because it gets rate-limited.
-- A translation never flickers. While the same text is on screen, its translation doesn't blink, move, resize or change its wording, font or color. When the text changes, the old translation stays until the new one is ready. Text that is really gone, covered or moved loses its translation at once.
+- A translation never flickers. While the same text is on screen, its translation doesn't blink, move, resize or change its wording, font or color. When one text changes, the old translation stays until the new one is ready, but never longer than its original is on the screen. When a whole page changes, the old translations go at once and the new ones come up together. Text that is really gone, covered or moved loses its translation at once.
+- Translations belong to the window that their text is in. They never lie on another window.
 
 Decided but not built yet (update this list when one is finished):
 

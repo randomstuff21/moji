@@ -36,3 +36,13 @@ loosened.
 - Old: the new translations of a page fade in.
 - New: they come up complete, in one picture. The locked on-screen check allows no change at all once a translation can be seen, so
   the fade was taken out instead of making an exception for it.
+
+## `tests/start_safely.py`, the safe way to start Moji in a test
+
+Not one of the three reasons, and no check changed: the code was split into parts, so that the real tests can use it too. It still
+checks that Moji keeps running, that the temporary folder was really used, and that "is running" is in the log.
+
+## Review
+
+`moji-reviewer` compared every changed test with `main` on 2026-12-29 and agreed with all of them. One request is still open: the
+recorder in `tests/on_screen/check.py` skips an overlay whose picture has another size. It should fail loudly instead.

@@ -70,6 +70,10 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - What is ready comes up together, in one picture (`_release`), so a menu doesn't fill up label by label. It doesn't wait longer than `TOGETHER_FOR`. Nothing fades in: once a translation can be seen, it doesn't change.
 - A page that was seen before is recognized as a whole and comes back without reading (`known_pages`).
 
+**Full speed.** Windows runs a program without a window in front on the slow cores of newer processors. `utils/full_speed.py` asks it
+not to while Moji translates, and puts the watching threads slightly ahead. Helper threads wait for a moment (`_step_aside`) while the
+watching thread looks at the screen.
+
 ## The real tests
 
 `tests/real` plays SuperTuxKart, a free game, on the second screen while Moji translates it, and records the game, the screen and Moji's overlay picture by picture. It never uses the real mouse, keyboard or settings.
