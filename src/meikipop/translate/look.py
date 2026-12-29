@@ -710,7 +710,7 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         # that the space between the letters has one color, which some of the surroundings have too.
         between = _color(crop[inside])
         share = [float((_difference(pixels, between) <= PLAIN_TOLERANCE).mean()) for pixels in (crop[inside], ring)]
-        if share[0] >= 0.5 and share[1] >= 0.3:
+        if share[0] >= 0.5 and (share[1] >= 0.3 or _is_on_a_bar(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], between, size)):
             background, plain = between, not _has_two_tones(crop[inside], ring, between)
     if plain:
         lines = [(a + left, b + top, c + left, d + top) for a, b, c, d in _whole_letters(
@@ -758,6 +758,19 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         look.patch, look.patch_at = np.ascontiguousarray(soft), (left, top)
         look.background = tuple(int(v) for v in soft[cover][:, :3].mean(axis=0))
     return readable(look)
+
+
+def _is_on_a_bar(crop, lines, color, size) -> bool:
+    """Whether the text stands in a bar that is hardly taller than it, such as the hints of a game. Above and below is the picture
+    then, but on both sides of the text its color goes on."""
+    if len(lines) > 1:
+        return False
+    a, b, c, d = lines[0]
+    wide, inset = max(4, round(0.5 * size)), round(0.15 * (d - b))
+    sides = [crop[b + inset:d - inset, max(0, a - 3 - wide):max(0, a - 3)], crop[b + inset:d - inset, c + 3:c + 3 + wide]]
+    # The picture shines through a little, so the bar isn't exactly the same everywhere
+    share = [float((_difference(side, color) <= 2 * PLAIN_TOLERANCE).mean()) if side.size else 0.0 for side in sides]
+    return min(share) >= 0.55 and max(share) >= 0.8  # the OCR may have missed a small character at one end
 
 
 def _has_two_tones(inside, ring, background) -> bool:

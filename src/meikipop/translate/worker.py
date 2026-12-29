@@ -471,6 +471,7 @@ class TranslateWorker(threading.Thread):
         self.frame = None        # the latest screenshot
         self.shown_frame = None  # the one that the translations on the screen belong to
         self.read_frame = None   # the one that was read last
+        self.read_of = 0.0       # when that picture was taken. Stays known when read_frame doesn't count any more
         self.changed_since = 0.0
         self.last_read_end = 0.0
         self.read_took = 0.0
@@ -527,6 +528,7 @@ class TranslateWorker(threading.Thread):
         self.asked_at = 0.0
         self.blocked_until = 0.0
         self.backoff = 0
+        self.failed_at = 0.0
 
     def run(self):
         logger.debug("Translate thread started.")
@@ -555,8 +557,9 @@ class TranslateWorker(threading.Thread):
                 if not self.shared_state.running:
                     break  # Moji is closing, and the overlay is gone already
                 logger.exception("Error in translate loop. Continuing...")
-                self._close_capture()
-                time.sleep(1)
+                self._start_over()
+                time.sleep(0.2 if started - self.failed_at > 10 else 1)
+                self.failed_at = started
             moving = started - self.appeared_at < 2
             pause = WATCH_EVERY if self.blocks or self.hidden or self.reading or moving else IDLE_EVERY
             took = time.perf_counter() - started
@@ -569,6 +572,15 @@ class TranslateWorker(threading.Thread):
         self._close_capture()
         for pool in (*self.pools, self.helpers):
             pool.shutdown(wait=False, cancel_futures=True)
+
+    def _start_over(self):
+        """After an error. Whatever caused it may be among the texts that are known, and then it would come again at every look,
+        while the old translations stay on the screen."""
+        self._close_capture()
+        self.remembered.clear()
+        self.remembered_bytes.clear()
+        self._clear()
+        self.signals.result.emit({}, [])
 
     def _pause(self, seconds):
         """Wait for the next look, but not when another window comes up in front of a text."""
@@ -1384,7 +1396,7 @@ class TranslateWorker(threading.Thread):
                 return
             self.changed_since = self.changed_since or now
             interval = max(config.translate_interval_seconds, 0.2) if self.pools else 0
-            if local and self.read_frame is not None and self.turned_at > self.read_frame.taken_at:
+            if local and self.turned_at > self.read_of > 0:
                 at_once = True  # what was read last is of the page before
             elif counted or local and any(self._is_complete(b, now) for b in self.blocks):
                 at_once = True  # the second reading, which makes it certain
@@ -1425,7 +1437,7 @@ class TranslateWorker(threading.Thread):
     @timed
     def _start_reading(self, frame):
         self.changed_since, self.reads_again = 0.0, False
-        self.read_frame, self.reading = frame, True
+        self.read_frame, self.reading, self.read_of = frame, True, frame.taken_at
         frame.nudge, self.nudges = NUDGE if self.nudges else 0, False
         self._note_known(frame)
         self._start(0, self._read, frame, self.moves)
@@ -2122,7 +2134,9 @@ class TranslateWorker(threading.Thread):
             next((b for b in self.hidden if b.translated and _same_text(f.original, b.original)), None)
         if same:
             f.original, f.translated = same.original, same.translated
-            f.hides, f.font_px = same.hides, same.font_px or same.spot.px
+            f.hides = same.hides
+            if max(f.size, same.size) < 1.3 * min(f.size, same.size):  # a button may say the same as the large title of its page
+                f.font_px = same.font_px or same.spot.px
             return same
         for b in old:
             if _same_text(f.original, b.original, ignore_numbers=True) and _numbers(f.original) != _numbers(b.original):

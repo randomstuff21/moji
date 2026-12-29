@@ -117,6 +117,11 @@ GOES_ON = re.compile(r"([をにがはもとでてへの、,・（(「『]|(\S+\s
 WENT_ON = re.compile(r"^[、。,.!?！？ぁぃぅぇぉっゃゅょァィゥェォッャュョーん々をがはにの）)」』]")
 
 
+def _is_rest(text: str) -> bool:
+    """The last one or two characters of a sentence that didn't fit into the line above, such as 요! or す。"""
+    return config.translate_enabled and bool(re.fullmatch(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]{1,2}[.!?。！？]", text.strip()))
+
+
 def _are_separate_labels(a: Paragraph, b: Paragraph, long_blocks=()) -> bool:
     """Whether two horizontal lines are labels of their own, such as a title and the time that is left. Only for engines that say
     which lines belong together. They are right nine times out of ten, so what else is known about the lines counts too."""
@@ -125,6 +130,9 @@ def _are_separate_labels(a: Paragraph, b: Paragraph, long_blocks=()) -> bool:
     if a.box.center_y > b.box.center_y:
         a, b = b, a
     count = [len(re.sub(r"[\W_]", "", p.full_text)) for p in (a, b)]
+    if _is_rest(b.full_text) and count[0] >= 7 and not re.search(r"[。.!?！？…]$", a.full_text.strip()) and \
+            abs((a.box.center_x - a.box.width / 2) - (b.box.center_x - b.box.width / 2)) < 0.5 * a.box.width / count[0]:
+        return False  # so few characters don't tell how large they are
     heights, widths = (a.box.height, b.box.height), (_letter_width(a), _letter_width(b))
     taller = max(heights) / max(min(heights), 1e-9)
     wider = max(widths) / min(widths) if min(widths) > 0 else taller
@@ -200,7 +208,7 @@ def _merge_lines_into_paragraph(lines: List[Paragraph]) -> Paragraph:
     all_boxes: List[BoundingBox] = []
 
     for line in lines:
-        if all_words and (is_korean(full_text_parts[-1]) or is_korean(line.full_text)):
+        if all_words and (is_korean(full_text_parts[-1]) or is_korean(line.full_text)) and not _is_rest(line.full_text):
             # The space belongs to the word too: HitScanner counts the letters of the words
             last = all_words[-1]
             all_words[-1] = replace(last, text=last.text + ' ')

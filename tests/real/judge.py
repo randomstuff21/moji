@@ -36,7 +36,7 @@ class Line:
     def __init__(self, text, rect, picture, fancy, number):
         self.text, self.rect, self.fancy, self.number = text, rect, fancy, number
         self.look = _gray(_cut(picture, rect))
-        self.ink = _ink(picture, rect, fancy)
+        self.ink = _with_missed_ones(picture, _ink(picture, rect, fancy))
         self.lives = []     # [start, end]
 
 
@@ -86,6 +86,39 @@ def _ink(picture, rect, fancy=False):
         more = next((i for i, on in enumerate(strokes[:left][::-1][:k + 1]) if not on), k + 1)
         left -= more if more <= k else 0
     return x + left, rect[1] + int(rows[0]), x + right, rect[1] + int(rows[-1]) + 1
+
+
+def _with_missed_ones(picture, ink):
+    """The OCR sometimes leaves out the last character of a label. What stands right beside it, as high as it and no higher, belongs to it."""
+    tall = ink[3] - ink[1]
+    k, wide = max(5, tall // 4 | 1), round(1.4 * tall)
+    x, y = max(ink[0] - wide, 0), max(ink[1] - k - 4, 0)
+    gray = _gray(_cut(picture, (x, y, ink[2] + wide, ink[3] + k + 4)))
+    thin = np.maximum(cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, np.ones((k, k))), cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((k, k))))
+    own = thin[ink[1] - y:ink[3] - y, ink[0] - x:ink[2] - x]
+    if not own.size or tall < 12:
+        return ink
+    level = np.median(gray[ink[1] - y:ink[3] - y, ink[0] - x:ink[2] - x][own > np.percentile(own, 90)])  # how dark the letters are
+    strokes = (thin > max(0.4 * np.percentile(own, 97), 25)) & (np.abs(gray - level) < 40)
+    _, _, pieces, _ = cv2.connectedComponentsWithStats(strokes.astype(np.uint8), connectivity=8)
+    pieces = [(x + a, y + b, x + a + w, y + b + h) for a, b, w, h, n in pieces[1:] if n >= 6]
+    characters = []  # many consist of pieces above each other
+    for a, b, c, d in sorted(pieces):
+        if characters and a < characters[-1][2] and c - characters[-1][0] <= 1.2 * tall:
+            q = characters[-1]
+            characters[-1] = q[0], min(q[1], b), max(q[2], c), max(q[3], d)
+        else:
+            characters.append((a, b, c, d))
+    left, right = ink[0], ink[2]
+    for _ in range(3):
+        for a, b, c, d in characters:
+            if b < ink[1] - 2 or d > ink[3] + 2 or c - a > 1.2 * tall or d - b < 0.5 * tall or c >= x + thin.shape[1] - 1 or a <= x:
+                continue
+            if right - 1 <= a <= right + 0.3 * tall:
+                right = c
+            elif left - 0.3 * tall <= c <= left + 1:
+                left = a
+    return left, ink[1], right, ink[3]
 
 
 def _shared(a, b):
@@ -170,7 +203,7 @@ def find_lines(frames, reader):
                 continue
             now = part.shape[:2] == x.look.shape and _alike(x.look, _gray(part)) > (0.72 if x.number in here else 0.8)
             if now and before is not None and len(inks[x.number]) < 15:  # over a moving picture, one look isn't exact
-                inks[x.number].append(_ink(picture, x.rect, x.fancy))
+                inks[x.number].append(_with_missed_ones(picture, _ink(picture, x.rect, x.fancy)))
             if now and x.number not in here:
                 here[x.number] = t
             elif not now and x.number in here:
@@ -462,9 +495,12 @@ def _place(x, reference, region, tell):
     """Is the translation where the text is? It may line up with it on the left, in the middle or on the right."""
     marks = _strokes(reference) & _thin(reference)
     marks = _of_one_color(reference, marks)
+    # A title is measured by its color, like the original: a cover over a large title has soft edges in the middle of it
+    colored = _colored(reference) & (reference[..., 3] > 200) if getattr(x, "fancy", False) else marks & False
+    marks = colored if np.count_nonzero(colored) > 60 else marks
     _, pieces, sizes, _ = cv2.connectedComponentsWithStats(marks.astype(np.uint8), connectivity=8)
     # The edge of a cover is as tall as it, or a line of a pixel or two along it. The strip is half as tall again as the text
-    edge = (sizes[:, 3] > 0.85 * marks.shape[0]) | (sizes[:, 3] <= 2) & (sizes[:, 2] > 8)
+    edge = (sizes[:, 3] > 0.85 * marks.shape[0]) | (sizes[:, 3] <= 2) & (sizes[:, 2] > 0.6 * marks.shape[0])  # the bar of a T is shorter
     if (left_over := marks & ~edge[pieces]).any():
         marks = left_over
     rows, columns = np.flatnonzero(marks.sum(1) > 0), np.flatnonzero(marks.sum(0) > 0)
@@ -477,6 +513,20 @@ def _place(x, reference, region, tell):
     down = max(top + quarter - middle, middle - bottom + quarter, 0)
     if across > AWAY or down > AWAY:
         tell(f"{across:.0f} pixels across, {down:.0f} down. Text {a}, translation {(int(left), int(top), int(right), int(bottom))}")
+
+
+def _is_second_line(box, boxes, alive, picture, before):
+    """Whether this is the next line of the translation right above it. They came up in the same picture then, below each other."""
+    def is_drawn(where, r):
+        return where is not None and float((_cut(where, r)[..., 3] > 100).mean()) > 0.2
+    if is_drawn(before, box):
+        return False
+    for b in boxes:
+        above = tuple(2 * int(v) for v in (b[0], b[1], b[0] + b[2], b[1] + b[3]))
+        if above[1] < box[1] and -6 <= box[1] - above[3] < 0.6 * (box[3] - box[1]) and abs(above[0] - box[0]) <= 8 and \
+                not is_drawn(before, above) and any(_shared(above, r) > 0.15 * min(_area(above), _area(r)) for r in alive):
+            return True
+    return False
 
 
 def _strays(seen, lines, game, note, is_moving, end):
@@ -499,6 +549,8 @@ def _strays(seen, lines, game, note, is_moving, end):
                 if b[4] < 60 or any(_shared(box, r) > 0.15 * min(_area(box), _area(r)) for r in alive):
                     continue
                 if any(_shared(box, r) > 0.5 * _area(box) for r in reported):
+                    continue
+                if _is_second_line(box, boxes[1:], alive, picture, seen[k - 1][1] if k else None):
                     continue
                 gone = [x for x in lines if _shared(box, x.rect) > 0.15 * min(_area(box), _area(x.rect)) and any(e < moment for _, e in x.lives)]
                 if gone:  # it is known what stood there, and it is no longer there

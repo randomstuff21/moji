@@ -44,6 +44,7 @@ RECORDABLE = "MOJI_RECORDABLE" in os.environ  # for the tests, which record what
 STILL_AFTER = 90      # milliseconds without moving until a window counts as put down. Its translations come back then
 FADE = 100            # milliseconds in which the translations of a new page fade in
 ORDER_EVERY = 40      # milliseconds between two looks at the order of the windows, in case Windows didn't tell about a change
+BEHIND_FOR = 0.3        # seconds that translations may stay behind their own window, where nobody sees them, before they are hidden
 SOON_EVERY, SOON_TRIES = 4, 50  # the same right after it did not work, and how many times
 
 
@@ -119,6 +120,7 @@ class InPlaceOverlay(QWidget):
         self._shown_since = {}  # uid -> when it came up, for the ones that fade in
         self._fade = QTimer(self, timerType=Qt.TimerType.PreciseTimer, interval=15)
         self._fade.timeout.connect(self._go_on_fading)
+        self.behind_since = 0.0  # its window came up over it, and Windows did not put it back in front yet
         self.parked = False     # nothing can be seen of it for now, because its window moves or is gone
 
     @staticmethod
@@ -201,7 +203,13 @@ class InPlaceOverlay(QWidget):
             self.raise_()
             return True
         if window_order.put_directly_above(int(self.winId()), host, self.siblings):
+            self.behind_since = 0.0
             return True
+        if not self.parked and window_order.is_behind(int(self.winId()), host):
+            # The game just came up over it, so it can't lie on anything. To hide it and show it again would only take longer
+            self.behind_since = self.behind_since or time.perf_counter()
+            if time.perf_counter() - self.behind_since < BEHIND_FOR:
+                return False
         if not self.parked:
             self.park()
         return False
@@ -639,7 +647,7 @@ class TranslateController(QObject):
         if not self._put_down.isActive():  # Windows may have been too busy with its windows to put it in its place
             self._windows_stand_still()
         if self._soon:
-            self._soon = self._soon - 1 if any(o.isVisible() and o.parked for o in self._overlays()) else 0
+            self._soon = self._soon - 1 if any(o.isVisible() and (o.parked or o.behind_since) for o in self._overlays()) else 0
             if not self._soon:
                 self._order_timer.start(ORDER_EVERY)
 

@@ -152,6 +152,69 @@ class TestLeft(FollowCase):
         self.assertFalse(self.left(list(NEW)))
 
 
+class TestReadsTheNewPage(FollowCase):
+    """The page turns while the one before is still being read. The new one must not have to wait for its turn after that."""
+
+    def test_at_once_after_an_old_reading(self):
+        self.screen.texts = list(OLD)
+        self.start()
+        self.look(12)  # everything is known, so it only reads now and then
+        worker = self.worker
+        worker.pools, worker.ocr_processor.ocr_backend.runs_locally = (None, None), True
+        for last in (worker.read_frame, None):  # the old reading didn't count, because everything has moved
+            started = []
+            now = worker.frame.taken_at + 0.1
+            worker.read_of, worker.turned_at, worker.last_read_end, worker.read_frame = now - 0.3, now - 0.2, now - 0.01, last
+            frame = N(taken_at=now, changes=lambda other: np.ones((9, 9), bool))
+            with mock.patch.object(worker, "_start_reading", started.append):
+                worker._read_if_needed(frame, True)
+            self.assertEqual(started, [frame])
+        worker.read_of = worker.turned_at + 0.1  # and when it was the new page, it waits as always
+        started = []
+        with mock.patch.object(worker, "_start_reading", started.append):
+            worker._read_if_needed(frame, True)
+        self.assertEqual(started, [])
+
+
+class TestSizes(FollowCase):
+    def test_a_title_does_not_get_the_size_of_the_button_that_says_the_same(self):
+        worker = self.worker
+        button = worker_module.TranslatedBlock("設定", "Settings", 0, 0, .1, .02)
+        button.size, button.font_px, button.hidden_since = 28.0, 17, 1.0
+        worker.hidden = [button]
+        for size, px in ((44.0, 0), (29.0, 17)):
+            title = worker_module.TranslatedBlock("設定", "", 0, 0, .1, .02)
+            title.size = size
+            self.assertIs(worker._reuse(title, []), button)
+            self.assertEqual((title.translated, title.font_px), ("Settings", px))
+
+
+class TestErrors(FollowCase):
+    """Something goes wrong in the watching thread. It must not come again at every look, with the old translations still there."""
+
+    def test_a_known_text_that_reaches_out_of_the_picture(self):
+        self.screen.texts = list(OLD)
+        self.start()
+        self.screen.texts = list(NEW)
+        self.look(8)
+        for b in self.worker.remembered.values():  # as after a window came back in another size
+            b.watched.rect = watch.shifted(b.watched.rect, 0, -2000)
+        self.screen.texts = [("終了する前に確認", 200, 420), *NEW[1:]]
+        self.look(6)
+        self.assertEqual(self.texts(), {t for t, _, _ in self.screen.texts})
+
+    def test_after_an_error_it_starts_over(self):
+        self.screen.texts = list(OLD)
+        self.start()
+        worker = self.worker
+        self.assertTrue(worker.remembered)
+        with mock.patch.object(self.overlay, "show_blocks"):  # the controller hides it then
+            worker._start_over()
+        self.assertEqual((self.texts(), len(worker.remembered), worker.blocks), (set(), 0, []))
+        self.look(6)
+        self.assertEqual(self.texts(), {t for t, _, _ in OLD})
+
+
 class TestNextPage(FollowCase):
     """The translator is only asked for what is on the screen now, and for all of it at once."""
 
@@ -287,8 +350,8 @@ class PretendWindows:
         self.order, self.above_all, self.hidden = list(order), set(above_all), set(hidden)
 
     def GetWindow(self, window, which):
-        at = self.order.index(window)
-        return self.order[at - 1] if at else None
+        at = self.order.index(window) + (1 if which == 2 else -1)
+        return self.order[at] if 0 <= at < len(self.order) else None
 
     def IsWindow(self, window):
         return window in self.order
@@ -331,6 +394,12 @@ class TestOrder(unittest.TestCase):
     def test_not_above_all_windows_unless_the_game_is(self):
         self.assertNotIn(self.OWN, self.put(1, 3, 2, above_all=(1,)).above_all)
         self.assertIn(self.OWN, self.put(2, 3, 1, above_all=(2,)).above_all)
+
+    def test_whether_the_game_covers_them(self):
+        for order, behind in (((2, 1, 3), True), ((3, 2, 4, 1), True), ((1, 2, 3), False), ((2, 3), False)):
+            windows = PretendWindows(*order)
+            with mock.patch.object(window_order, "_load", lambda: windows):
+                self.assertEqual(window_order.is_behind(self.OWN, self.GAME), behind, order)
 
     def test_a_game_that_was_closed(self):
         windows = PretendWindows(1, 3)
@@ -376,6 +445,19 @@ class TestBackInPlace(unittest.TestCase):
         self.controller._check_order()
         self.assertFalse(self.overlay.parked)
         self.assertEqual(self.controller._order_timer.interval(), translate_overlay.ORDER_EVERY)
+
+    def test_behind_the_game_they_need_not_hide(self):
+        self.works = False
+        with mock.patch.object(window_order, "is_behind", lambda *_: True):
+            self.controller._check_order()
+            self.assertFalse(self.overlay.parked)
+            self.assertEqual(self.controller._order_timer.interval(), translate_overlay.SOON_EVERY)
+            self.overlay.behind_since -= translate_overlay.BEHIND_FOR  # it does not work at all
+            self.controller._check_order()
+            self.assertTrue(self.overlay.parked)
+        self.works = True
+        self.controller._check_order()
+        self.assertEqual((self.overlay.parked, self.overlay.behind_since), (False, 0.0))
 
     def test_not_while_the_window_is_still_moved(self):
         self.overlay.parked = True

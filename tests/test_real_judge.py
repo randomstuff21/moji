@@ -67,6 +67,18 @@ class TestReach(unittest.TestCase):
         self.picture[35:49, :, :3] = 150  # and one that is only on the first line isn't in the middle
         self.assertFalse(judge._is_one_for_both(above, self.picture, [above, below]))
 
+    def test_the_second_line_of_a_new_translation(self):
+        boxes = [np.array([50, 5, 80, 10, 700]), np.array([50, 17, 60, 10, 500])]  # half of the pixels, as in _strays
+        above, below = (100, 10, 260, 30), (100, 34, 220, 54)
+        nothing = np.zeros_like(self.picture)
+        for r in (above, below):
+            self.picture[r[1]:r[3], r[0]:r[2]] = 255
+        old = nothing.copy()
+        old[below[1]:below[3], below[0]:below[2]] = 255
+        self.assertTrue(judge._is_second_line(below, boxes, [above], self.picture, nothing))
+        self.assertFalse(judge._is_second_line(below, boxes, [above], self.picture, old))  # it was there before
+        self.assertFalse(judge._is_second_line(below, boxes, [], self.picture, nothing))   # and there is no text above it
+
     def test_a_translation_in_a_wrong_place_is_still_reported(self):
         self.label((100, 160), (92, 212), 150, 0)
         told = []

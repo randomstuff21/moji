@@ -60,6 +60,17 @@ def is_directly_above(own, target, others=()) -> bool:
     return False
 
 
+def is_behind(own, target) -> bool:
+    """Whether the target covers it, so nobody can see it."""
+    user = _load()
+    window = user.GetWindow(target, 2)  # from there on down
+    for _ in range(2000):  # the order may change meanwhile
+        if not window or window == own:
+            break
+        window = user.GetWindow(window, 2)
+    return bool(window) and window == own
+
+
 def put_directly_above(own, target, others=()) -> bool:
     """Returns whether it is there. The other program may move its window at any moment, so look again."""
     user = _load()

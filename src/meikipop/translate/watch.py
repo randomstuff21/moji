@@ -468,7 +468,7 @@ class Watched:
         """Whether this very text is there again: every letter the same, and no stroke more, neither in it nor beside
         it. Much stricter than is_at, because nobody reads it again before its translation is shown. `before` is what
         the wider area `rect` looked like."""
-        if not _inside(rect, frame) or not self.letters.any():
+        if not _inside(rect, frame) or not _inside(self.rect, frame) or not self.letters.any():
             return False
         now = cut(frame, self.rect)
         useful = self.letter_count >= 4

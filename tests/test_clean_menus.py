@@ -95,6 +95,13 @@ class TestLabels(unittest.TestCase):
         self.assertEqual(self.texts(line("竜の祭典", 100, 100, 44, 0), line("残り12日5時間", 100, 160, 22, 1)), ["竜の祭典", "残り12日5時間"])
         self.assertEqual(self.texts(line("仲間を招待", 100, 100, 30, 0), line("任務を確認", 100, 154, 30, 1)), ["仲間を招待", "任務を確認"])
 
+    def test_the_last_character_of_a_sentence_in_a_line_of_its_own(self):
+        with mock.patch.object(config, "translate_enabled", True):
+            for first, rest in (("바나나를 피하세", "요!"), ("파워업을 줄 것입니", "다."), ("青い箱を集めるといいことがありま", "す。")):
+                self.assertEqual(self.texts(line(first, 100, 100, 30, 0), line(rest, 100, 138, 26, 1)), [first + rest])
+            self.assertEqual(len(self.texts(line("바나나를 피하세요!", 100, 100, 30, 0), line("네!", 100, 138, 26, 1))), 2)  # it was complete
+            self.assertEqual(len(self.texts(line("도전을 완료하기", 100, 100, 30, 0), line("네!", 160, 138, 26, 1))), 2)  # not below its start
+
     def test_a_wrapped_sentence_stays_whole(self):
         for blocks in ((0, 0), (0, 1)):
             self.assertEqual(len(self.texts(line("この設定を高くすると画面が", 100, 100, 30, blocks[0]),

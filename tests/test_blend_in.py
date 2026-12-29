@@ -352,6 +352,27 @@ class TestSwappedDots(unittest.TestCase):
         self.assertEqual(len(looks.text_lines(Paragraph("", words, BoundingBox(0.2, 0.4, 0.3, 0.3), False), 1000, 100)[0]), 2)
 
 
+class TestBar(unittest.TestCase):
+    """A hint in a light bar that is hardly taller than the text, over a moving picture."""
+
+    def look(self, bar=(60, 740)):
+        image = np.random.default_rng(1).integers(60, 160, (200, 800, 3)).astype(np.uint8) // np.array([1, 2, 5], np.uint8)
+        image[82:120, bar[0]:bar[1]] = (217, 204, 186)
+        for x in range(150, 640, 9):
+            image[86:114, x:x + 3] = 0
+        return looks.read_look(image, [(148, 85, 640, 116)], 30.0, False)
+
+    def test_it_takes_the_color_of_the_bar(self):
+        look = self.look()
+        self.assertIsNone(look.patch)
+        self.assertLess(max(abs(a - b) for a, b in zip(look.background, (217, 204, 186))), 6)
+        self.assertEqual(look.color, (0, 0, 0))
+        self.assertTrue(all(b >= 80 and d <= 122 for _, b, _, d in look.covers), look.covers)  # and stays inside it
+
+    def test_a_box_that_ends_with_the_text_is_no_bar(self):
+        self.assertIsNotNone(self.look((147, 641)).patch)
+
+
 class TestRoom(unittest.TestCase):
     def test_a_label_diagonally_above_does_not_push_a_centered_one_aside(self):
         room, box = QRectF(546, 546, 344, 78), QRectF(686, 593, 63, 30)
