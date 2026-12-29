@@ -14,7 +14,7 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 - Never move or click my real mouse, and never use my real Moji settings, when testing. This also counts for one-off scripts:
   - Every test file starts with `import tests`, which sets a temporary settings folder (`MOJI_DATA_DIR`) and makes code that moves the mouse fail. Click with `QTest` on the widget or with `button.click()`.
   - Start the app or an exe only with `venv/Scripts/python tests/start_safely.py [path to Moji.exe]`. It uses a temporary folder, checks that it was really used, and closes that Moji again. Changing `LOCALAPPDATA` does not work.
-- Before a release, run all unit tests together in one go, the way GitHub does (`python -m unittest discover -s tests`), not split into parts: one test file can break another.
+- Before a release, run all unit tests together in one go, the way GitHub does, not split into parts: one test file can break another. `venv/Scripts/python -m tests.release_check` does that, the Windows build and the check for personal data. It must pass before a version tag is pushed.
 - The tests barely cover the UI. After a visual change, tell me exactly what to open and what I should see.
 - Moji only supports Windows for now. Build and test for Windows. Don't remove or knowingly break Mac and Linux code.
 - Never commit API keys. Users' keys belong only in their own `config.ini`, which is outside the repo.
@@ -44,6 +44,7 @@ venv/Scripts/moji                                     # run the app
 
 venv/Scripts/python -m unittest discover -s tests     # all tests
 venv/Scripts/python -m unittest tests.test_translate  # one file
+venv/Scripts/python -m tests.release_check            # everything a release needs, 2 minutes
 venv/Scripts/python -m tests.goals                    # measures everything and prints the scorecard, 8 minutes
 ```
 
