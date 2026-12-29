@@ -57,6 +57,11 @@ def _alike(a, b):
     return float((a * b).sum() / size) if size > 1 else 0.0
 
 
+def _thin_lines(gray):
+    k = max(5, gray.shape[0] // 4 | 1)
+    return np.maximum(cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, np.ones((k, k))), cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((k, k))))
+
+
 def _colored(part):
     part = part[..., :3].astype(np.int16)
     return (part.max(axis=-1) - part.min(axis=-1) > 110) & (part.max(axis=-1) > 180)
@@ -171,7 +176,8 @@ def read(reader, picture):
                 continue
             colors = _colored(_cut(picture, rect))
             part = _cut(picture, rect).reshape(-1, 4)[:, :3].astype(int)
-            behind = np.median(part, axis=0)
+            rest = part[~colors.reshape(-1)]  # large letters cover more than what is behind them
+            behind = np.median(rest, axis=0) if len(rest) else np.array([0, 0, 255])
             # The game's titles: orange letters with a dark edge, over a picture
             colored = colors.mean() > 0.12 and behind.max() - behind.min() < 60
             found.append((f"{text}#{i}" if len(lines) > 1 else text, rect, bool(colored)))
@@ -212,7 +218,10 @@ def find_lines(frames, reader):
             part = _cut(picture, x.rect)
             if before is not None and before.shape == picture.shape and np.array_equal(part, _cut(before, x.rect)):
                 continue
-            now = part.shape[:2] == x.look.shape and _alike(x.look, _gray(part)) > (0.72 if x.number in here else 0.8)
+            same = _alike(x.look, _gray(part)) if part.shape[:2] == x.look.shape else 0
+            now = same > (0.72 if x.number in here else 0.8)
+            if now and same < 0.95:  # faint letters: the shapes behind them alone, without the letters, look alike too
+                now = _alike(_thin_lines(x.look), _thin_lines(_gray(part))) > 0.4
             if now and before is not None and len(inks[x.number]) < 15:  # over a moving picture, one look isn't exact
                 inks[x.number].append(_with_missed_ones(picture, _ink(picture, x.rect, x.fancy), x.fancy))
             if now and x.number not in here:
@@ -301,6 +310,23 @@ def _thin(part):
         gray[~solid] = np.median(gray[area])
         thin |= np.maximum(cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, shape), cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, shape)) > 30
     return thin
+
+
+def _sharp(part):
+    """Which pixels are letters because they are sharp: what covers the original is soft everywhere but at its ends."""
+    solid = (part[..., 3] > 235).astype(np.uint8)
+    gray = _gray(part)
+    gray[solid == 0] = np.median(gray[solid > 0]) if solid.any() else 0
+    k = max(5, part.shape[0] // 3 | 1)
+    sharp = np.abs(gray - cv2.medianBlur(gray.astype(np.uint8), k)) > 50
+    sharp &= cv2.erode(solid, np.ones((5, 5), np.uint8), borderValue=1) > 0
+    sharp = cv2.morphologyEx(sharp.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 1), np.uint8)) > 0
+    # This can't see letters that stick out beside their cover, so then it says nothing
+    columns, covered = np.flatnonzero(sharp.any(axis=0)), solid.mean(axis=0) > 0.6
+    ends = np.flatnonzero(~covered[4:-4]) if len(covered) > 12 else [0]
+    if not len(columns) or len(ends) or columns[0] < 6 or columns[-1] > part.shape[1] - 7:
+        sharp[:] = False
+    return sharp
 
 
 def _of_one_color(part, marks):
@@ -526,16 +552,30 @@ def _place(x, reference, region, tell):
     edge = (sizes[:, 3] > 0.85 * marks.shape[0]) | (sizes[:, 3] <= 2) & (sizes[:, 2] > 0.6 * marks.shape[0])  # the bar of a T is shorter
     if (left_over := marks & ~edge[pieces]).any():
         marks = left_over
-    rows, columns = np.flatnonzero(marks.sum(1) > 0), np.flatnonzero(marks.sum(0) > 0)
-    if len(rows) < 3 or "#" in x.text:  # of several lines, only the whole has to fit
+    # What lies completely above or below the letters is the edge of a cover
+    tall = (sizes[:, 3] >= 0.3 * marks.shape[0]) & ~edge
+    tall[0] = False
+    if tall.any():
+        top, bottom = sizes[tall, 1].min(), (sizes[tall, 1] + sizes[tall, 3]).max()
+        outside = (sizes[:, 1] >= bottom - 1) | (sizes[:, 1] + sizes[:, 3] <= top + 1)
+        marks = marks & ~outside[pieces]
+    if np.count_nonzero(marks.any(axis=1)) < 3 or "#" in x.text:  # of several lines, only the whole has to fit
         return
-    left, top, right, bottom = region[0] + columns[0], region[1] + rows[0], region[0] + columns[-1] + 1, region[1] + rows[-1] + 1
-    a = x.ink
-    across = min(abs(left - a[0]), abs(right - a[2]), abs(left + right - a[0] - a[2]) / 2)
-    middle, quarter = (a[1] + a[3]) / 2, (bottom - top) / 4
-    down = max(top + quarter - middle, middle - bottom + quarter, 0)
-    if across > AWAY or down > AWAY:
-        tell(f"{across:.0f} pixels across, {down:.0f} down. Text {a}, translation {(int(left), int(top), int(right), int(bottom))}")
+    # Dark letters on something dark: only a few of their strokes were found, but the OCR saw where they begin and end
+    a = x.ink if x.ink[2] - x.ink[0] >= 0.75 * (x.rect[2] - x.rect[0]) else (x.rect[0] + 2, x.ink[1], x.rect[2] - 2, x.ink[3])
+    found = []
+    for way in (marks, _sharp(reference)):  # two ways to find the letters. One alone is misled by what the cover shows
+        rows, columns = np.flatnonzero(way.any(axis=1)), np.flatnonzero(way.any(axis=0))
+        if len(rows) < 3:
+            continue
+        left, top, right, bottom = region[0] + columns[0], region[1] + rows[0], region[0] + columns[-1] + 1, region[1] + rows[-1] + 1
+        across = min(abs(left - a[0]), abs(right - a[2]), abs(left + right - a[0] - a[2]) / 2)
+        middle, quarter = (a[1] + a[3]) / 2, (bottom - top) / 4
+        down = max(top + quarter - middle, middle - bottom + quarter, 0)
+        found.append((across > AWAY or down > AWAY, across, down, (int(left), int(top), int(right), int(bottom))))
+    if found and all(is_away for is_away, *_ in found):
+        _, across, down, box = found[0]
+        tell(f"{across:.0f} pixels across, {down:.0f} down. Text {tuple(map(int, a))}, translation {box}")
 
 
 def _is_second_line(box, boxes, alive, picture, before):

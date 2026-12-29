@@ -46,7 +46,7 @@ class TestReach(unittest.TestCase):
         self.picture[10:50, 196:200] = (20, 20, 20, 255)  # and its other edge
         told, rect = [], (100, 20, 160, 40)
         region = judge._reach(N(rect=rect), self.picture, [rect])
-        judge._place(N(text="設定", ink=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
+        judge._place(N(text="設定", ink=rect, rect=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
         self.assertEqual(told, [])
 
     def test_one_translation_for_two_lines(self):
@@ -84,8 +84,20 @@ class TestReach(unittest.TestCase):
         told = []
         rect = 100, 20, 160, 40
         region = judge._reach(N(rect=rect), self.picture, [rect])
-        judge._place(N(text="設定", ink=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
+        judge._place(N(text="設定", ink=rect, rect=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
         self.assertEqual(len(told), 1)
+
+    def test_a_dark_corner_of_the_cover_is_no_letter(self):
+        """アドオン was 0 pixels off, but the light and dark shapes behind it were counted as letters."""
+        for off, expected in ((0, 0), (6, 1), (-6, 1)):
+            self.picture[:] = 0
+            self.label((60, 200), (100 + off, 160 + off), 200, 0)
+            shade = np.clip((np.arange(60, 95) - 60) * 6 + 5, 0, 200)
+            self.picture[16:44, 60:95, :3] = shade[None, :, None]  # gets lighter slowly
+            told, rect = [], (100, 20, 158, 40)
+            region = judge._reach(N(rect=rect), self.picture, [rect])
+            judge._place(N(text="アドオン", ink=rect, rect=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
+            self.assertEqual(len(told), expected, (off, told))
 
     def test_five_pixels_are_too_many(self):
         for shift, times in ((0, 0), (3, 0), (5, 1), (-5, 1)):
@@ -93,7 +105,7 @@ class TestReach(unittest.TestCase):
             self.label((100, 160), (72 + shift, 191 + shift), 150, 0)
             told, rect = [], (100, 20, 160, 40)
             region = judge._reach(N(rect=rect), self.picture, [rect])
-            judge._place(N(text="設定", ink=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
+            judge._place(N(text="設定", ink=rect, rect=rect), self.picture[region[1]:region[3], region[0]:region[2]], region, told.append)
             self.assertEqual(len(told), times, (shift, told))
 
 

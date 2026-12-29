@@ -5,6 +5,7 @@ nothing uses the real mouse or keyboard, and it doesn't matter which window is i
 (the zip for Windows), and put `stk-code`'s contents into "Moji test games/stk" in the documents folder."""
 import ctypes
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -21,7 +22,7 @@ SETTINGS = """<?xml version="1.0"?>
     <Audio sfx_on="false" music_on="false" />
     <Video real_width="{width}" real_height="{height}" width="{width}" height="{height}" fullscreen="false"
         prev_real_width="{width}" prev_real_height="{height}" prev_fullscreen="false" remember_window_location="true"
-        window_x="{x}" window_y="{y}" show_fps="false" max_fps="{fps}" font_size="3" render_driver="opengl" />
+        window_x="{x}" window_y="{y}" show_fps="false" max_fps="{fps}" font_size="3" render_driver="{driver}" />
     <enable_internet value="2" />
     <hw_report_enable value="false" />
     <language value="{language}" />
@@ -72,7 +73,8 @@ class Game:
         self.folder = FOLDER / "saves" / f"{name}-{language}"
         settings = self.folder / "config-0.10" / "config.xml"
         settings.parent.mkdir(parents=True, exist_ok=True)
-        settings.write_text(SETTINGS.format(language=language, x=x, y=y, width=width, height=height, fps=fps), encoding="utf-8")
+        settings.write_text(SETTINGS.format(language=language, x=x, y=y, width=width, height=height, fps=fps,
+                                            driver=os.environ.get("MOJI_TEST_DRIVER", "vulkan")), encoding="utf-8")
         (settings.parent / "players.xml").write_text(PLAYER, encoding="utf-8")
         data = FOLDER / "stk"
         hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
@@ -134,3 +136,5 @@ class Game:
     def close(self):
         self.process.terminate()  # only the one that was started here
         self.process.wait(10)
+        if (self.folder / "config-0.10").is_dir():  # up to 100 MB for each round. Only the messages are of use later
+            shutil.rmtree(self.folder / "config-0.10", ignore_errors=True)

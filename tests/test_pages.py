@@ -81,6 +81,36 @@ class TestNoNewPage(FollowCase):
             self.assertTrue(self.texts(), "nothing between the two lines")
         self.assertEqual(self.texts(), {"山の竜を倒してくれ"})
 
+    def test_a_few_lost_labels_of_a_menu_that_sways_are_no_new_page(self):
+        def block(uid):
+            return N(uid=uid, outgoing=0.0, doubt_since=0.0, floats=False, swayed_at=0.0, busy_since=[])
+        blocks = self.worker.blocks = [block(i) for i in range(36)]
+        lost = blocks[:3]
+
+        def turned(others):
+            states = {b.uid: watch.GONE if b in lost else others for b in blocks}
+            return self.worker._has_turned(lost, None, None, self.now, states)
+        self.assertFalse(turned(watch.KEPT))  # all of them move, as the labels of some games do
+        self.assertTrue(turned(watch.SAME))   # the others stand still, so a part of the page was replaced
+        lost = blocks[:12]
+        self.assertTrue(turned(watch.KEPT))
+
+    def test_the_helpers_step_aside_while_moji_looks(self):
+        import threading, time
+        worker = self.worker
+        worker.watching, worker.on_screen = threading.get_ident(), [1]
+        worker.began_at = time.perf_counter()
+        began = time.perf_counter()
+        worker._step_aside()  # the thread that looks never waits for itself
+        self.assertLess(time.perf_counter() - began, 0.02)
+        other = threading.Thread(target=worker._step_aside)
+        other.start()
+        time.sleep(0.02)
+        self.assertTrue(other.is_alive())
+        worker.began_at = 0.0
+        other.join(1)
+        self.assertFalse(other.is_alive())
+
     def test_a_label_that_sways_is_still_there(self):
         self.screen.texts = list(OLD)
         self.look()
@@ -477,6 +507,8 @@ class TestBackInPlace(unittest.TestCase):
     def setUp(self):
         self.controller = TranslateController(mock.Mock())
         self.addCleanup(self.controller.inplace.deleteLater)
+        for timer in (self.controller._order_timer, self.controller._put_down):  # or they go on after the overlay is gone
+            self.addCleanup(timer.stop)
         self.overlay = self.controller.inplace
         self.overlay.host, self.overlay.host_frame, self.overlay.parked = 2, (0, 0, 800, 600), False
         self.works = True

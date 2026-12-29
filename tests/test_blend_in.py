@@ -427,6 +427,24 @@ class TestRows(unittest.TestCase):
         self.assertEqual({look.align for look in row}, {"left"})
 
 
+class TestSameColorBehind(unittest.TestCase):
+    def test_letters_and_their_outline_lie_around_each_other(self):
+        """셋! in front of sand: the sand was taken for the letters, and it stays when the word goes."""
+        wall, black, yellow, sand = range(4)
+        labels = np.full((60, 120), wall, np.uint8)
+        labels[35:48] = sand
+        for x in (20, 50, 80):
+            labels[8:52, x:x + 16] = black
+            labels[12:48, x + 4:x + 12] = yellow
+        inside = np.zeros(labels.shape, bool)
+        inside[6:54, 16:100] = True
+
+        def pair(a, b):
+            return looks._enclosed(labels, a, b, inside) + looks._enclosed(labels, b, a, inside)
+        self.assertGreater(pair(yellow, black), 1.1)
+        self.assertLess(pair(sand, black), 0.6 * pair(yellow, black))
+
+
 class TestShadow(unittest.TestCase):
     def test_the_cover_keeps_its_shape_when_a_shadow_falls_on_it(self):
         def picture(shadow):

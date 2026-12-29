@@ -40,7 +40,7 @@ from meikipop.translate import modern_kanji, second_look
 from meikipop.translate.offline import PARALLEL, PROMPTS_VERSION, describe_context, detect_language, offline_translator
 from meikipop.translate.readings import Readings, is_certain
 from meikipop.translate.remembered import remembered_translations
-from meikipop.utils import followed_window as windows_module
+from meikipop.utils import full_speed, followed_window as windows_module
 from meikipop.utils.followed_window import followed_window
 from meikipop.utils.logger import CONSOLE_ONLY
 from meikipop.screenshot import window_capture
@@ -104,13 +104,15 @@ COVER_TIME_PER_LOOK = 0.02  # seconds that this may take at each look, so that n
 STAYS_THERE = 0.3          # seconds that a text which moved a few pixels must stand still before its translation follows
 ONCE_IS_ENOUGH = 0.4       # seconds that a new text stands still in the place of another one, although the OCR read it only once
 LEFT = "left"               # the answer of a reading whose page was gone by the time it was done
-LOOKS_UP = 0.03             # seconds after which the lookout looks at the screen, because the watching thread is still busy
+LOOKS_UP = 0.015            # seconds after which the lookout looks at the screen, because the watching thread is still busy
 FLOATS_THERE = 2           # the same for one that kept floating: a game that stutters stands still for a moment too
 STILL_FOR = 0.06           # seconds without any change before a text that was covered is shown again
 DIALOG_EVERY = 0.15        # seconds between two looks for a menu or dialog that belongs to the chosen window
 NO_PICTURE_AFTER = 1.0     # seconds without a first picture of a window: then it is cut out of the whole screen instead
 FADES_FOR = 0.4            # seconds that a closing window may take to fade out
 HOLD = 20                  # seconds to wait for the next translation before the old one is hidden anyway
+STEPS_ASIDE = 0.05         # seconds, the longest that this takes at a time
+ALONE = 3                  # texts on the screen, at most, for a word that comes and goes by itself
 TITLE_HOLD = 0.08          # the same for a word like "Ready!" in front of the picture. The next one may be "Go!", so the old one is wrong then
 UNSURE_HOLD = 1.0          # the same if it isn't even known what the next text says
 TOGETHER = 3               # this many texts that go within PAGE_TURNS_IN seconds: that is another page, and not the next line
@@ -449,6 +451,7 @@ class TranslateWorker(threading.Thread):
         self._shot = None         # its latest picture
         self.dialog = 0.0, False  # when it was looked for last, and whether there is one
         self.capture_lock = threading.RLock()  # the lookout looks at the window too
+        self.at_full_speed = False  # see utils/full_speed.py
         self.began_at = 0.0       # when the look that is going on now started
         self.on_screen = []       # what is shown now
         self.left_at = 0.0        # when the lookout saw another page and took the translations off the screen
@@ -535,8 +538,11 @@ class TranslateWorker(threading.Thread):
 
     def run(self):
         logger.debug("Translate thread started.")
+        looks.step_aside = self._step_aside
+        self.watching = threading.get_ident()
         self.pools = ThreadPoolExecutor(1, "TranslateRead"), ThreadPoolExecutor(AT_ONCE, "TranslateText")
         self.helpers = ThreadPoolExecutor(3, "TranslateLooks")
+        full_speed.this_thread_first()
         threading.Thread(target=self._look_out, name="TranslateLookout", daemon=True).start()
         while self.shared_state.running:
             started = time.perf_counter()
@@ -545,6 +551,9 @@ class TranslateWorker(threading.Thread):
                 area = get_translate_area() if (config.translate_enabled and config.is_enabled) else None
                 if waiting and area and config.translate_area == "window":
                     self.signals.notice.emit(f"Translating {followed_window.name}. Not your game? Click Window on the bar.")
+                if bool(area) != self.at_full_speed:
+                    self.at_full_speed = bool(area)
+                    full_speed.ask(self.at_full_speed)
                 if not area:
                     self._nothing_there()
                     time.sleep(0.03 if self.away else 0.1 if config.translate_area == "window" else 0.3)
@@ -575,6 +584,14 @@ class TranslateWorker(threading.Thread):
         self._close_capture()
         for pool in (*self.pools, self.helpers):
             pool.shutdown(wait=False, cancel_futures=True)
+
+    def _step_aside(self):
+        """Working out the colors of a page that was just read keeps Python busy, and then every look at the screen takes three
+        times as long. If the page turns at that moment, the old translations stay too long. So looking goes first."""
+        if threading.get_ident() != self.watching:
+            until = time.perf_counter() + STEPS_ASIDE
+            while self.began_at and self.on_screen and time.perf_counter() < until:
+                time.sleep(0.001)
 
     def _start_over(self):
         """After an error. Whatever caused it may be among the texts that are known, and then it would come again at every look,
@@ -866,7 +883,7 @@ class TranslateWorker(threading.Thread):
             changed = [b for b in changed if b.uid not in covered]
             self._show()
         outgoing = [b for b in self.blocks if b.outgoing]
-        turned = bool(changed) and self._has_turned(changed, frame, before, now)
+        turned = bool(changed) and self._has_turned(changed, frame, before, now, states)
         if turned:
             self._remember_page()
             self.page += 1
@@ -893,7 +910,9 @@ class TranslateWorker(threading.Thread):
             elif state in (watch.SAME, watch.KEPT):
                 b.doubt_since, b.misses, b.other, stays = 0.0, 0, "", True
             else:
-                stays = not turned and state == watch.PARTLY or not moving and self._may_be_text(b, frame, now)
+                stays = not turned and state == watch.PARTLY or not moving and self._may_be_text(b, frame, now) and \
+                    not (b.doubt_since and now - b.doubt_since > TITLE_HOLD and state == watch.GONE and self._is_short_title(b) and
+                         len(self.blocks) <= ALONE)  # in a menu, a label may only sway
                 b.doubt_since = b.doubt_since or now
                 state = watch.KEPT
             if not stays:
@@ -1157,7 +1176,7 @@ class TranslateWorker(threading.Thread):
         return False
 
     @timed
-    def _has_turned(self, changed, frame, before, now):
+    def _has_turned(self, changed, frame, before, now, states=None):
         """Whether this is another page: several texts are gone at once, or one or two together with much of what was around
         them. Then nothing of the old page may stay. Otherwise it is the next line of a dialogue or of subtitles, or a label
         that changed, and the old translation waits for the new one."""
@@ -1167,9 +1186,9 @@ class TranslateWorker(threading.Thread):
         if len(going) >= TOGETHER and fresh:
             # A few labels of a large menu that sway or glow are easily lost for a moment. That is no other page
             calm = [b for b in going if not (b.floats or b.swayed_at or self._is_busy(b, now))]
-            if len(calm) >= TOGETHER or len(going) >= 0.3 * len(self.blocks):
-                return True
-            return False
+            others = [b for b in self.blocks if b not in going]
+            all_sway = states is not None and sum(states.get(b.uid) == watch.KEPT for b in others) > 0.5 * len(others)
+            return len(calm) >= TOGETHER and not all_sway or len(going) >= 0.3 * len(self.blocks)
         if not fresh or len(fresh) < 0.6 * len(known) or self.subtitles or any(self._is_busy(b, now) for b in fresh):
             return False
         beside = np.ones(frame.dots.shape[:2], bool)
@@ -1827,6 +1846,7 @@ class TranslateWorker(threading.Thread):
     def _look_out(self):
         """Runs in its own thread. A look at the screen can take long, for example while a whole menu is compared with what
         is known. If another page comes up meanwhile, the translations of the old one can't wait for that."""
+        full_speed.this_thread_first()
         while self.shared_state.running:
             time.sleep(LOOKS_UP / 3)
             began = self.began_at

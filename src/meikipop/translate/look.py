@@ -191,6 +191,12 @@ def _letter_colors(crop, inside, around, background, plain):
     depths = {i: cv2.mean(depth, (mask & (labels == i)).astype(np.uint8))[0] *
               min(np.abs(centers[i] - background).max(), 100) for i in main}
     fill = max(main, key=depths.get)
+    if not plain and len(main) > 2:  # something behind the letters may have a color of its own, but no outline all around it
+        pairs = {(i, k): _enclosed(labels, i, k, inside) + _enclosed(labels, k, i, inside)
+                 for i in main for k in main if i < k and contrast(centers[i], centers[k]) > 4}
+        pair = max(pairs, key=pairs.get, default=(fill,))
+        if fill not in pair and pairs[pair] > 0.95 and max((v for p, v in pairs.items() if fill in p), default=0) < 0.6 * pairs[pair]:
+            fill = max(pair, key=depths.get)
     for i in main:  # thin letters: what seemed to be their color may only be the soft edge between the real one and the background
         line, strong = centers[i] - background, np.abs(centers[i] - background).max()
         if strong > 1.25 * np.abs(centers[fill] - background).max():
@@ -220,6 +226,14 @@ def _letter_colors(crop, inside, around, background, plain):
         away = _difference(crop[chosen], background if outline is None else outline)
         color = _color(crop[chosen][away >= np.percentile(away, 85)])
     return color, outline, mask
+
+
+def _enclosed(labels, color, outline, inside) -> float:
+    """How much of what lies around this color is the other one, a step away from its soft edge. Letters and their outline lie
+    around each other."""
+    own = ((labels == color) & inside).astype(np.uint8)
+    ring = (cv2.dilate(own, np.ones((7, 7), np.uint8)) & ~cv2.dilate(own, np.ones((3, 3), np.uint8)) & 1).astype(bool) & inside
+    return float((labels[ring] == outline).mean()) if np.count_nonzero(ring) > 20 else 0.0
 
 
 def _ink(crop, lines, letters, color, outline, background, size):
@@ -741,6 +755,10 @@ def _room_on_one_color(image, box, background, size, pad):
     return x0, max(0, min(y0, y0 - pad - up + gap)), x1, min(height, max(y1, y1 + pad + down - gap))
 
 
+def step_aside():
+    """The worker replaces this: other threads wait here for a moment while it looks at the screen."""
+
+
 def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) -> Optional[Look]:
     """`image` is an RGB array. Returns None if the text isn't inside it."""
     height, width = image.shape[:2]
@@ -785,6 +803,7 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         lines = [(a + left, b + top, c + left, d + top) for a, b, c, d in _whole_letters(
             crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], background, size)]
         box = union(lines)
+    step_aside()
     color, outline, letters = _letter_colors(crop, inside, around, np.asarray(background, float), plain)
     button = None if plain or vertical or len(lines) > 1 or box[2] - box[0] > 14 * size else _on_a_button(crop, cover, inside, letters, size, color)
     if button:
@@ -795,6 +814,7 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         inner = crop[letters & (_difference(crop, np.asarray(background, float)) > 110)]
         if len(inner) > 0.15 * letters.sum() and contrast(_color(inner), background) > 3:
             color, outline = _color(inner), None
+    step_aside()
     if color is not None and not vertical and color_distance(color, background) > 45:
         local = [(a - left, b - top, c - left, d - top) for a, b, c, d in lines]
         whole = _with_cut_off_letters(crop, local, color, size)
@@ -821,6 +841,7 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
     elif not vertical:
         boxes, slant, bold = _ink(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], letters, color, outline, background, size)
         ink = tuple(v + (left, top)[i % 2] for i, v in enumerate(union(boxes)))
+    step_aside()
     room = old.room if known else _room(image, box, background, plain, size, pad)
     if button and not known:
         room = _within_the_button(room, image, box, size)
@@ -840,6 +861,7 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
             all(cover[0] <= line[0] + 2 and cover[2] >= line[2] - 2 for cover, line in zip(look.covers, lines))
         look.covers = look.covers if plain else []
     if not plain:
+        step_aside()
         soft = _soft_cover(crop, letters, cover, size, None if vertical else inside, button)
         look.patch, look.patch_at = np.ascontiguousarray(soft), (left, top)
         look.background = tuple(int(v) for v in soft[cover][:, :3].mean(axis=0))
