@@ -292,7 +292,8 @@ class Watched:
     def is_complete(self, before, now, rect) -> bool:
         """Whether the text looks finished since it was read: its letters have the same color as then, so it isn't
         fading in, and no strokes in that color were added beside it. `before` and `now` show the wider area `rect`."""
-        if before.shape != now.shape or not self.letters.any() or self.recolored or self.last.shape[:2] != self.letters.shape:
+        if before.shape != now.shape or not self.letters.any() or self.recolored or self.last.shape[:2] != self.letters.shape or \
+                self.rect[0] < rect[0] or self.rect[1] < rect[1] or self.rect[2] > rect[2] or self.rect[3] > rect[3]:
             return False
         x, y = self.rect[0] + self.sway[0] - rect[0], self.rect[1] + self.sway[1] - rect[1]
         inside = now[max(0, y):y + self.letters.shape[0], max(0, x):x + self.letters.shape[1]]

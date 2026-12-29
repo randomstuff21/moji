@@ -42,7 +42,6 @@ WINDOW_FLAGS = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnT
 IN_ORDER = sys.platform == "win32"  # translations lie above their own window instead of above everything
 RECORDABLE = "MOJI_RECORDABLE" in os.environ  # for the tests, which record what is on the screen
 STILL_AFTER = 90      # milliseconds without moving until a window counts as put down. Its translations come back then
-FADE = 100            # milliseconds in which the translations of a new page fade in
 ORDER_EVERY = 40      # milliseconds between two looks at the order of the windows, in case Windows didn't tell about a change
 BEHIND_FOR = 0.3        # seconds that translations may stay behind their own window, where nobody sees them, before they are hidden
 SOON_EVERY, SOON_TRIES = 4, 50  # the same right after it did not work, and how many times
@@ -117,10 +116,8 @@ class InPlaceOverlay(QWidget):
         self.host = None        # the window that these texts are in. None: unknown, so it is above everything
         self.host_frame = None  # where that was when the texts were there
         self.siblings = ()      # Moji's other overlays, which may be right next to it in the order of the windows
-        self._shown_since = {}  # uid -> when it came up, for the ones that fade in
-        self._fade = QTimer(self, timerType=Qt.TimerType.PreciseTimer, interval=15)
-        self._fade.timeout.connect(self._go_on_fading)
         self.behind_since = 0.0  # its window came up over it, and Windows did not put it back in front yet
+        self.follows_move = False  # its own window moves. The translations in other windows stay where they are meanwhile
         self.parked = False     # nothing can be seen of it for now, because its window moves or is gone
 
     @staticmethod
@@ -143,10 +140,6 @@ class InPlaceOverlay(QWidget):
             for b in blocks:
                 b.spot.rect = ()
         self.area, self.scale, self._style = dict(area), scale, style
-        now = time.perf_counter()
-        self._shown_since = {b.uid: self._shown_since.get(b.uid, now) for b in blocks if getattr(b, "fades", False)}
-        if any(self._opacity(b) < 1 for b in blocks):
-            self._fade.start()
         real = [b for b in blocks if b.translated and not b.translated.startswith("⚠")]
         self.placed = blend.arrange([b for b in real if b.look], self.scale, blend.overlay_font(),
                                     QRectF(0, 0, size.width(), size.height()), self.placed)
@@ -169,16 +162,6 @@ class InPlaceOverlay(QWidget):
         else:
             self.put_in_order()
             self.update()
-
-    def _opacity(self, block) -> float:
-        """New translations of a page fade in together."""
-        since = self._shown_since.get(getattr(block, "uid", None))
-        return 1.0 if since is None else min(1.0, 0.25 + 750 / FADE * (time.perf_counter() - since))
-
-    def _go_on_fading(self):
-        if all(self._opacity(b) == 1 for b in self.blocks):
-            self._fade.stop()  # this last picture shows all of it
-        self.update()
 
     def _cloak(self, hidden):
         if self._is_real():
@@ -333,15 +316,12 @@ class InPlaceOverlay(QWidget):
             painter.drawText(rect.adjusted(12, 10, -12, -10), errors[0], option)
         for item in self.placed:
             self._clip(painter, item.block)
-            painter.setOpacity(self._opacity(item.block))
             blend.paint_cover(painter, item, self.scale)
         for item in self.placed:  # after all covers, so no cover can hide a translation
             self._clip(painter, item.block)
-            painter.setOpacity(self._opacity(item.block))
             blend.paint_text(painter, item, base)
         for b, size, rect in self.boxes:
             self._clip(painter, b)
-            painter.setOpacity(self._opacity(b))
             font = QFont(base)
             font.setPixelSize(size)
             painter.setPen(Qt.PenStyle.NoPen)
@@ -617,7 +597,7 @@ class TranslateController(QObject):
                 at = next((b.host_rect for b in group if b.host_rect), None)
                 frame = at and (at[0] + area["left"], at[1] + area["top"], at[2] + area["left"], at[3] + area["top"])
             overlay.show_blocks(area, group, host, frame)
-            if self._put_down.isActive() or not chosen and host and window_order.frame_of(host) != frame:
+            if self._put_down.isActive() and overlay.follows_move or not chosen and host and window_order.frame_of(host) != frame:
                 overlay.park()
         if not self._order_timer.isActive():
             self._order_timer.start(ORDER_EVERY)
@@ -628,6 +608,7 @@ class TranslateController(QObject):
             if not overlay.isVisible() or not overlay.host:
                 continue
             if window == overlay.host and window_order.frame_of(window) != overlay.host_frame:
+                overlay.follows_move = True
                 overlay.park()  # it moves, or it was closed or minimized. What Moji draws would always be a little behind
                 self._put_down.start()
             elif not overlay.parked and not moved and not overlay.put_in_order():
@@ -654,6 +635,7 @@ class TranslateController(QObject):
     def _windows_stand_still(self):
         """The translations of a window that was moved, or that could not be put in their place, come back."""
         for overlay in self._overlays():
+            overlay.follows_move = False
             if not overlay.isVisible() or not overlay.parked:
                 continue
             frame = window_order.frame_of(overlay.host)

@@ -36,7 +36,7 @@ class Line:
     def __init__(self, text, rect, picture, fancy, number):
         self.text, self.rect, self.fancy, self.number = text, rect, fancy, number
         self.look = _gray(_cut(picture, rect))
-        self.ink = _with_missed_ones(picture, _ink(picture, rect, fancy))
+        self.ink = _with_missed_ones(picture, _ink(picture, rect, fancy), fancy)
         self.lives = []     # [start, end]
 
 
@@ -71,6 +71,13 @@ def _ink(picture, rect, fancy=False):
     if fancy:  # only what has the color of the titles: over a moving picture there are strokes everywhere
         color = _colored(_cut(picture, (x, y, rect[2] + 2 * k, rect[3] + 2 * k))).astype(np.uint8)
         thin = thin * cv2.morphologyEx(color, cv2.MORPH_TOPHAT, np.ones((k, k), np.uint8))
+    else:  # the edge of a light shape behind dark letters isn't a part of them, however sharp it is
+        area = np.s_[rect[1] - y:rect[3] - y, rect[0] - x:rect[2] - x]
+        own = thin[area] > 0.6 * np.percentile(thin[area], 97)
+        if own.sum() > 20 and (~own).sum() > 20:
+            level, behind = float(np.median(gray[area][own])), float(np.median(gray[area][~own]))
+            if abs(level - behind) > 30:
+                thin = thin * ((gray - behind) / (level - behind) > 0.35)
     beside = thin[rect[1] - y:rect[3] - y]
     thin = beside[:, rect[0] - x:rect[2] - x]
     away = thin > max(0.22 * np.percentile(thin, 97), 12)  # dark letters may lie partly on something dark
@@ -88,7 +95,7 @@ def _ink(picture, rect, fancy=False):
     return x + left, rect[1] + int(rows[0]), x + right, rect[1] + int(rows[-1]) + 1
 
 
-def _with_missed_ones(picture, ink):
+def _with_missed_ones(picture, ink, fancy=False):
     """The OCR sometimes leaves out the last character of a label. What stands right beside it, as high as it and no higher, belongs to it."""
     tall = ink[3] - ink[1]
     k, wide = max(5, tall // 4 | 1), round(1.4 * tall)
@@ -100,6 +107,10 @@ def _with_missed_ones(picture, ink):
         return ink
     level = np.median(gray[ink[1] - y:ink[3] - y, ink[0] - x:ink[2] - x][own > np.percentile(own, 90)])  # how dark the letters are
     strokes = (thin > max(0.4 * np.percentile(own, 97), 25)) & (np.abs(gray - level) < 40)
+    if fancy:  # by the color of the titles. There is a wide space before their exclamation marks
+        color = _colored(_cut(picture, (x, y, ink[2] + wide, ink[3] + k + 4))).astype(np.uint8)
+        strokes = cv2.morphologyEx(color, cv2.MORPH_TOPHAT, np.ones((k, k), np.uint8)) > 0
+    space = (0.75 if fancy else 0.3) * tall
     _, _, pieces, _ = cv2.connectedComponentsWithStats(strokes.astype(np.uint8), connectivity=8)
     pieces = [(x + a, y + b, x + a + w, y + b + h) for a, b, w, h, n in pieces[1:] if n >= 6]
     characters = []  # many consist of pieces above each other
@@ -112,11 +123,11 @@ def _with_missed_ones(picture, ink):
     left, right = ink[0], ink[2]
     for _ in range(3):
         for a, b, c, d in characters:
-            if b < ink[1] - 2 or d > ink[3] + 2 or c - a > 1.2 * tall or d - b < 0.5 * tall or c >= x + thin.shape[1] - 1 or a <= x:
+            if b < ink[1] - 2 or d > ink[3] + 2 or c - a > 1.2 * tall or d - b < 0.4 * tall or c >= x + thin.shape[1] - 1 or a <= x:
                 continue
-            if right - 1 <= a <= right + 0.3 * tall:
+            if right - 1 <= a <= right + space:
                 right = c
-            elif left - 0.3 * tall <= c <= left + 1:
+            elif left - space <= c <= left + 1:
                 left = a
     return left, ink[1], right, ink[3]
 
@@ -203,7 +214,7 @@ def find_lines(frames, reader):
                 continue
             now = part.shape[:2] == x.look.shape and _alike(x.look, _gray(part)) > (0.72 if x.number in here else 0.8)
             if now and before is not None and len(inks[x.number]) < 15:  # over a moving picture, one look isn't exact
-                inks[x.number].append(_with_missed_ones(picture, _ink(picture, x.rect, x.fancy)))
+                inks[x.number].append(_with_missed_ones(picture, _ink(picture, x.rect, x.fancy), x.fancy))
             if now and x.number not in here:
                 here[x.number] = t
             elif not now and x.number in here:
@@ -301,7 +312,19 @@ def _of_one_color(part, marks):
     clear = marks & (np.abs(gray - behind) >= np.percentile(np.abs(gray - behind)[marks], 60))
     usual = np.median(colors[clear], axis=0)
     own = marks & (np.abs(colors - usual).max(axis=2) <= 30)
-    return own if own.sum() >= 0.3 * marks.sum() else marks
+    if own.sum() < 0.3 * marks.sum():
+        return marks
+    # Thin letters such as I and l are mixed with what is behind them, each of the three colors a little differently. And some are
+    # beside the cover, where even their middle isn't solid
+    cover = np.median(colors[part[..., 3] > 235], axis=0)
+    low, high = np.minimum(cover, usual) - 30, np.maximum(cover, usual) + 30
+    way = usual - cover
+    share = ((colors - cover) @ way) / max(way @ way, 1)
+    mixed = marks & ((colors >= low) & (colors <= high)).all(axis=2) & (share > 0.45)
+    alpha = part[..., 3].astype(np.float32)
+    clean = colors * (255 / np.maximum(alpha, 1))[..., None]
+    beside = (alpha > 110) & (alpha <= 235) & (np.abs(clean - usual).max(axis=2) <= 40)
+    return own | mixed | beside
 
 
 def _same_drawing(a, b):

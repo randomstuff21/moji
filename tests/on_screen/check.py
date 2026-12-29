@@ -165,12 +165,41 @@ def is_ours(x, y, windows) -> bool:
     return user.GetAncestor(user.WindowFromPoint(ctypes.wintypes.POINT(x, y)), 2) in windows
 
 
-class Recorder(translate_overlay.InPlaceOverlay):
-    """The real overlay, which also keeps every picture that it paints."""
+class Record:
+    """Everything that can be seen of Moji's overlays. There is one for each window that has texts in it."""
 
     def __init__(self):
-        self.drawn, self.last, self.hidden_at, self.painted = [], None, 0.0, True
+        self.drawn, self.last, self.shown = [], None, []
+
+    def note(self):
+        layers = [o.last for o in self.shown if o.last and not o.cloaked]
+        now = Drawn(time.perf_counter(), [item for d in layers for item in d.items])
+        if layers:
+            pixels = layers[0].picture
+            for d in layers[1:]:
+                if d.picture.shape == pixels.shape:
+                    behind = pixels.astype(np.uint16) * (255 - d.picture[..., 3:].astype(np.uint16)) // 255
+                    pixels = np.minimum(d.picture + behind, 255).astype(np.uint8)
+            screens = [d for d in layers if d.screen is not None]
+            now.picture, now.screen = pixels, max(screens, key=lambda d: d.t).screen if screens else None
+        self.last = now
+        self.drawn.append(now)
+
+
+class Recorder(translate_overlay.InPlaceOverlay):
+    """The real overlay, which also keeps every picture that it paints."""
+    record = None
+    frame = None
+
+    def __init__(self):
+        self.last, self.cloaked = None, False
         super().__init__()
+
+    def _cloak(self, hidden):
+        super()._cloak(hidden)
+        if self.cloaked != hidden:
+            self.cloaked = hidden
+            self.record.note()
 
     def paintEvent(self, event):
         ratio = self.devicePixelRatioF()
@@ -193,10 +222,10 @@ class Recorder(translate_overlay.InPlaceOverlay):
         pixels = np.frombuffer(picture.constBits().asstring(picture.sizeInBytes()), np.uint8)
         self.last = Drawn(time.perf_counter(), self.items(), pixels.reshape(picture.height(), picture.width(), 4),
                           self.screenshot() if self.blocks else None)
-        self.drawn.append(self.last)
+        self.record.note()
 
     def screenshot(self):
-        shot = self.frame()
+        shot = self.frame(self.blocks)
         return None if shot is None else np.frombuffer(shot.raw, np.uint8).reshape(shot.height, shot.width, 4)
 
     def items(self):
@@ -212,12 +241,14 @@ class Recorder(translate_overlay.InPlaceOverlay):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self.last:  # until it paints, Windows shows the picture from before
-            self.drawn.append(Drawn(time.perf_counter(), self.last.items, self.last.picture, self.last.screen))
+        if self not in self.record.shown:
+            self.record.shown.append(self)
+        self.record.note()  # until it paints, Windows shows the picture from before
 
     def hideEvent(self, event):
         super().hideEvent(event)
-        self.drawn.append(Drawn(time.perf_counter()))
+        self.record.shown = [o for o in self.record.shown if o is not self]
+        self.record.note()
 
 
 class StepTimer:
@@ -305,10 +336,11 @@ class Check:
             return grab(area)
         self.worker._grab = grab_when_allowed
         translate_overlay.TranslateController.register_hotkeys = lambda controller: None  # leave the keyboard alone
-        self.controller = translate_overlay.TranslateController(self.worker, state)
-        self.overlay = self.controller.inplace = Recorder()
-        self.overlay.frame = lambda: self.shots.get(tuple(map(id, self.overlay.blocks)), (None, None))[1]
         self.shots = {}  # blocks that were sent to the overlay -> the screenshot that they belong to
+        self.overlay = Recorder.record = Record()
+        Recorder.frame = staticmethod(self._shot_of)
+        translate_overlay.InPlaceOverlay = Recorder  # a window in front of the page gets one of its own
+        self.controller = translate_overlay.TranslateController(self.worker, state)
         self.worker.signals.result.connect(self._remember_shot, Qt.ConnectionType.DirectConnection)
         self.timer = StepTimer(self.worker)
         self.worker.start()
@@ -319,6 +351,11 @@ class Check:
         self.shots[tuple(map(id, blocks))] = blocks, self.worker.shown_frame.shot if self.worker.shown_frame else None
         while len(self.shots) > 20:
             self.shots.pop(next(iter(self.shots)))
+
+    def _shot_of(self, blocks):
+        """The blocks of one window are only a part of what was sent."""
+        ids = set(map(id, blocks))
+        return next((shot for sent, (_, shot) in reversed(list(self.shots.items())) if ids <= set(sent)), None)
 
     @staticmethod
     def set_up_translator(level):
@@ -447,7 +484,7 @@ class Check:
         """Is the recording really what can be seen? Moji hides its overlay from screenshots. So stop Moji from
         looking, make the overlay visible to screenshots for a moment, and compare the two. Returns the average
         difference in color (0-255) where Moji has drawn something, or None if it couldn't be compared."""
-        window = int(self.overlay.winId())
+        overlays = list(self.overlay.shown)
         self.seen.clear()
         try:
             time.sleep(0.1)
@@ -456,10 +493,11 @@ class Check:
                     shot = camera.grab(area)
                     return np.frombuffer(shot.raw, np.uint8).reshape(shot.height, shot.width, 4)[..., :3].astype(np.float32)
                 before = photograph()
-                ctypes.windll.user32.SetWindowDisplayAffinity(window, 0)
+                for overlay in overlays:
+                    ctypes.windll.user32.SetWindowDisplayAffinity(int(overlay.winId()), 0)
                 time.sleep(0.1)
                 real = photograph()
-            picture = self.overlay.last.picture if self.overlay.isVisible() else None
+            picture = self.overlay.last.picture if self.overlay.last else None
             if picture is None or picture.shape[:2] != before.shape[:2]:
                 return None
             alpha = picture[..., 3:].astype(np.float32) / 255
@@ -467,7 +505,8 @@ class Check:
             expected = picture[..., :3] + before * (1 - alpha)
             return round(float(np.abs(expected - real)[solid].mean()), 1) if solid.any() else None
         finally:
-            translate_overlay.hide_from_screen_capture(self.overlay)
+            for overlay in overlays:
+                translate_overlay.hide_from_screen_capture(overlay)
             time.sleep(0.1)
             self.seen.set()
 

@@ -44,6 +44,7 @@ class Look:
     covers: list = field(default_factory=list, repr=False)  # what to paint over on a plain background
     letters: Optional[np.ndarray] = field(default=None, repr=False)  # which pixels are letters, for watch.py
     letters_at: tuple = (0, 0)
+    shape: tuple = ()           # the cover keeps this shape: it was an even one until a shadow fell on it
     ink: tuple = ()             # exactly where the letters are, without outline and glow: left, top, right, bottom
     slant: float = 0.0          # how far the letters lean to the right, as a part of their height
     bold: bool = False
@@ -165,6 +166,8 @@ def _letter_colors(crop, inside, around, background, plain):
     extra = share_inside - share_around
     letters = [i for i in range(count) if extra[i] > 0.03 and
                (not plain or np.abs(centers[i] - background).max() > 30)]
+    if not letters:
+        return None, None, np.zeros(inside.shape, bool)
     # The color of a small button goes on right beside the letters, even if most of the surroundings are not the button any more
     mark = inside.astype(np.uint8)
     edge = shares((cv2.dilate(mark, np.ones((7, 7), np.uint8)) & ~cv2.dilate(mark, np.ones((3, 3), np.uint8)) & 1).astype(bool))
@@ -172,8 +175,6 @@ def _letter_colors(crop, inside, around, background, plain):
         others = [i for i in letters if edge[i] <= max(0.3, 0.9 * share_inside[i])]
         if others and max(extra[i] for i in others) > 0.08:
             letters = others
-    if not letters:
-        return None, None, np.zeros(inside.shape, bool)
     likely = letters
     if not plain:  # a button gets darker toward its middle, and only the text has that color around it
         behind = [i for i in range(count) if edge[i] > 0.3]
@@ -385,6 +386,10 @@ def _on_a_button(crop, cover, inside, letters, size, color):
     if last - first < 6 or right - left < 6 or not inside[top + first:top + last].any():
         return None
     top, bottom, part, out = top + first, top + last, part[first:last], out[first:last]  # behind the border is something else
+    if color is not None:  # what never reaches the edge of the area is no button, so it is the letters: their dark outline isn't
+        own = np.abs(part - np.asarray(color, np.float32)).max(axis=2) < 45
+        rim = np.concatenate([own[:2].ravel(), own[-2:].ravel(), own[:, :2].ravel(), own[:, -2:].ravel()])
+        sure = own.mean() > 0.08 and rim.mean() < 0.02
     best = None
     for guess in (color, BLACK, WHITE):
         if guess is None:
@@ -395,6 +400,8 @@ def _on_a_button(crop, cover, inside, letters, size, color):
         far = np.abs(part - shade).max(axis=2)
         far[out] = 0
         real = np.median(part[far >= max(np.percentile(far, 95), 1)], axis=0)  # thin letters only have it in a few pixels
+        if color is not None and sure and np.abs(real - np.asarray(color, np.float32)).max() > 100:
+            continue
         line = real - shade
         # Rows that are as dark as the letters are the border of the button. Only what lies between them counts
         same = np.abs(line).max(axis=2).ravel() < 60
@@ -427,6 +434,9 @@ def _on_a_button(crop, cover, inside, letters, size, color):
                 _changes_across(part, shade, ~out & (mixed < 0.3)):
             part, out = whole, out_of
             continue
+        if _has_a_solid_part((mixed > 0.25) & ~out, size):
+            part, out = whole, out_of
+            continue
         score = float(left_over.mean())
         if best is None or score < best[0]:
             best = score, real, (mixed > 0.25) & ~out, cv2.blur(shade, (1, 3)).reshape(shade.shape) + _across(part, shade, ~out & (mixed < 0.07)), above, below, len(whole)
@@ -443,6 +453,42 @@ def _on_a_button(crop, cover, inside, letters, size, color):
     mask = np.zeros(letters.shape, bool)
     mask[top + above:top + below, left:right] = mine
     return tuple(int(v) for v in real), mask & inside, behind, border
+
+
+def _has_a_solid_part(mask, size) -> bool:
+    """Whether something in it is far too thick for a stroke of a letter: a part of a picture that lies behind the text."""
+    k = max(5, round(0.36 * size))
+    return bool(cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8), borderValue=0).any())
+
+
+def _has_another_color(part, background, color, size) -> bool:
+    """Whether a part of the area is neither the background nor a letter, nor the soft edge between them: a corner of something else
+    that reaches in. An even cover would cut it off."""
+    line = np.asarray(color, np.float32) - np.asarray(background, np.float32)
+    away = part.astype(np.float32) - np.asarray(background, np.float32)
+    share = np.clip((away @ line) / max(float(line @ line), 1.0), 0, 1)
+    rest = np.abs(away - share[..., None] * line).max(axis=2) > 40
+    k = max(3, round(0.14 * size))
+    return bool(cv2.morphologyEx(rest.astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8), borderValue=0).any())
+
+
+def _within_the_button(room, image, box, size):
+    """All the space in a button, but not its border: a translation of two lines must not reach over that."""
+    x0, y0, x1, y1 = box
+    top, bottom = room[1], room[3]
+    rows = np.median(image[top:bottom, x0:x1].astype(np.int16), axis=1)
+    jumps = np.flatnonzero(np.abs(np.diff(rows, axis=0)).max(axis=1) > 34) + top  # between this row and the next one
+    above, below = jumps[jumps < y0 + 2], jumps[jumps >= y1 - 3]
+    top, bottom = int(above[-1]) + 1 if len(above) else top, int(below[0]) + 1 if len(below) else bottom
+    far, pad = round(4 * size), max(3, round(0.15 * size))
+
+    def free(columns):
+        """How far it is to the border, counted from the text."""
+        shades = np.median(columns.astype(np.int16), axis=0)
+        ends = np.flatnonzero(np.abs(np.diff(shades, axis=0)).max(axis=1) > 34) if len(shades) > 1 else ()
+        return max(0, int(ends[0]) + 1 - pad) if len(ends) else 0
+    left, right = free(image[y0:y1, max(0, x0 - far):x0][:, ::-1]), free(image[y0:y1, x1:x1 + far])
+    return min(room[0], x0 - left), top, max(room[2], x1 + right), bottom
 
 
 def _changes_across(part, shade, seen):
@@ -575,8 +621,26 @@ def _whole_letters(crop, lines, background, size):
     return [tuple(int(v) for v in r) for r in result]
 
 
-def _trimmed(image, rect, background, size):
-    """Keep a cover off the edge of whatever is right next to the text, such as a window on top of it."""
+def _with_cut_off_letters(crop, lines, color, size):
+    """The box may end within the first or last letter, or right before it. Where a shape in the picture touches that letter, only
+    its color tells what belongs to it."""
+    near = (_difference(crop, color) <= 45).astype(np.uint8)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(near, connectivity=8)
+    x0, y0 = stats[1:, 0], stats[1:, 1]
+    x1, y1 = x0 + stats[1:, 2], y0 + stats[1:, 3]
+    slack, result = max(2, round(0.12 * size)), []
+    for a, b, c, d in lines:
+        fits = (y0 >= b - slack) & (y1 <= d + slack) & (x1 - x0 <= 1.2 * size) & (y1 - y0 >= 0.3 * size) & \
+            (x0 > 0) & (x1 < crop.shape[1]) & (stats[1:, 4] < 0.6 * (x1 - x0) * (y1 - y0))
+        right = fits & (x0 < c + 0.3 * size) & (x1 > c + 1) & (x1 <= c + 1.2 * size)
+        left = fits & (x1 > a - 0.3 * size) & (x0 < a - 1) & (x0 >= a - 1.2 * size)
+        result.append((int(min(a, *x0[left])) if left.any() else a, b, int(max(c, *x1[right])) if right.any() else c, d))
+    return result
+
+
+def _trimmed(image, rect, background, size, sides=True):
+    """Keep a cover off the edge of whatever is right next to the text, such as a window on top of it. In a low bar, a long stroke
+    of the first letter looks like such an edge, but there both `sides` are known to be free."""
     height, width = image.shape[:2]
     x0, y0, x1, y1 = max(0, rect[0]), max(0, rect[1]), min(width, rect[2]), min(height, rect[3])
     if x1 - x0 < 4 or y1 - y0 < 4:
@@ -589,6 +653,8 @@ def _trimmed(image, rect, background, size):
         """How far from this side something else reaches in."""
         found = np.flatnonzero(full[:min(most, len(full) // 3)])
         return int(found[-1]) + 1 if len(found) else 0
+    if not sides:
+        columns[:] = False
     return x0 + edge(columns), y0 + edge(rows), x1 - edge(columns[::-1]), y1 - edge(rows[::-1])
 
 
@@ -703,14 +769,17 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
     plain = float((_difference(ring, background) <= PLAIN_TOLERANCE).mean()) >= (
         PLAIN_SHARE if old is None else PLAIN_SHARE + (0.12 if old.patch is not None else -0.12))  # don't flip-flop
 
-    if plain and _has_two_tones(crop[inside], ring, background):
+    between, bar = _color(crop[inside]), False
+    if color_distance(between, background) > PLAIN_TOLERANCE and float((_difference(crop[inside], between) <= PLAIN_TOLERANCE).mean()) >= 0.35 and \
+            _is_on_a_bar(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], between, size):
+        background, plain, bar = between, True, True
+    elif plain and _has_two_tones(crop[inside], ring, background):
         plain = False  # an even color would show as a box there, or leave the letters on the other color uncovered
     elif not plain:
         # Right at the edge of a window, half of the surroundings belong to something else. What counts then is
         # that the space between the letters has one color, which some of the surroundings have too.
-        between = _color(crop[inside])
         share = [float((_difference(pixels, between) <= PLAIN_TOLERANCE).mean()) for pixels in (crop[inside], ring)]
-        if share[0] >= 0.5 and (share[1] >= 0.3 or _is_on_a_bar(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], between, size)):
+        if share[0] >= 0.5 and share[1] >= 0.3:
             background, plain = between, not _has_two_tones(crop[inside], ring, between)
     if plain:
         lines = [(a + left, b + top, c + left, d + top) for a, b, c, d in _whole_letters(
@@ -726,6 +795,18 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         inner = crop[letters & (_difference(crop, np.asarray(background, float)) > 110)]
         if len(inner) > 0.15 * letters.sum() and contrast(_color(inner), background) > 3:
             color, outline = _color(inner), None
+    if color is not None and not vertical and color_distance(color, background) > 45:
+        local = [(a - left, b - top, c - left, d - top) for a, b, c, d in lines]
+        whole = _with_cut_off_letters(crop, local, color, size)
+        if whole != local:
+            lines = [(a + left, b + top, c + left, d + top) for a, b, c, d in whole]
+            box = union(lines)
+            strokes = _difference(crop, color) <= 60
+            for (a, b, c, d), (e, f, g, h) in zip(whole, local):
+                cover[max(0, b - pad):d + pad, max(0, a - pad):c + pad] = inside[b:d, a:c] = True
+                strokes[f:h, e:g] = strokes[:, :max(0, a)] = strokes[:, c:] = False
+                strokes[:max(0, b)] = strokes[d:] = False
+                letters |= strokes if len(lines) == 1 else False
     if color is None:
         color = black_or_white(background)
     elif not plain and outline is not None and not vertical:
@@ -740,18 +821,23 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
     elif not vertical:
         boxes, slant, bold = _ink(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], letters, color, outline, background, size)
         ink = tuple(v + (left, top)[i % 2] for i, v in enumerate(union(boxes)))
+    room = old.room if known else _room(image, box, background, plain, size, pad)
+    if button and not known:
+        room = _within_the_button(room, image, box, size)
     if ink and not plain and len(lines) == 1:  # narrow letters such as in ヒーロー look smaller than they are
         tall = ink[3] - ink[1]
         size = max(min(size, tall / 0.88), min(1.35 * size, tall / 0.95))
     look = Look(lines, size, color, background, vertical=vertical, outline=outline, found=found, ink=ink, slant=slant, bold=bold,
-                room=old.room if known else _room(image, box, background, plain, size, pad), letters=letters, letters_at=(left, top))
+                room=room, letters=letters, letters_at=(left, top))
     if plain:
-        look.covers = [_trimmed(image, (a - pad, b - pad, c + pad, d + pad), background, size) for a, b, c, d in lines]
+        look.covers = [_trimmed(image, (a - pad, b - pad, c + pad, d + pad), background, size, not bar) for a, b, c, d in lines]
         open_ = letters.copy()
         for a, b, c, d in look.covers:
             open_[max(0, b - top):max(0, d - top), max(0, a - left):max(0, c - left)] = False
         # The even color ends within the text, so some letters would stay. Then what is behind each of them has to be guessed
-        plain = np.count_nonzero(open_) <= 0.01 * np.count_nonzero(letters)
+        plain = np.count_nonzero(open_) <= 0.01 * np.count_nonzero(letters) and not any(_has_another_color(
+            image[b:d, a:c], background, color, size) for a, b, c, d in look.covers if c > a and d > b) and \
+            all(cover[0] <= line[0] + 2 and cover[2] >= line[2] - 2 for cover, line in zip(look.covers, lines))
         look.covers = look.covers if plain else []
     if not plain:
         soft = _soft_cover(crop, letters, cover, size, None if vertical else inside, button)
@@ -766,7 +852,7 @@ def _is_on_a_bar(crop, lines, color, size) -> bool:
     if len(lines) > 1:
         return False
     a, b, c, d = lines[0]
-    wide, inset = max(4, round(0.5 * size)), round(0.15 * (d - b))
+    wide, inset = max(4, round(1.1 * size)), round(0.15 * (d - b))
     sides = [crop[b + inset:d - inset, max(0, a - 3 - wide):max(0, a - 3)], crop[b + inset:d - inset, c + 3:c + 3 + wide]]
     # The picture shines through a little, so the bar isn't exactly the same everywhere
     share = [float((_difference(side, color) <= 2 * PLAIN_TOLERANCE).mean()) if side.size else 0.0 for side in sides]
@@ -891,9 +977,27 @@ def with_style(look, size, color):
     return readable(replace(look, size=size, color=color))
 
 
+def _in_the_shape_of(new: Look, covers) -> Look:
+    """The same cover, but only as large as these rects."""
+    left, top = new.patch_at
+    height, width = new.patch.shape[:2]
+    if any(a < left or b < top or c > left + width or d > top + height for a, b, c, d in covers):
+        return new
+    patch = new.patch.copy()
+    patch[..., 3] = 0
+    for a, b, c, d in covers:
+        patch[b - top:d - top, a - left:c - left, 3] = 255
+    return replace(new, patch=patch)
+
+
 def with_background(old: Look, new: Look, recolored=True) -> Look:
     """The look for text that is still there while the background changed. Only the cover follows. The color stays,
     unless the original letters changed color too and it couldn't be read any more. Returns `old` itself if the difference isn't worth redrawing for."""
+    shape = old.shape or (tuple(old.covers) if old.patch is None else ())
+    if shape and new.patch is not None and color_distance(old.background, new.background) < 60:
+        new = _in_the_shape_of(new, shape)  # only a shadow fell on it, for example, so the cover doesn't get larger
+    else:
+        shape = ()
     if (old.patch is None) != (new.patch is None):
         same = False
     elif old.patch is None:
@@ -903,7 +1007,7 @@ def with_background(old: Look, new: Look, recolored=True) -> Look:
             float(np.abs(old.patch[..., :3].astype(np.int16) - new.patch[..., :3]).mean()) <= SAME_BACKGROUND
     if same:
         return old
-    look = replace(old, background=new.background, patch=new.patch, patch_at=new.patch_at, covers=new.covers,
+    look = replace(old, background=new.background, patch=new.patch, patch_at=new.patch_at, covers=new.covers, shape=shape,
                    own_color=old.own_color or old.color)
     if look.outline is None and look.patch is not None and not _is_clear(look) and contrast(look.color, look.background) >= 1.5:
         look.outline = black_or_white(look.color)  # it was easy to read without one until now
@@ -975,7 +1079,8 @@ def set_alignment(looks, width):
         if look.patch is not None and 0 < look.room[0] and look.room[2] < width and max(before, after) <= 0.9 * look.size and \
                 votes[best] <= 1 + votes["center"]:
             best = "center"  # a button that is just as wide as its text
-        if best == "left" and votes["center"] >= votes["left"] and look.room[0] > 0 and before > 1.5 * look.size:
+        if best == "left" and votes["center"] >= votes["left"] and look.room[0] > 0 and before > 1.5 * look.size and \
+                (any(votes.values()) or x1 - x0 < 6 * look.size):  # a longer one that stands alone is a line of a dialogue
             best = "center"  # the same beside icons. A text that lines up on the left has its edge there
         if votes["left"] and x1 - x0 > 12 * look.size:
             best = "left"  # the rows of a list. Long ones fill it, so their other ends are about the same too, which says nothing
@@ -988,4 +1093,5 @@ def set_alignment(looks, width):
         row = sum(o is not look and not o.vertical and abs(o.box[1] + o.box[3] - y0 - y1) <= slack and 0.8 < o.size / look.size < 1.25 and
                   max(o.box[0] - x1, x0 - o.box[2]) > 1.5 * look.size for o in looks)
         in_row = row >= 2 and look.patch is not None or row >= 3
+        in_row &= not before <= 0.4 * look.size < after - 0.8 * look.size  # but not when each one stands right beside its icon
         look.align = "center" if in_button or in_area or in_row else "left"

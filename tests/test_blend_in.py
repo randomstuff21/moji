@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import cv2
 import numpy as np
 from PyQt6.QtCore import QRectF
 from PyQt6.QtGui import QFont, QImage, QPainter
@@ -371,6 +372,127 @@ class TestBar(unittest.TestCase):
 
     def test_a_box_that_ends_with_the_text_is_no_bar(self):
         self.assertIsNotNone(self.look((147, 641)).patch)
+
+
+class TestButtonRoom(unittest.TestCase):
+    def test_all_of_the_button_but_not_its_border(self):
+        image = np.full((120, 300, 3), 230, np.uint8)
+        image[40:78, 60:240] = 40
+        for y in range(42, 76):
+            image[y, 62:238] = (240, 150 + y, 40)
+        room = looks._within_the_button((95, 30, 205, 90), image, (100, 47, 200, 71), 24.0)
+        self.assertEqual((room[1], room[3]), (42, 76))
+        self.assertTrue(62 < room[0] <= 68 and 232 <= room[2] < 238, room)
+
+
+class TestTitles(unittest.TestCase):
+    def test_a_large_word_in_front_of_the_picture_stays_in_one_line(self):
+        look = looks.Look([(600, 300, 660, 350)], 50.0, (255, 180, 10), (90, 90, 90), outline=(0, 0, 0), ink=(602, 302, 658, 348),
+                          room=(598, 298, 662, 352), align="center", patch=np.zeros((4, 4, 4), np.uint8))
+        item = blend.fit("Get ready!", look, 1.0, QFont("Segoe UI"), (), 0, "준비")
+        self.assertTrue(item.fits)
+        self.assertLess(item.rect.height(), 80)  # one line
+        self.assertAlmostEqual(item.rect.center().x(), 630, delta=4)
+
+
+class TestOutlined(unittest.TestCase):
+    def test_a_light_label_with_a_dark_edge_on_a_dark_panel_is_no_button(self):
+        """The dark edge isn't the letters, even where the panel behind it is nearly as dark."""
+        image = np.zeros((120, 400, 3), np.uint8)
+        image[:] = np.linspace(20, 60, 120)[:, None, None]
+        for width, color in ((8, (20, 20, 34)), (4, (255, 247, 220))):
+            for x in range(100, 280, 30):
+                y = 50 + (x // 30) % 3 * 7
+                cv2.line(image, (x, y), (x + 22, y), color, width)
+                cv2.line(image, (x + 12, 46), (x + 4, 72), color, width)
+        look = looks.read_look(image, [(97, 42, 279, 77)], 34.0, False)
+        self.assertGreater(min(look.color), 200)
+        self.assertLessEqual(look.ink[2] - look.ink[0], 184)
+
+
+class TestRows(unittest.TestCase):
+    def labels(self, left):
+        patch = np.zeros((4, 4, 4), np.uint8)
+        return [looks.Look([(x, 900, x + 60, 924)], 24.0, (255, 255, 255), (90, 90, 90), room=(x - left, 880, x + 160, 940), patch=patch)
+                for x in (400, 700, 1000, 1300)]
+
+    def test_labels_below_their_pictures_are_centered(self):
+        row = self.labels(100)
+        looks.set_alignment(row, 1920)
+        self.assertEqual({look.align for look in row}, {"center"})
+
+    def test_labels_right_beside_their_icons_are_not(self):
+        row = self.labels(2)
+        looks.set_alignment(row, 1920)
+        self.assertEqual({look.align for look in row}, {"left"})
+
+
+class TestShadow(unittest.TestCase):
+    def test_the_cover_keeps_its_shape_when_a_shadow_falls_on_it(self):
+        def picture(shadow):
+            image = np.full((120, 400, 3), 250, np.uint8)
+            if shadow:
+                image[:] = np.linspace(200, 250, 120)[:, None, None]
+            for x in range(100, 280, 30):
+                y = 50 + (x // 30) % 3 * 7
+                cv2.line(image, (x, y), (x + 22, y), (20, 20, 20), 2)
+                cv2.line(image, (x + 12, 46), (x + 4, 72), (20, 20, 20), 2)
+            return image
+        before, after = (looks.read_look(picture(shadow), [(99, 45, 276, 74)], 27.0, False) for shadow in (False, True))
+        self.assertIsNone(before.patch)
+        self.assertIsNotNone(after.patch)
+        shaded = looks.with_background(before, after)
+        x, y = shaded.patch_at
+        rows, columns = np.nonzero(shaded.patch[..., 3])
+        (a, b, c, d), = before.covers
+        self.assertEqual((columns.min() + x, rows.min() + y, columns.max() + x + 1, rows.max() + y + 1), (a, b, c, d))
+        again = looks.with_background(shaded, after)  # and it stays like that
+        self.assertTrue(again is shaded or np.array_equal(again.patch[..., 3], shaded.patch[..., 3]))
+
+
+class TestShapesBehindALabel(unittest.TestCase):
+    """The menus of a game: dark letters over large light and dark shapes."""
+
+    def picture(self, shape):
+        image = np.full((120, 400, 3), 64, np.uint8)
+        cv2.fillPoly(image, [np.array(shape)], (215, 215, 215))
+        for x in range(100, 280, 30):  # six characters of 24 pixels, the last one ends at 274
+            cv2.line(image, (x, 50), (x + 24, 50), (0, 0, 0), 3)
+            cv2.line(image, (x + 12, 46), (x + 4, 72), (0, 0, 0), 3)
+            cv2.line(image, (x + 12, 58), (x + 24, 72), (0, 0, 0), 3)
+        return image
+
+    def shown(self, image, look):
+        """The picture with only the cover of the label."""
+        out = image.copy()
+        if look.patch is None:
+            for a, b, c, d in look.covers:
+                out[b:d, a:c] = look.background
+            return out
+        x, y = look.patch_at
+        part = out[y:y + look.patch.shape[0], x:x + look.patch.shape[1]]
+        alpha = look.patch[..., 3:] / 255
+        part[:] = part * (1 - alpha) + look.patch[..., :3] * alpha
+        return out
+
+    def test_a_corner_of_a_shape_is_not_cut_off(self):
+        image = self.picture([(230, 90), (256, 60), (285, 90)])
+        look = looks.read_look(image, [(99, 45, 276, 74)], 27.0, False)
+        self.assertIsNotNone(look.patch)
+        self.assertGreater(int(self.shown(image, look)[74:78, 250:262].mean()), 120)  # the light shape goes on there
+
+    def test_a_shape_at_one_end_is_no_button(self):
+        image = self.picture([(0, 0), (90, 0), (150, 120), (0, 120)])
+        out = self.shown(image, looks.read_look(image, [(99, 45, 276, 74)], 27.0, False))
+        self.assertGreater(int(out[48:72, 101:104].mean()), 150)
+        self.assertLess(int(out[48:72, 180:250].mean()), 90)
+
+    def test_the_box_ends_within_the_last_letter(self):
+        image = self.picture([(262, 90), (272, 66), (300, 90)])
+        for end in (276, 262, 246):  # as it should be, within the letter, and without it
+            look = looks.read_look(image, [(99, 45, end, 74)], 27.0, False)
+            self.assertGreaterEqual(look.box[2], 273, end)
+            self.assertGreater(int(self.shown(image, look)[48:60, 252:274].min()), 25, end)  # nothing dark is left
 
 
 class TestRoom(unittest.TestCase):

@@ -11,6 +11,7 @@ from PyQt6.QtCore import Qt, QPointF, QRectF
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainterPath, QTextOption, QTransform
 
 from meikipop.config.config import config
+from meikipop.translate.look import LARGE
 
 SMALLEST = 11        # never smaller than this, in pixels
 SHRINK_TO = 0.6      # and never below this part of the original's size
@@ -137,6 +138,10 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, origin
     `largest` is the size that similar texts already have."""
     box = _rect(look.box, scale)
     room = _keep_clear(_rect(look.room, scale).united(box), box, others)
+    if look.align == "center" and look.patch is not None and look.outline and look.size >= LARGE and len(look.lines) == 1 and not look.vertical:
+        # A large word in front of the picture, such as "Ready!". What is beside it is the picture, not the edge of a button
+        wider = box.adjusted(-2.5 * look.size * scale, 0, 2.5 * look.size * scale, 0)
+        room = room.united(_keep_clear(wider, box, others))
     # Keep the side that the original lines up on, so lists and columns stay straight
     if look.align == "left":
         room.setLeft(box.left())

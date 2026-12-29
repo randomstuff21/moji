@@ -15,7 +15,8 @@ from meikipop.gui import translate_overlay
 from meikipop.gui.translate_overlay import TranslateController
 from meikipop.translate import offline, watch, worker as worker_module
 from meikipop.utils import window_order
-from tests.test_overlay_follows import SIZE, FollowCase, letter, noise
+from meikipop.utils.open_windows import Window
+from tests.test_overlay_follows import DARK, H, SIZE, W, FollowCase, letter, noise
 
 app = QApplication.instance() or QApplication([])
 
@@ -56,6 +57,57 @@ class TestTurning(FollowCase):
         self.assertEqual(self.texts(), {t for t, _, _ in OLD})  # the old translation waits for the new one
         self.look(6)
         self.assertEqual(self.texts(), {NEW[0][0], OLD[1][0], OLD[2][0]})
+
+
+class TestNoNewPage(FollowCase):
+    """What looks a little like another page, but isn't one."""
+
+    def test_the_next_line_of_a_dialogue_in_front_of_a_moving_scene(self):
+        noise = np.random.default_rng(4).integers(0, 255, (H // 40 + 1, W // 40 + 40, 3), np.uint8)
+        noise = noise.repeat(40, 0).repeat(40, 1)
+
+        def look(times=1):
+            for _ in range(times):
+                self.step = getattr(self, "step", 0) + 9
+                self.screen.behind = noise[:H, self.step:self.step + W].copy()
+                self.screen.behind[380:480, 60:W - 60] = DARK  # the box is opaque
+                self.look()
+        self.screen.texts = [("村の井戸は枯れた", 100, 420)]
+        look(40)
+        self.assertEqual(self.texts(), {"村の井戸は枯れた"})
+        self.screen.texts = [("山の竜を倒してくれ", 100, 420)]
+        for _ in range(8):
+            look()
+            self.assertTrue(self.texts(), "nothing between the two lines")
+        self.assertEqual(self.texts(), {"山の竜を倒してくれ"})
+
+    def test_a_label_that_sways_is_still_there(self):
+        self.screen.texts = list(OLD)
+        self.look()
+        self.worker.pools = ()
+        before, read = worker_module.Frame(self.screen.shot(), self.now, (), self.worker.area), self.screen.scan(None)
+        self.screen.texts = [(t, x + 3, y + 2) for t, x, y in OLD]
+        self.worker.frame = worker_module.Frame(self.screen.shot(), self.now, (), self.worker.area)
+        self.assertFalse(self.worker._has_left(read, before))
+
+
+class TestClosedWindow(FollowCase):
+    def test_its_texts_go_with_it(self):
+        """They never move over to the window that was behind it, not even for one picture."""
+        page, window = self.windows[0], Window(2, (80, 80, 500, 160), "Another program")
+        self.windows = [window, page]
+        self.start()
+        hosts = {b.original: b.host for b in self.shown}
+        self.assertEqual(sorted(hosts.values()), [1, 2])
+        inside = next(t for t, host in hosts.items() if host == 2)
+        self.windows = [page]
+        self.look()  # its last picture is still on the screen while it fades out
+        self.assertEqual(self.texts(), set(hosts) - {inside})
+        self.look(4)  # and it is read once more while it fades
+        self.assertEqual(self.texts(), set(hosts) - {inside})
+        self.screen.texts = [t for t in self.screen.texts if t[0] != inside]
+        self.look(12)
+        self.assertEqual(self.texts(), set(hosts) - {inside})
 
 
 class TestPlaces(FollowCase):
@@ -203,6 +255,18 @@ class TestErrors(FollowCase):
         self.look(6)
         self.assertEqual(self.texts(), {t for t, _, _ in self.screen.texts})
 
+    def test_a_text_that_is_cut_off_is_not_remembered_like_that(self):
+        self.screen.texts = list(OLD)
+        self.start()
+        worker = self.worker
+        good = {k: b.watched.rect for k, b in worker.remembered.items()}
+        b = worker.blocks[0]
+        b.watched.rect = watch.shifted(b.watched.rect, 0, -110)  # out at the top, as while its window comes back
+        worker._remember(worker.blocks)
+        self.assertEqual({k: b.watched.rect for k, b in worker.remembered.items()}, good)
+        rect, before = b.nearby
+        self.assertFalse(b.watched.is_complete(before, before, rect))
+
     def test_after_an_error_it_starts_over(self):
         self.screen.texts = list(OLD)
         self.start()
@@ -264,7 +328,7 @@ class TestTogether(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def block(self, translated=""):
-        return N(translated=translated, waits=False, released=False, failed=False, outgoing=0.0, first_seen=100.1, fades=False, watched=None,
+        return N(translated=translated, waits=False, released=False, failed=False, outgoing=0.0, first_seen=100.1, watched=None,
                  original="x", uid=0)
 
     def test_they_come_up_in_one_step(self):
@@ -274,7 +338,7 @@ class TestTogether(unittest.TestCase):
         for b in page:
             b.translated = "c"
         self.assertTrue(self.worker._release())
-        self.assertTrue(all(b.released and b.fades for b in page))
+        self.assertTrue(all(b.released for b in page))
 
     def test_one_slow_text_does_not_hold_up_the_others_for_long(self):
         page = self.worker.blocks = [self.block("a"), self.block("b"), self.block("c"), self.block()]

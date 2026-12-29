@@ -17,6 +17,10 @@ class TestWords(unittest.TestCase):
                                       ("전체 화면", "ko", "Fullscreen"), ("設定", "auto", "Settings")):
             self.assertEqual(menu_words.translation(text, source, "en"), english)
 
+    def test_the_start_of_a_race(self):
+        for text, source, english in (("预备!", "zh", "Ready!"), ("いちについて！", "ja", "On Your Marks!"), ("레디!", "ko", "Ready!"), ("开始", "zh", "Start")):
+            self.assertEqual(menu_words.translation(text, source, "en"), english)
+
     def test_dots_and_colons_stay(self):
         self.assertEqual(menu_words.translation("自定义...", "zh", "en"), "Custom...")
         self.assertEqual(menu_words.translation("言語：", "ja", "en"), "Language:")

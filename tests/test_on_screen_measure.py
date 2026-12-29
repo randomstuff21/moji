@@ -87,6 +87,30 @@ class TestMeasure(unittest.TestCase):
         self.assertAlmostEqual(self.appear[1][1], 0.3)
         self.assertEqual(self.check(truth, [good[0], Drawn(3.1), good[1]]), ["flicker"])
 
+    def test_the_old_translations_do_not_stay_on_a_new_page(self):
+        rects = [[10, 10 + 25 * i, 110, 30 + 25 * i] for i in range(3)]
+        old, new = (HELLO, "海が青くて広い", "新しい本を読む"), (BYE, "犬が庭で遊ぶ", "電車が遅れています")
+
+        def page(words):
+            return [text(w, r, f"label{i}", slot=f"label{i}") for i, (w, r) in enumerate(zip(words, rects))]
+
+        def drawn(t, words):
+            return Drawn(t, [item(w, w, r) for w, r in zip(words, rects)])
+        truth = [(1, page(old)), (3, page(new))]
+        self.assertEqual(self.check(truth, [drawn(1.4, old), Drawn(3.1), drawn(3.5, new)]), [])
+        self.assertAlmostEqual(self.appear[-1][1], 0.5)
+        self.assertEqual(self.check(truth, [drawn(1.4, old), Drawn(3.2), drawn(3.5, new)]), ["left behind"] * 3)
+        self.assertEqual(self.check(truth, [drawn(1.4, old), drawn(3.5, new)]), ["left behind"] * 3)
+
+    def test_two_labels_that_change_are_no_new_page(self):
+        rects = [[10, 10, 110, 30], [10, 35, 110, 55]]
+        old, new = (HELLO, "海が青くて広い"), (BYE, "犬が庭で遊ぶ")
+        truth = [(t, [text(w, r, f"label{i}", slot=f"label{i}") for i, (w, r) in enumerate(zip(words, rects))]) for t, words in ((1, old), (3, new))]
+
+        def drawn(t, words):
+            return Drawn(t, [item(w, w, r) for w, r in zip(words, rects)])
+        self.assertEqual(self.check(truth, [drawn(1.4, old), Drawn(3.1), drawn(3.5, new)]), ["flicker"] * 2)
+
     def test_left_behind(self):
         # An old picture that comes up again later, for less than a hundredth of a second
         drawn = [Drawn(1.4, [item(HELLO)]), Drawn(3.05), Drawn(6, [item(HELLO)]), Drawn(6.006)]

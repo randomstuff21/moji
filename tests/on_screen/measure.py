@@ -16,6 +16,8 @@ COVERS = 0.5        # a translation counts as shown when Moji has drawn over at 
 MOVED = 1.0         # pixels
 # The same text drawn again is the same to the last pixel, so any real difference counts
 PIXEL_CHANGE, CHANGED_SHARE = 24, 0.002
+PAGE = 3            # this many texts that change at the same moment are another page
+PAGE_GONE = 0.15    # seconds. The translations of the old page must be gone by then
 FOLLOWS = 0.6       # seconds in which a cover may still take on a background that changed, such as a window's shadow
 
 
@@ -152,6 +154,8 @@ class Life:
         self.end = None
         self.last = None       # (item, Drawn) shown last
         self.gap = Span()
+        self.new_page = False  # several texts changed together with it
+        self.stays = Span()    # the old page's translation, on the new page
         self.left_over = ()    # where translations of it were when it moved a little: those don't count as its own
         self.before_now = []   # (until when, Drawn) shown in the last moments: backgrounds fade in many steps
 
@@ -175,8 +179,14 @@ def measure(truth, drawn, end):
         gap = life.gap.update(on, t, why)
         note("flicker", gap, life.text["text"], gap[2] if gap else "")
 
+    def old_page(life, there, t):
+        stayed = life.stays.update(there, t)
+        if stayed and t > life.start + PAGE_GONE:
+            note("left behind", (life.start, t - life.start), life.text["text"], "the translation of the old page was still there")
+
     def close(life, t):
         life.end = t
+        old_page(life, False, t)
         end_gap(life, False, t)
 
     for t in times:
@@ -186,6 +196,8 @@ def measure(truth, drawn, end):
             keys = {x["key"]: x for x in texts}
             moved = {key for key, life in now_lives.items() if key in keys and keys[key]["text"] == life.text["text"] and
                      max(abs(a - b) for a, b in zip(keys[key]["rect"], life.text["rect"])) > 3}
+            new_page = sum(key in keys and keys[key]["slot"] != "" and keys[key]["text"] != life.text["text"]
+                           for key, life in now_lives.items()) >= PAGE
             for key, life in list(now_lives.items()):
                 x = keys.get(key)
                 if x is None or (x["text"], x["rect"]) != (life.text["text"], life.text["rect"]):
@@ -196,6 +208,7 @@ def measure(truth, drawn, end):
                         life.follower = None
                     else:
                         now_lives[key] = life.follower = Life(key, x, t, life)
+                        life.follower.new_page = new_page
                         lives.append(life.follower)
             for key, x in keys.items():
                 if key not in now_lives:
@@ -237,9 +250,13 @@ def measure(truth, drawn, end):
             if waiting:
                 old = [n for n in here if _belongs_to_earlier(shown.items[n], before)]
                 belongs.update(old)
-                end_gap(life, not any(_visible(shown, shown.items[n].over) for n in old), t,
-                        "nothing between the old and the new translation")
+                there = any(_visible(shown, shown.items[n].over) for n in old)
+                if life.new_page:  # nothing of the old page may stay, see docs/V0.3-PLAN.md
+                    old_page(life, there, t)
+                else:
+                    end_gap(life, not there, t, "nothing between the old and the new translation")
             else:
+                old_page(life, False, t)
                 end_gap(life, life.first is not None and not visible, t, "no translation while the text was still there")
         others = {}
         for n, item in enumerate(shown.items):
