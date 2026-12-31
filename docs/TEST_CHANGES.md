@@ -46,3 +46,17 @@ checks that Moji keeps running, that the temporary folder was really used, and t
 
 `moji-reviewer` compared every changed test with `main` on 2026-12-29 and agreed with all of them. One request is still open: the
 recorder in `tests/on_screen/check.py` skips an overlay whose picture has another size. It should fail loudly instead.
+
+## Tolerances of the new judge for the real rounds (found by the reviewer on 2026-12-31)
+
+`tests/real/judge.py` is new on this branch, so nothing older got easier. But these tolerances were never listed here, and the first one is
+weaker than the finish line. None of them was changed on 2026-12-31. Whether they are right is for the user to decide.
+
+- Place: 3 pixels if the measurement is sure, but 8 if it isn't. Between 3 and 8 it only notes "place not sure". The finish line says 3.
+- Place is only checked in moments that stood still for at least 0.2 s. At first it was checked when a translation appeared.
+- A translation has to line up at one side only (left, middle or right). If the judge can't tell which, any of them counts.
+- A translation counts as settled after 0.06 s without a new picture (at first 0.03).
+- Two drawings are the same if 97% of the letters' pixels are within 12 shades.
+- Not checked for "on another window": the taskbar strip, 0.35 s of a window's animation, and up to 40 differing pixels.
+- The first 30 ms after the overlay comes back are ignored.
+- The game runs with Vulkan instead of OpenGL.
