@@ -252,7 +252,7 @@ def _letter_colors(crop, inside, around, background, plain):
     color = _color(fill_pixels)
 
     outline = None
-    for i in main:
+    for i in sorted(main, key=lambda i: contrast(centers[i], color)):  # the clearest one last: brown between orange and black is no edge
         # Soft edges are a mix of the letter and the background. An outline has a color of its own.
         line = np.asarray(color, float) - background
         t = np.clip((centers[i] - background) @ line / max(line @ line, 1), 0, 1)
@@ -260,17 +260,28 @@ def _letter_colors(crop, inside, around, background, plain):
         if i != fill and own_color and contrast(centers[i], color) > 2.5:
             outline = _color(crop[mask & (labels == i)])
     if outline is not None:
-        near = cv2.dilate(chosen.astype(np.uint8), _square(2)) & (cv2.dilate(chosen.astype(np.uint8), _square(1)) == 0)
+        body = chosen.astype(np.uint8)
+        if not plain:  # letters that go from yellow to orange have several colors, and the edge lies around all of them
+            for i in main:
+                if contrast(centers[i], outline) > 4 and np.abs(centers[i] - background).max() > 45:
+                    body |= (mask & (labels == i)).astype(np.uint8)
+        near = cv2.dilate(body, _square(2)) & (cv2.dilate(body, _square(1)) == 0)
         beside, beyond = (float((_difference(crop[where], outline) <= 60).mean()) if where.any() else 0.0 for where in (near > 0, around))
         if beside < 0.5 or beyond > 0.6:
             outline = None  # it isn't all around the letters, or it is what is behind them
+    if outline is None and not plain:  # a black edge in front of something dark: what is behind has nearly its color, but it is all around the letters
+        for i in letters:
+            if i != fill and share_around[i] < 0.3 and contrast(centers[i], color) > 4 and _enclosed(labels, fill, i, inside) > 0.6:
+                outline = _color(crop[mask & (labels == i)])
     if not plain:  # thin letters are partly mixed with what is around them, which would make white look gray
         away = _difference(crop[chosen], background if outline is None else outline)
         color = _color(crop[chosen][away >= np.percentile(away, 85)])
         # A lighter shape in the picture behind the text. A glow is as pale, but it lies around every stroke
         around_strokes = cv2.dilate(chosen.astype(np.uint8), _square(3)) & (cv2.dilate(chosen.astype(np.uint8), _square(1)) == 0)
         for i in letters:
-            if i != fill and np.abs(centers[i] - background).max() <= 45 < np.abs(centers[i] - color).max():
+            is_behind = np.abs(centers[i] - background).max() <= 45 < np.abs(centers[i] - color).max()
+            # Nor are the shades of a button around black letters without an edge
+            if i != fill and (is_behind or outline is None and contrast(color, background) > 4 and contrast(centers[i], color) > 4):
                 pale = labels == i
                 if around_strokes.any() and float(pale[around_strokes > 0].mean()) < 0.5:
                     mask = mask & ~pale
@@ -645,7 +656,14 @@ def _keep_the_picture(crop, behind, letters, cover, size, colors=()):
     picture = cv2.morphologyEx(picture.astype(np.uint8), cv2.MORPH_OPEN, np.ones((4, 4), np.uint8)) > 0  # the soft edge of a stroke is thinner
     for again in (True, False):  # the first guess shows which strokes were missed
         guess = crop.copy()
-        guess[part] = cv2.inpaint(np.ascontiguousarray(crop[part]), strokes[part], 2, cv2.INPAINT_TELEA)
+        # The dark edge of a button right above the letters says nothing about what is behind them: it would run down into the gaps
+        edges = np.zeros(strokes[part].shape, np.uint8)
+        if colors and colors[0] is not None:
+            edges = (_difference(crop[part], colors[0]) < 0.6 * _difference(behind[part], colors[0])).astype(np.uint8)
+            edges |= _long_lines(crop[part], size)
+            edges = cv2.dilate(edges, _square(1)) & (strokes[part] == 0)
+        filled = cv2.inpaint(np.ascontiguousarray(crop[part]), strokes[part] | edges, 2, cv2.INPAINT_TELEA)
+        guess[part] = np.where(edges[..., None] > 0, crop[part], filled)
         if again:
             other = ((cv2.absdiff(crop, behind).max(axis=2) > UNKNOWN_STROKE) & (strokes == 0) & ~picture).astype(np.uint8)
             unknown = small_ones(other)
@@ -653,6 +671,13 @@ def _keep_the_picture(crop, behind, letters, cover, size, colors=()):
                 break
             strokes |= cv2.dilate(unknown, _square(1))
     return guess
+
+
+def _long_lines(part, size):
+    """Where a dark line goes straight across, much longer than a stroke, like the edge of a text field. Of any color, also if it is soft."""
+    gray = cv2.cvtColor(np.ascontiguousarray(part), cv2.COLOR_RGB2GRAY)
+    thin = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((max(5, round(0.45 * size)), 1), np.uint8))
+    return cv2.morphologyEx((thin > 12).astype(np.uint8), cv2.MORPH_OPEN, np.ones((1, max(5, round(1.6 * size))), np.uint8))
 
 
 def _soft_cover(crop, letters, cover, size, inside=None, button=None, colors=()):
@@ -1122,9 +1147,13 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         look.covers = [_trimmed(image, (a - pad, b - pad, c + pad, d + pad), background, size, not bar) for a, b, c, d in lines]
         if bar:  # its dark edge isn't a letter
             a, b, c, d = look.covers[0]
-            b, d = _rows_of_the_bar(image, (a, b, c, d), background, size)
-            look.covers = [(a, b, c, d)]
-            letters[:max(0, b - top)] = letters[max(0, d - top):] = False
+            over, under = _rows_of_the_bar(image, (a, b, c, d), background, size)
+            if _is_sharp(image, a, c, over, under, background):  # not the soft shadow of a window
+                b, d = over, under
+                look.covers = [(a, b, c, d)]
+                letters[:max(0, b - top)] = letters[max(0, d - top):] = False
+            elif old is not None and len(old.covers) == 1 and max(abs(x - y) for x, y in zip(old.covers[0], look.covers[0])) <= pad:
+                look.covers = list(old.covers)  # while a shadow falls on it, it keeps its size
         open_ = letters.copy()
         for a, b, c, d in look.covers:
             open_[max(0, b - top):max(0, d - top), max(0, a - left):max(0, c - left)] = False
@@ -1188,10 +1217,13 @@ def _ends_close_by(image, line, color, size) -> bool:
     a, b, c, d = line
     inset = round(0.25 * (d - b))
     top, bottom = _rows_of_the_bar(image, (a, b + inset, c, d - inset), color, size)
-    if top <= b - 0.25 * size or bottom >= d + 0.25 * size or top < 2 or bottom + 2 > len(image):
-        return False
-    # The edge of a bar is sharp. The shadow of a window that lies near the text isn't
-    return all(float(np.median(_difference(rows, color))) > 30 for rows in (image[top - 2:top, a:c], image[bottom:bottom + 2, a:c]))
+    return top > b - 0.25 * size and bottom < d + 0.25 * size and _is_sharp(image, a, c, top, bottom, color)
+
+
+def _is_sharp(image, a, c, top, bottom, color) -> bool:
+    """The edge of a bar is sharp. The shadow of a window that lies near the text isn't."""
+    rows = [r for r in (image[max(0, top - 2):top, a:c], image[bottom:bottom + 2, a:c]) if r.size]
+    return bool(rows) and min(float(np.median(_difference(r, color))) for r in rows) > 30
 
 
 def _has_two_tones(inside, ring, background) -> bool:
@@ -1399,7 +1431,10 @@ def in_this_light(pixels, look) -> Look:
         part, cover = pixels[b:d:2, a:c:3, 2::-1], np.asarray(look.background, np.float32)
         if not part.size:
             return look
-        shift = np.median(part.reshape(-1, 3), axis=0) - cover
+        now = np.median(part.reshape(-1, 3), axis=0)
+        if float((_difference(part, now) <= 6).mean()) < 0.6:
+            return look  # not one even color: the soft shadow of a window that lies close by, for example
+        shift = now - cover
     else:
         x, y = look.patch_at
         height, width = look.patch.shape[:2]

@@ -112,4 +112,24 @@ class TestHighlight(FollowCase):
         self.assertLess(max(abs(a - b) for a, b in zip(label.look.background, (240, 185, 110))), 12)
 
 
+class TestFadingIn(FollowCase):
+    def test_colors_are_not_those_of_a_menu_that_is_still_half_transparent(self):
+        """A light menu was read while the dark wood behind it could still be seen. Its translations take a moment."""
+        light = (200, 203, 205)
+        menu = [("設定を変更する", 100, 100), ("装備を強化する", 100, 200), ("地図を広げてみ", 100, 300)]
+        grain = np.random.default_rng(4).integers(-6, 7, (H, W, 1))
+        self.screen.texts, self.screen.ink = menu, (5, 5, 5)
+        self.screen.behind = np.clip(np.array((100, 64, 22)) + grain, 0, 255).astype(np.uint8)
+        with mock.patch.object(self.worker, "_translate_if_needed", lambda *a: None):
+            self.look(1, every=0.05)
+            self.screen.behind = np.clip(np.array(light) + grain, 0, 255).astype(np.uint8)
+        self.look(1)
+        for _ in range(12):
+            self.look(1)
+            for b in self.shown:
+                self.assertLess(max(abs(a - c) for a, c in zip(b.look.background, light)), 25, b.look.background)
+                self.assertLess(max(b.look.color), 60, b.look.color)
+        self.assertEqual(self.texts(), {t for t, _, _ in menu})
+
+
 del FollowCase  # its own tests run in their own file

@@ -74,6 +74,9 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - A bar with a hint (`_is_on_a_bar`) gets an even cover that ends exactly where the bar does (`_rows_of_the_bar` measures beside the text), wherever the OCR puts the box.
 - When a single text is gone and three or more were read elsewhere, that is another page too (`_is_another_page`), such as a menu that opens over a hint.
 - The overlay's corner is always on a whole physical pixel (`exact_corner` in `gui/translate_overlay.py`). At 150% scaling, Qt would otherwise round it and move everything by a pixel.
+- A menu may be read while it is still fading in. `_look_afresh` measures the colors again right before a translation is shown for the first time, if the picture around it has changed by more than `FADED`.
+- A soft shadow from a window is neither a bar nor a new light: the cover of the text keeps its size and shade (`_is_sharp`, `in_this_light`).
+- In a small button, the text may get smaller than `SMALLEST` before it takes a second line, which would hang out of the button.
 - A text that is recognized from before gets the shade that its button has now (`in_this_light`), until its cover is read exactly.
 - A short name, a wide space and a sentence are one text (`join_rows` in `ocr/providers/postprocessing.py`).
 - A cover is never drawn without its translation, and labels with a gap between them are never joined (`separate_labels` in `ocr/providers/postprocessing.py`).

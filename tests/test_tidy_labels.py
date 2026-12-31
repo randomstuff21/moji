@@ -1,11 +1,15 @@
 """What makes a translated menu look like the original one: sharp pictures around the letters, one style in a row, nothing left over."""
 import tests  # first: a temporary settings folder, and no real mouse
+import itertools
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
 
 import cv2
 import numpy as np
+from PyQt6.QtCore import QRectF
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import QApplication
 
 from meikipop.gui import blend
 from meikipop.ocr.interface import BoundingBox, Paragraph, Word
@@ -105,6 +109,87 @@ class TestNewLight(unittest.TestCase):
         lighter[..., :3] += 16
         new = looks.in_this_light(lighter, look)
         self.assertAlmostEqual(float(new.patch[..., :3].mean() - look.patch[..., :3].mean()), 16, delta=4)
+
+
+class TestTitleThatFades(unittest.TestCase):
+    def draw(self, ground):
+        """Bold letters from yellow to orange with a thin black edge, as in the title of a menu."""
+        image, shape = ground.copy(), np.zeros((160, 420), np.uint8)
+        for x in (120, 200):
+            for a, b in (((x, 60), (x + 50, 60)), ((x + 25, 45), (x + 25, 110)), ((x, 85), (x + 50, 85)), ((x + 5, 108), (x + 48, 108))):
+                cv2.line(shape, a, b, 255, 11)
+        image[cv2.dilate(shape, np.ones((7, 7), np.uint8)) > 0] = (12, 5, 4)
+        down = np.clip((np.arange(160) - 45) / 65, 0, 1)[:, None, None]
+        letters = np.array((250, 205, 25)) * (1 - down) + np.array((245, 135, 0)) * down
+        image[shape > 0] = np.broadcast_to(letters, image.shape)[shape > 0]
+        return cv2.GaussianBlur(image, (3, 3), 0)
+
+    def test_it_keeps_its_color_wherever_the_box_is(self):
+        rng = np.random.default_rng(2)
+        light = np.clip(rng.normal(210, 4, (160, 420, 1)) + np.linspace(-15, 15, 160)[:, None, None], 0, 255).repeat(3, 2).astype(np.uint8)
+        split = light.copy()
+        split[:, :215] = np.clip(rng.normal(42, 4, (160, 215, 3)), 0, 255)
+        for name, ground in (("light", light), ("half dark", split)):
+            image = self.draw(ground)
+            for dx, dy, dw, dh in itertools.product((-5, 0), (-4, 0, 3), (0, 5), (-3, 2)):
+                box = (113 + dx, 50 + dy, 257 + dw, 116 + dh)
+                look = looks.read_look(image, [box], 66.0)
+                self.assertGreater(look.color[0] - look.color[2], 150, (name, box, look.color))
+                self.assertIsNotNone(look.outline, (name, box))
+                self.assertLess(max(look.outline), 60, (name, box))
+
+
+class TestTextInAButton(unittest.TestCase):
+    def test_the_text_stays_on_one_line_on_a_scaled_screen(self):
+        """At 150% scaling, letters as small as those of the button are below the usual limit. A second line would hang out of it."""
+        self.app = QApplication.instance() or QApplication([])
+        image = np.full((120, 300, 3), 215, np.uint8)
+        image[40:72, 80:204] = (20, 15, 10)
+        image[42:70, 82:202] = np.linspace((250, 190, 70), (220, 130, 25), 28)[:, None].astype(np.uint8)
+        for x in range(96, 180, 22):
+            cv2.line(image, (x, 47), (x + 14, 47), (0, 0, 0), 2)
+            cv2.line(image, (x + 7, 47), (x + 7, 65), (0, 0, 0), 2)
+            cv2.line(image, (x, 57), (x + 14, 57), (0, 0, 0), 2)
+        look = looks.read_look(image, [(95, 45, 178, 66)], 21.0)
+        looks.set_alignment([look], 300)
+        block = SimpleNamespace(original="性能测试", translated="New Game", look=look, font_px=0, spot=None, caption=False)
+        item, = blend.arrange([block], 1 / 1.5, QFont("Segoe UI"), QRectF(0, 0, 200, 80))
+        self.assertTrue(item.fits, (item.font_px, look.room, look.ink, look.size, item.rect))
+        self.assertGreaterEqual(item.rect.top() * 1.5, 38)
+        self.assertLessEqual(item.rect.bottom() * 1.5, 74)
+
+    def test_the_edge_of_a_field_does_not_run_down_into_the_gaps(self):
+        """Letters right below a grey or black line. What was behind them is the light field, not that line."""
+        for line in ((25, 20, 15), (125, 115, 110)):
+            image = np.full((90, 400, 3), 230, np.uint8)
+            image[18:21] = line
+            letters = np.zeros((90, 400), np.uint8)
+            for x in range(60, 330, 26):
+                cv2.line(letters, (x, 26), (x + 16, 26), 1, 3)
+                cv2.line(letters, (x + 8, 23), (x + 8, 44), 1, 3)
+            image[letters > 0] = (0, 0, 0)
+            cover = np.zeros((90, 400), bool)
+            cover[20:48, 55:350] = True
+            behind = looks._behind(image, letters > 0, 28)
+            guess = looks._keep_the_picture(image, behind, letters > 0, cover, 28, ((0, 0, 0), None))
+            self.assertGreater(int(guess[letters > 0].min()), 200, line)
+            self.assertTrue((guess[18:21, :50] == image[18:21, :50]).all())
+
+
+class TestShadowOfAWindow(unittest.TestCase):
+    def test_it_is_no_new_light(self):
+        image = np.full((120, 420, 3), 255, np.uint8)
+        for x in range(100, 330, 26):
+            cv2.line(image, (x, 52), (x + 16, 52), (20, 20, 20), 3)
+            cv2.line(image, (x + 8, 46), (x + 8, 68), (20, 20, 20), 3)
+        look = looks.read_look(image, [(98, 44, 344, 72)], 27.0)
+        self.assertIsNone(look.patch)
+
+        def under(shade):
+            seen = np.clip(image.astype(int) - shade, 0, 255).astype(np.uint8)
+            return looks.in_this_light(np.dstack([seen[..., ::-1], np.full(seen.shape[:2], 255, np.uint8)]), look)
+        self.assertIs(under(np.linspace(80, 0, 120).astype(int)[:, None, None]), look)
+        self.assertLess(abs(under(30).background[0] - 225), 4)  # but a button that gets darker is one
 
 
 class TestSandBehindAWord(unittest.TestCase):

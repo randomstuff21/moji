@@ -91,6 +91,7 @@ NEW_PAGE_CHANGE = 0.05     # share of the picture beside the texts that changes 
 # A region drawn around subtitles is small, so it is quick to read, and its lines are gone again after a second or two
 SUBTITLE_HEIGHT = 1 / 3    # a region up to this share of the screen's height counts as one for subtitles
 SUBTITLE_EVERY = 0.12      # seconds between two readings while the picture behind the subtitles moves
+FADED = 12                 # how much the picture around a text may change (of 255) until its colors are measured again before it is shown
 CONFIRM_AFTER = 0.2        # read a new line once more after this long, because it may have been read while fading in
 CONFIRM_FOR = 1.5          # after this long, what was read first stays
 SUDDEN = 60                # a dot that changes this much (0-255) between two looks: not just a slowly moving picture
@@ -1087,11 +1088,43 @@ class TranslateWorker(threading.Thread):
             complete = all(b.translated for b in page) and self.merged_at >= self.turned_at
             if not complete and now - max(since + TOGETHER_FOR - STRAGGLERS, self.released_at) < STRAGGLERS and not self._is_known_page():
                 return False
+        self._look_afresh(ready, now)
         say("released", len(ready), "of", len(page), "new", "together" if together else "", round(now - self.turned_at, 2), "after the page turned")
         for b in ready:
             b.released = True
         self.released_at = now
         return True
+
+    @timed
+    def _look_afresh(self, blocks, now):
+        """A menu may have been read while it was still fading in, half transparent. Before its translations come up, their colors
+        are measured again if the picture there has changed since."""
+        frame = self.frame
+        if not blends_in() or self.subtitles or frame is None:
+            return
+
+        def has_changed(b):
+            if not b.look or not b.nearby or b.paragraph is None or b.doubt_since or b.outgoing or self._is_busy(b, now):
+                return False
+            rect, before = b.nearby
+            here = watch.cut(frame.pixels, rect)
+            return here.shape == before.shape and float(np.median(np.abs(here[::3, ::3, :3].astype(np.int16) - before[::3, ::3, :3]).max(axis=2))) > FADED
+        faint = [b for b in blocks if has_changed(b)]
+        if not faint:
+            return
+        frame.rgb  # made once, before they all want it
+        fresh = list((self.helpers.map if self.helpers and len(faint) > 1 else map)(
+            lambda b: looks.read_look(frame.rgb, b.lines, b.size, b.vertical), faint))
+        kept = [b.look for b in self.blocks if b.look and not any(b is f for f in faint)]
+        styled = iter(looks.match_styles([look for look in fresh if look], kept))
+        for b, look in zip(faint, fresh):
+            if not look:
+                continue
+            watched = watch.Watched(frame.pixels, b.lines, b.size, b.vertical, look.letters, look.letters_at, look.color)
+            new = replace(next(styled), align=b.look.align, letters=None)
+            if watched.ok:
+                say("measured again", len(b.original))
+                b.look, b.watched, b.nearby, b.look_read_at = new, watched, self._surroundings(frame, watched.rect, b.size), frame.taken_at
 
     def _is_known_page(self) -> bool:
         """Whether everything that was on a page that was here before is here again."""

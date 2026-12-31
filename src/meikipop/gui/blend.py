@@ -175,6 +175,8 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, origin
     middle = _rect(look.ink, scale).center().y() if title else 0
     for_two = 2 * min(middle - room.top(), room.bottom() - middle) if title else room.height()
     if single:
+        if title and for_two < 2.6 * sizes[-1]:  # in a small button, a few pixels less are better than a second line that hangs out of it
+            sizes += [px for px in range(sizes[-1] - 1, max(6, round(0.6 * look.size * scale)) - 1, -1)]
         for px in sizes:
             if px < min(full, largest or full) * (0.65 if look.patch is None else 0.8) and for_two > px * 2.6:
                 break  # two larger lines read better than one tiny line
