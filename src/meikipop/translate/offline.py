@@ -714,6 +714,10 @@ class OfflineTranslator:
                     choice = json.loads(line[6:])["choices"][0]
                     words.append(choice["delta"].get("content") or "")
                     ended = choice.get("finish_reason") or ended
+                elif line.startswith(b"{"):  # the whole answer in one piece
+                    choice = json.loads(line)["choices"][0]
+                    words.append(choice["message"]["content"] or "")
+                    ended = choice.get("finish_reason")
         return "".join(words), ended
 
     def drop(self, keep, before):
