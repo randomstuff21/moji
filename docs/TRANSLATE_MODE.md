@@ -69,8 +69,15 @@ While `config.translate_enabled` is on, `ScreenManager`, `Lookup` and `Popup` sk
 - When a page turned, its texts are hidden before anything else is worked out. Colors (`_measure`, `_take_look`) are measured in the background, except for one or two lines.
 - A large word in front of a game (`_is_short_title`, "Start!") goes when its letters are gone, or when three whole readings in a row found nothing there. That holds only while few texts are on the screen, so labels of a menu that sways stay.
 - In short texts, one different letter is a different text (`_same_text`, `LETTERS_PER_SLIP`): 多人游戏 is not 单人游戏.
+- **Covers keep the picture**: where a background isn't even, only the letters are painted over (`_keep_the_picture`). The pixels between them stay as they are. On a small button, a smooth surface is fitted through the pixels without letters (`_button_without_letters`).
+- **One page, one style**: labels of a row get one color, slant and boldness (`match_styles`), and `arrange` in `gui/blend.py` gives a group one size. A long row of a list starts where the other rows start (`set_alignment`).
+- A bar with a hint (`_is_on_a_bar`) gets an even cover that ends exactly where the bar does (`_rows_of_the_bar` measures beside the text), wherever the OCR puts the box.
+- When a single text is gone and three or more were read elsewhere, that is another page too (`_is_another_page`), such as a menu that opens over a hint.
+- The overlay's corner is always on a whole physical pixel (`exact_corner` in `gui/translate_overlay.py`). At 150% scaling, Qt would otherwise round it and move everything by a pixel.
+- A text that is recognized from before gets the shade that its button has now (`in_this_light`), until its cover is read exactly.
+- A short name, a wide space and a sentence are one text (`join_rows` in `ocr/providers/postprocessing.py`).
 - A cover is never drawn without its translation, and labels with a gap between them are never joined (`separate_labels` in `ocr/providers/postprocessing.py`).
-- The lookout (`_look_out`) is a thread that does only this. It looks when the watching thread has been busy for more than `LOOKS_UP`.
+- The lookout (`_look_out`) is a thread that does only this. It looks when the watching thread has been busy for more than `LOOKS_UP`. After `STUCK` it even checks the picture that this thread is stuck with. Telling the translator to drop the old page can wait for its lock, so a helper does it, after the old page is hidden.
 - What is ready comes up together, in one picture (`_release`), so a menu doesn't fill up label by label. It doesn't wait longer than `TOGETHER_FOR`. Nothing fades in: once a translation can be seen, it doesn't change.
 - A page that was seen before is recognized as a whole and comes back without reading (`known_pages`).
 

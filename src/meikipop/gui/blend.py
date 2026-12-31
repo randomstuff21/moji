@@ -11,9 +11,10 @@ from PyQt6.QtCore import Qt, QPointF, QRectF
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainterPath, QTextOption, QTransform
 
 from meikipop.config.config import config
-from meikipop.translate.look import LARGE
+from meikipop.translate.look import LARGE, color_distance
 
 SMALLEST = 11        # never smaller than this, in pixels
+GLOW = 45            # of 255. It is drawn eight times, a little apart
 SHRINK_TO = 0.6      # and never below this part of the original's size
 GROUP_SHRINK_TO = 0.75  # one long text can't make a whole menu smaller than this
 ALIGN = {"left": Qt.AlignmentFlag.AlignLeft, "center": Qt.AlignmentFlag.AlignHCenter,
@@ -153,7 +154,15 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, origin
         if re.search(r"[\u3400-\u9fff\uac00-\ud7af]", original):  # these always fill about this part of their font size
             size = min(size, (look.ink[3] - look.ink[1]) / 0.92, max(_size_of(original.strip(), look, _styled(base, look)), 0.6 * size))
     full = max(SMALLEST, round(size * scale))
-    largest = min(largest, full) if largest and look.patch is not None else largest
+    if largest and look.patch is not None:
+        # How tall a few letters are doesn't tell their size exactly, but the labels around them have the same one
+        wanted = min(largest, round(look.size * scale))
+        if wanted > full and len(look.lines) == 1:
+            font = _styled(base, look)
+            font.setPixelSize(wanted)
+            if QFontMetricsF(font).horizontalAdvance(text) + 2 + look.slant * wanted <= room.width():
+                full = wanted  # but not if it would need a second line then
+        largest = min(largest, full)
     smallest = min(full, max(SMALLEST, round(full * SHRINK_TO)))
     sizes = sorted({max(smallest, round(full * (1 - i * 0.05))) for i in range(9)}, reverse=True)
     if largest:
@@ -167,7 +176,7 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, origin
     for_two = 2 * min(middle - room.top(), room.bottom() - middle) if title else room.height()
     if single:
         for px in sizes:
-            if px < full * (0.65 if look.patch is None else 0.8) and for_two > px * 2.6:
+            if px < min(full, largest or full) * (0.65 if look.patch is None else 0.8) and for_two > px * 2.6:
                 break  # two larger lines read better than one tiny line
             font.setPixelSize(px)
             metrics = QFontMetricsF(font)
@@ -200,9 +209,12 @@ def fit(text: str, look, scale: float, base: QFont, others=(), largest=0, origin
 
 def _alike(a, b):
     """Whether two texts should have the same size: the same style, and in one list, menu or row."""
-    if abs(a.size - b.size) > 0.02 * a.size or a.color != b.color or a.vertical != b.vertical:
+    if abs(a.size - b.size) > 0.06 * a.size or color_distance(a.color, b.color) > 30 or a.vertical != b.vertical:
         return False
     x, y, slack = a.box, b.box, a.size * 0.6
+    wide = [box[2] - box[0] for box in (x, y)]
+    if max(wide) > 12 * a.size and max(wide) > 3 * min(wide):
+        return False  # a button beside a sentence, which often needs smaller letters
     beside = abs(x[1] + x[3] - y[1] - y[3]) / 2 <= slack
     gap = max(x[1] - y[3], y[1] - x[3], 0)
     in_line = min(abs(x[0] - y[0]), abs(x[2] - y[2]), abs(x[0] + x[2] - y[0] - y[2]) / 2) <= slack
@@ -251,6 +263,11 @@ def arrange(blocks, scale: float, base: QFont, bounds: QRectF, before=()):
             put(block, block.font_px or size)
         if not fixed and len(waiting) > 1:
             # One size for all of them. A text with very little space may be smaller, but doesn't shrink the rest.
+            if len(waiting) > 2:  # the size that most of them were measured at, not that of the word with the lowest letters
+                found = sorted(placed[id(b)].font_px for b in waiting)
+                usual = min(px for px in found if px >= 0.88 * found[(len(found) - 1) // 2])
+                for block in waiting:
+                    put(block, usual)
             full = max(SMALLEST, round(waiting[0].look.size * scale))
             size = max(min(placed[id(b)].font_px for b in waiting), min(full, round(full * GROUP_SHRINK_TO)))
             for block in waiting:
@@ -336,7 +353,10 @@ def paint_text(painter, item: Placed, base: QFont):
                              QTransform.fromTranslate(rect.left(), rect.top()), True)
         rect.moveTo(0, 0)
     if item.look.outline is not None:
-        painter.setPen(QColor(*item.look.outline))
+        around = QColor(*item.look.outline)
+        if item.look.glow:
+            around.setAlpha(GLOW)
+        painter.setPen(around)
         o = max(1.0, item.font_px / 18)
         for dx, dy in ((-o, 0), (o, 0), (0, -o), (0, o), (-o * .7, -o * .7), (o * .7, -o * .7),
                        (-o * .7, o * .7), (o * .7, o * .7)):

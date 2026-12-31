@@ -365,6 +365,20 @@ class Watched:
         now = cut(frame, self.rect)
         return bool(self._wrong(now).any() and not self._swayed(now))
 
+    def is_clearly_gone(self, frame) -> bool:
+        """A quick answer from every third pixel, for a whole page of long texts: nearly no letter has its color any more, and
+        nothing of their shapes is left in other colors either. `compare` takes ten times as long, but is exact."""
+        if not _inside(self.rect, frame):
+            return True
+        now, first, letters = cut(frame, self.rect)[::3, ::3], self.first[::3, ::3], self.letters[::3, ::3]
+        if np.count_nonzero(letters) < 20 or self.sway != (0, 0):
+            return False
+        if float((difference(now, first)[letters] > LETTER_CHANGE).mean()) < 0.7:
+            return False
+        a, b = (cv2.cvtColor(np.ascontiguousarray(v[..., :3]), cv2.COLOR_BGR2GRAY).astype(np.float32) for v in (now, first))
+        a, b = a - a.mean(), b - b.mean()
+        return abs(float((a * b).sum())) < 0.4 * float(np.sqrt((a * a).sum() * (b * b).sum())) + 1e-6
+
     def character_changed(self, frame) -> bool:
         """Whether a character or two look a little different while the rest is exactly as it was, like a 6 that
         became an 8. Too little to notice by itself, but enough to believe the OCR when it reads another number."""

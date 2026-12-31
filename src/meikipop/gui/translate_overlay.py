@@ -58,6 +58,24 @@ def physical_to_logical(rect: dict) -> QRect:
     return QRect(x, y, w, h)
 
 
+def exact_corner(rect: dict):
+    """Where a window for this area has to start, in Qt's units, and how many pixels right of and below that the area begins.
+    Qt can only put a window on whole units. At 150% every other one is between two pixels, and then Qt moves the window to the
+    next pixel when it is painted, so all translations would jump. The next unit up and left that is a whole pixel never moves."""
+    x, y = rect["left"], rect["top"]
+    for screen in QApplication.screens():
+        geo, ratio = screen.geometry(), screen.devicePixelRatio()
+        if geo.x() <= x < geo.x() + geo.width() * ratio and geo.y() <= y < geo.y() + geo.height() * ratio:
+            corner = []
+            for away in (x - geo.x(), y - geo.y()):
+                last = math.floor(away / ratio + 0.001)
+                exact = next((u for u in range(last, max(-1, last - 20), -1) if abs(u * ratio - round(u * ratio)) < 0.001), last)
+                corner.append((exact, away - round(exact * ratio)))
+            (across, dx), (down, dy) = corner
+            return QPoint(geo.x() + across, geo.y() + down), (dx, dy)
+    return QPoint(x, y), (0, 0)
+
+
 def scaling_at(rect: dict) -> float:
     """How many pixels one of Qt's units has there: 1.5 on a screen that is set to 150%."""
     x, y = rect["left"], rect["top"]
@@ -113,6 +131,8 @@ class InPlaceOverlay(QWidget):
         self._capture_hidden = False
         self.keep_clear = QRect()  # where the control bar is
         self.area = None        # what it covers, in pixels of the screen
+        self.inner = QSize()    # how large that is in Qt's units
+        self.shift = 0, 0       # how many pixels from the corner of this window it begins, see exact_corner()
         self.host = None        # the window that these texts are in. None: unknown, so it is above everything
         self.host_frame = None  # where that was when the texts were there
         self.siblings = ()      # Moji's other overlays, which may be right next to it in the order of the windows
@@ -127,19 +147,18 @@ class InPlaceOverlay(QWidget):
     def show_blocks(self, area: dict, blocks: list, host=None, host_frame=None):
         """`host`: the window that the texts are in, `host_frame`: where that was when they were read."""
         self.blocks = blocks
-        ratio, geo = scaling_at(area), physical_to_logical(area)
+        ratio = scaling_at(area)
         # Never smaller than the area, and the scale is exact, so that nothing is a pixel off at the far end
         size = QSize(math.ceil(area["width"] / ratio - 0.001), math.ceil(area["height"] / ratio - 0.001))
         scale, style = 1 / ratio, (blend.overlay_font().toString(), config.translate_font_size)
-        if self.size() == size and self.scale == scale and self._style == style:
-            if self.area is None or (self.area["left"], self.area["top"]) != (area["left"], area["top"]):
-                self.move(geo.topLeft())  # the chosen window was moved
-        else:
-            self.setGeometry(QRect(geo.topLeft(), size))
+        if self.inner != size or self.scale != scale or self._style != style:
             self.placed, self.boxes = [], []  # nothing is where it was
             for b in blocks:
                 b.spot.rect = ()
-        self.area, self.scale, self._style = dict(area), scale, style
+        moved = self.area is None or self.inner != size or (self.area["left"], self.area["top"]) != (area["left"], area["top"])
+        self.area, self.inner, self.scale, self._style = dict(area), size, scale, style
+        if moved:
+            self._go_there()
         real = [b for b in blocks if b.translated and not b.translated.startswith("⚠")]
         self.placed = blend.arrange([b for b in real if b.look], self.scale, blend.overlay_font(),
                                     QRectF(0, 0, size.width(), size.height()), self.placed)
@@ -155,13 +174,21 @@ class InPlaceOverlay(QWidget):
             hide_from_screen_capture(self)
             self._capture_hidden = True
         if self._is_real():
-            window_order.place(int(self.winId()), area["left"], area["top"])
+            self._place_exactly()
         if fresh or self.parked:
             self.repaint()
             self.unpark()
         else:
             self.put_in_order()
             self.update()
+
+    def _go_there(self):
+        corner, self.shift = exact_corner(self.area)
+        size = QSize(*(math.ceil((self.area[side] + away) * self.scale - 0.001) for side, away in zip(("width", "height"), self.shift)))
+        self.setGeometry(QRect(corner, size))
+
+    def _place_exactly(self):
+        window_order.place(int(self.winId()), self.area["left"] - self.shift[0], self.area["top"] - self.shift[1])
 
     def _cloak(self, hidden):
         if self._is_real():
@@ -199,10 +226,12 @@ class InPlaceOverlay(QWidget):
 
     def move_to(self, area: dict):
         """Its window was put down somewhere else."""
-        self.area = dict(area)
-        self.move(physical_to_logical(area).topLeft())
+        self.area, before = dict(area), self.shift
+        self._go_there()
         if self._is_real():
-            window_order.place(int(self.winId()), area["left"], area["top"])
+            self._place_exactly()
+        if self.shift != before:
+            self.repaint()
 
     def setVisible(self, visible):
         # Windows keeps the last picture of a hidden window and shows it again until a new one is painted
@@ -222,11 +251,12 @@ class InPlaceOverlay(QWidget):
             if look := getattr(block, "look", None):
                 x, y, w, h = spot.rect
                 say("placed", len(block.original), "characters", look.align, "text", look.ink or look.box, "room", look.room, "at",
-                    tuple(round(v) for v in (x, y, x + w, y + h)), "size", px, "" if look.patch is None else "patch")
+                    tuple(round(v) for v in (x, y, x + w, y + h)), "size", px, "" if look.patch is None else "patch",
+                    "" if len(look.lines) == 1 else look.lines)
 
     def _clip(self, painter, block):
         """Don't draw over a window or menu that is in front of the text's surroundings."""
-        free = QRegion(self.rect())
+        free = QRegion(QRect(QPoint(0, 0), self.inner))
         for x0, y0, x1, y1 in block.clip if block is not None else ():
             free -= QRegion(QRectF(x0 * self.scale, y0 * self.scale, (x1 - x0) * self.scale,
                                    (y1 - y0) * self.scale).toAlignedRect())
@@ -236,7 +266,7 @@ class InPlaceOverlay(QWidget):
         """Solid Box style: similar texts get the same font size, and what is already shown stays as it is."""
         kept = {id(b): (b, b.spot.px, QRectF(*(v * self.scale for v in b.spot.rect))) for b in blocks
                 if b.spot.rect and b.spot.text == b.translated}
-        pad, W, H, base = 3, self.width(), self.height(), blend.overlay_font()
+        pad, W, H, base = 3, self.inner.width(), self.inner.height(), blend.overlay_font()
 
         def put(b, largest):
             rect = QRectF(b.x * W - pad, b.y * H - pad, max(b.w * W, 40) + 2 * pad, b.h * H + 2 * pad)
@@ -288,11 +318,12 @@ class InPlaceOverlay(QWidget):
         if not self.blocks:
             return
         painter = QPainter(self)
+        painter.translate(self.shift[0] * self.scale, self.shift[1] * self.scale)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         bg, fg, accent = _theme_colors(opaque=True)
         base = blend.overlay_font()
-        W = self.width()
+        W = self.inner.width()
         pad = 3
         option = QTextOption()
         option.setWrapMode(QTextOption.WrapMode.WordWrap)

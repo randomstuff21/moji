@@ -141,6 +141,27 @@ def separate_labels(lines: List[Paragraph]) -> List[Paragraph]:
     return [p for p in result if p is not None]
 
 
+def join_rows(lines: List[Paragraph]) -> List[Paragraph]:
+    """The rows of a list often begin with a name, a wide space and what it does. The engine may give the name as a line of its
+    own then. Nothing but a sentence that follows right behind it is joined."""
+    result = list(lines)
+    for line in lines:
+        text, letter = line.full_text.strip(), _letter_width(line)
+        if line.is_vertical or len(line.words) < 12 or not letter or not re.search(r"[、。，．,]", text):
+            continue
+        left, _, _, _ = _edges(line.box)
+        for name in result:
+            if name is line or name.is_vertical or not 0.75 < name.box.height / line.box.height < 1.33 or len(name.words) > 10 or \
+                    abs(name.box.center_y - line.box.center_y) > 0.2 * line.box.height or not CJK.search(name.full_text) or \
+                    not 0 <= left - _edges(name.box)[2] <= 1.5 * letter:
+                continue
+            words = [*name.words[:-1], replace(name.words[-1], text=name.words[-1].text.rstrip() + "\u3000"), *line.words]
+            joined = Paragraph("".join(w.text + (w.separator or "") for w in words).strip(), words, _merge_bounding_boxes([name.box, line.box]), False, line.block)
+            result = [joined if p is line else p for p in result if p is not name]
+            break
+    return result
+
+
 def _stands_beside_others(line, parts, lines, letter) -> bool:
     left, _, right, _ = _edges(line.box)
     row = 0

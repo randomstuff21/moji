@@ -108,6 +108,7 @@ STAYS_THERE = 0.3          # seconds that a text which moved a few pixels must s
 ONCE_IS_ENOUGH = 0.4       # seconds that a new text stands still in the place of another one, although the OCR read it only once
 LEFT = "left"               # the answer of a reading whose page was gone by the time it was done
 LOOKS_UP = 0.015            # seconds after which the lookout looks at the screen, because the watching thread is still busy
+STUCK = 0.04               # and after which it even looks at the same picture as that thread
 FLOATS_THERE = 2           # the same for one that kept floating: a game that stutters stands still for a moment too
 STILL_FOR = 0.06           # seconds without any change before a text that was covered is shown again
 CAPTURES_LOST = 20        # so often, a capture that stopped is started again
@@ -117,7 +118,7 @@ FADES_FOR = 0.4            # seconds that a closing window may take to fade out
 HOLD = 20                  # seconds to wait for the next translation before the old one is hidden anyway
 STEPS_ASIDE = 0.05         # seconds, the longest that this takes at a time
 ALONE = 3                  # texts on the screen, at most, for a word that comes and goes by itself
-TITLE_HOLD = 0.08          # the same for a word like "Ready!" in front of the picture. The next one may be "Go!", so the old one is wrong then
+TITLE_HOLD = 0.03          # the same for a word like "Ready!" in front of the picture. The next one may be "Go!", so the old one is wrong then
 WORD = 8                   # letters that such a word may have, at most. A longer one is a line of a dialogue or of subtitles
 ABOVE_SUBTITLES = 0.6      # share of the picture's height. Further up, a short line in front of the picture is such a word
 UNREAD = 3                 # readings in a row that find nothing where such a word should be, until it is gone whatever the pixels say
@@ -489,6 +490,8 @@ class TranslateWorker(threading.Thread):
         self.look_began = 0.0     # when the look that is going on now started
         self.began_at = 0.0       # the same, but only until it knows what is gone. Nothing may slow that down
         self.on_screen = []       # what is shown now
+        self.jumped_at = 0.0      # when nearly the whole picture changed last
+        self.looked_out = None    # the last picture that both threads looked at, see _take_off
         self.left_at = 0.0        # when the lookout saw another page and took the translations off the screen
         self._no_capture = set()  # windows that can't be captured by themselves
         self.captures_lost = 0    # how often a capture that worked has stopped
@@ -618,7 +621,7 @@ class TranslateWorker(threading.Thread):
             if not self._is_filling() and any(b.look and b.look.patch is not None and len(b.busy_since) >= 3 for b in self.blocks):
                 pause = max(pause - took, 0.01)  # the covers have to keep up with what moves behind them
             if self._capture:  # the page may turn at any moment, and then every picture counts
-                self._pause(max(pause - took, took * 0.3, 0.006))
+                self._pause(max(pause - took, min(took * 0.3, 0.01), 0.006))
             else:
                 self._pause(max(pause, took * 0.5))  # leave time for a slow PC's other work
         self._close_capture()
@@ -737,9 +740,12 @@ class TranslateWorker(threading.Thread):
             self._note_changes(frame, before)
             if self.restless is None or self.restless.shape != changed.shape:
                 self.restless = np.zeros(changed.shape, np.float32)
-            cv2.accumulateWeighted(changed.astype(np.float32), self.restless, 0.06)
-            self.usual_share = 0.9 * self.usual_share + 0.1 * float(changed.mean())
             sudden = frame.sudden_changes(before)
+            jumps = sudden > 10 * max(SUDDEN_DOTS, self.usual_changes)
+            alone, self.jumped_at = frame.taken_at - self.jumped_at > 0.3, frame.taken_at if jumps else self.jumped_at
+            if not (jumps and alone):  # another page says nothing about what always moves, but one jump after the other does
+                cv2.accumulateWeighted(changed.astype(np.float32), self.restless, 0.06)
+                self.usual_share = 0.9 * self.usual_share + 0.1 * float(changed.mean())
             if sudden > max(SUDDEN_DOTS, 3 * self.usual_changes):
                 self.appeared_at = frame.taken_at
                 self.appearances = [t for t in self.appearances if frame.taken_at - t < 3] + [frame.taken_at]
@@ -944,6 +950,7 @@ class TranslateWorker(threading.Thread):
         """Decide from the letters whether each text is still there. Hide the translation if it is covered, moved or
         gone. If other text may have taken its place, keep it until that has been read and translated."""
         now = frame.taken_at
+        self._hide_the_old_page(frame, before)
         states = {b.uid: watch.SAME if b.outgoing else b.watched.compare(frame.pixels) for b in self.blocks}
         changed = [b for b in self.blocks if states[b.uid] == watch.GONE]
         covered = {b.uid for b in self.blocks if self._is_covered(b, states[b.uid], now)}
@@ -960,11 +967,6 @@ class TranslateWorker(threading.Thread):
             self._remember_page()
             self.page += 1
             self.turned_at = now
-            if (self.ahead or self.translating) and self.effective_engine() == Offline.NAME:  # the next page needs the graphics card
-                still_here = {b.original for b in self.blocks if states[b.uid] != watch.GONE}
-                offline_translator.drop(still_here, time.perf_counter())
-                if not still_here.intersection(self.ahead):
-                    self.ahead = []
         if changed:
             say("changed", len(changed), "of", len(self.blocks), "turned" if turned else "", collections.Counter(states.values()))
         moving = turned or bool(changed) and self._has_moved(changed, frame) or self._has_scrolled(changed + outgoing, frame, before, now)
@@ -973,6 +975,15 @@ class TranslateWorker(threading.Thread):
                 self._hide(b, now)
             self.blocks = [b for b in self.blocks if states[b.uid] != watch.GONE]
             self._show()
+            if (self.ahead or self.translating) and self.effective_engine() == Offline.NAME:  # the next page needs the graphics card
+                still_here = {b.original for b in self.blocks}
+                if self.helpers:  # the translator may be busy starting something, and looking at the screen can't wait for that
+                    self.helpers.submit(offline_translator.drop, still_here, time.perf_counter())
+                else:
+                    offline_translator.drop(still_here, time.perf_counter())
+                if not still_here.intersection(self.ahead):
+                    self.ahead = []
+            self._new_light(frame)
         recalled = self._recall(frame, now, {b.uid for b in self.blocks if b.outgoing or b.doubt_since or states[b.uid] == watch.GONE})
         waited_for = {uid for b in self.blocks if not b.failed for uid in b.replaces}
         staying = []
@@ -1022,6 +1033,31 @@ class TranslateWorker(threading.Thread):
         self._show()
         if self.hidden:
             self._bring_back(frame, calm, now, before or frame)
+
+    def _hide_the_old_page(self, frame, before):
+        """To compare a page of long texts exactly takes a while. What is clearly gone goes first."""
+        if before is None or len(self.on_screen) < TOGETHER or self.left_at or self._in_box():
+            return
+        gone = {b.uid for b in self.on_screen if self._is_clearly_gone(b, frame)}
+        if len(gone) >= TOGETHER:
+            self.on_screen = [b for b in self.on_screen if b.uid not in gone]
+            self.signals.result.emit(self.area, self.on_screen)
+            self.dirty = True  # after the exact comparison, what is still there after all is shown again
+            say("the old page is gone", len(gone))
+
+    @staticmethod
+    def _is_clearly_gone(b, frame):
+        return b.watched is not None and not b.doubt_since and not b.outgoing and len(b.busy_since) < 3 and not b.floats and \
+            b.watched.is_clearly_gone(frame.pixels)
+
+    def _new_light(self, frame):
+        """On the next page of a menu, another button is highlighted. Its label stays, but not in the old shade."""
+        for i, b in enumerate(self.blocks):
+            new = b.look and not b.outgoing and looks.in_this_light(frame.pixels, b.look)
+            if new and new is not b.look:
+                self.blocks[i] = replace(b, look=new)
+                self.dirty |= b.shown
+        self._show()
 
     @staticmethod
     def _key_of(b):
@@ -1126,6 +1162,8 @@ class TranslateWorker(threading.Thread):
             b.guessed = not exactly
             b.watched = b.watched.unpacked()  # its own copy
             b.watched.move(frame.pixels, 0, 0)
+            if b.look:
+                b.look = looks.in_this_light(frame.pixels, b.look)
             (found if exactly else alike).append(b)
         else:
             self.recall_from = 0
@@ -1291,6 +1329,13 @@ class TranslateWorker(threading.Thread):
             beside &= self.restless < 0.15  # a film or a game that moves all the time says nothing about the page
         return beside.mean() > 0.2 and float(frame.changes(before)[beside].mean()) > max(NEW_PAGE_CHANGE, 3 * self.usual_share)
 
+    def _is_another_page(self, found, now):
+        """A single text is gone, and several others were read, most of them where there was none. In front of a game that moves, the
+        pixels alone don't tell this from the next line of a dialogue. The old translation has nothing to do with this page."""
+        return not self.subtitles and 0 < len(self.blocks) < TOGETHER and \
+            all(0 < (b.outgoing or b.doubt_since) <= now for b in self.blocks) and \
+            sum(not any(_covered_by(f.lines, b.lines) > 0.1 for b in self.blocks) for f in found) >= TOGETHER
+
     def _may_be_text(self, b, frame, now):
         """If this says no, the text is certainly gone. Otherwise the OCR has to find out what is there now."""
         # Whether a video plays behind a new text isn't known from the text itself yet, but the whole screen tells
@@ -1373,6 +1418,12 @@ class TranslateWorker(threading.Thread):
             # go on for hours, and a cover that was read through a window that fades out must not stay that long
             return b
         other = bool(b.doubt_since or b.outgoing)  # its text is gone, but its translation stays until the new one is ready
+        # Such as a bar with a hint while the game behind it goes dark, or a label that stays while another button is highlighted
+        if b.look and not other and (busy and b.look.patch is None or now - self.turned_at < 0.5):
+            new = looks.in_this_light(frame.pixels, b.look)
+            if new is not b.look:
+                self.dirty |= b.shown
+                b = replace(b, look=new)
         if busy and b.look and b.look.patch is not None and (b.outdated or other) and \
                 (other or not b.watched.recolored or now - b.look_read_at < 0.5):  # letters in another color: read everything now and then
             if now - b.looked_at < COVER_EVERY * (3 if self._is_filling() else 1) or time.perf_counter() > self.covers_until:
@@ -1995,11 +2046,16 @@ class TranslateWorker(threading.Thread):
         with self.capture_lock:
             area, last = self.area, self.frame
             frame = self._capture_window(area) if self._capture and area else None
-        if frame is None or last is None or frame.shot is last.shot:
+        if frame is None or last is None:
             return
-        gone = {b.uid for b in shown if b.watched is not None and not b.doubt_since and len(b.busy_since) < 3 and
-                b.watched.differs(frame.pixels)}
-        if len(gone) >= TOGETHER and shown is self.on_screen and area is self.area:
+        if frame.shot is last.shot:  # the watching thread has this picture too, but is stuck with it
+            if not self.began_at or time.perf_counter() - self.began_at < STUCK or self.looked_out is frame.shot:
+                return
+            self.looked_out = frame.shot
+        gone = {b.uid for b in shown if self._is_clearly_gone(b, frame)}
+        shown = self.on_screen  # the watching thread may have been here meanwhile. What it took off already doesn't count
+        decided = self.frame is not None and self.frame.taken_at > frame.taken_at and not self.began_at
+        if sum(b.uid in gone for b in shown) >= TOGETHER and area == self.area and not decided:
             self.left_at = frame.taken_at
             say("the lookout saw another page", len(gone), "of", len(shown), "gone")
             self.signals.result.emit(area, [b for b in shown if b.uid not in gone])
@@ -2022,6 +2078,14 @@ class TranslateWorker(threading.Thread):
             nothing = b.read_at < now and not _covered_by(b.lines, [r for lines in (*(f.lines for f in found), *frame.unclear) for r in lines])
             b.unread = b.unread + 1 if nothing else 0
         in_doubt = [b for b in self.blocks if b.doubt_since and not b.outgoing and b.doubt_since <= now]
+        if whole and self._is_another_page(found, now):  # such as a menu that opens while the hint of a game changes
+            say("another page was read")
+            self._remember_page()
+            for b in self.blocks:
+                self._hide(b, now)
+            self.blocks, in_doubt = [], []
+            self.page, self.turned_at = self.page + 1, now
+            self._show()
         seen, styled_like = set(), {}
         if frame.unclear and whole:  # what is shown stays until the next reading, which follows at once
             unclear = {b.uid for b in self.blocks if not b.outgoing and _covered_by(b.lines, [r for lines in frame.unclear for r in lines]) > 0.5}

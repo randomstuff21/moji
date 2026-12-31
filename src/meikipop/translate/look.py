@@ -24,6 +24,8 @@ ALIKE_COLOR = 60        # texts whose colors differ less than this were meant to
 ALIKE_OVER_PICTURES = 85  # the same over a moving picture or a light, where a color can't be read exactly
 SAME_COLOR = 28         # smaller differences than this are not worth redrawing for
 SAME_BACKGROUND = 7     # the same, for the average difference of a blurred background
+EDGE_SEEN = 5           # a step of this much along a whole side of a cover can be seen
+UNKNOWN_STROKE = 14     # what differs this much from the guess behind a text may be a stroke of a letter
 SAME_MOVING = 1         # the same while it moves: small steps look smoother
 
 
@@ -33,6 +35,8 @@ class Look:
     size: float                 # height of a character
     color: tuple                # RGB of the letters
     background: tuple           # RGB behind the letters (the average if it's busy)
+    glow: bool = False         # the outline isn't in the original. It only makes the text readable, so it is drawn softly
+    measured: tuple = ()       # the color of the original letters, whatever is shown
     align: str = ""             # left, center or right, once set_alignment() has decided
     room: tuple = (0, 0, 0, 0)  # the area the translation may use: left, top, right, bottom
     vertical: bool = False
@@ -94,6 +98,21 @@ def text_lines(paragraph, width, height):
                 groups[-1].append(r)
                 continue
         groups.append([r])
+    if not vertical:
+        # A piece at the same height as another line is no new line, such as when a dot of "..." is a few pixels too far back.
+        # Nor is a dot that lies a pixel below its line
+        lines = groups[:1]
+        for g in groups[1:]:
+            x0, c, x1, d = union(g)
+            for i in reversed(range(len(lines))):
+                _, a, _, b = union(lines[i])
+                speck = max(x1 - x0, d - c) < 0.35 * (b - a) and min(b, d) - max(a, c) > -0.15 * (b - a)
+                if speck or min(b, d) - max(a, c) > 0.6 * min(b - a, d - c):
+                    lines[i] = sorted(lines[i] + g)
+                    break
+            else:
+                lines.append(g)
+        groups = lines
     if not groups:
         whole = pixels(paragraph.box)
         return [tuple(round(v) for v in whole)], float(min(whole[2] - whole[0], whole[3] - whole[1])), vertical
@@ -183,13 +202,31 @@ def _letter_colors(crop, inside, around, background, plain):
     own = np.zeros(256, np.uint8)
     own[letters] = 1
     mask = cv2.LUT(labels, own).astype(bool) & inside
+    # Orange letters in front of an orange road: the color alone says nothing, but in the text's box it has a dark edge all around it
+    framed = None
+    if not plain and np.count_nonzero(inside) < 60000:
+        pairs = {(i, k): _enclosed(labels, i, k, inside) for k in letters for i in range(count)
+                 if i not in letters and share_inside[i] > 0.1 and contrast(centers[i], centers[k]) > 4}
+        framed = max(pairs, key=pairs.get, default=None)
+        framed = framed if framed and pairs[framed] > 0.6 and _are_letters(labels == framed[0], inside) and \
+            1.2 * _thickness(labels == framed[1], inside) < _thickness(labels == framed[0], inside) else None
+        if framed:
+            letters = likely = list(framed)
+            own[:] = 0
+            own[letters] = 1
+            mask = cv2.LUT(labels, own).astype(bool) & inside
     # An outline lies around the letter, so the letter's own color is the one deepest inside
     depth = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3)
     biggest = max(extra[i] for i in likely)
     main = [i for i in likely if extra[i] >= 0.3 * biggest]
+    if not plain and len(main) > 1:  # such as the sand below a word: it reaches into the box, but it goes on outside
+        ending = [i for i in main if not _goes_on_outside(labels == i, inside)]
+        main = ending or main
     # Soft edges look a lot like the background, so colors far from it count more
     depths = {i: cv2.mean(depth, (mask & (labels == i)).astype(np.uint8))[0] *
               min(np.abs(centers[i] - background).max(), 100) for i in main}
+    if framed:
+        main, depths = list(framed), dict.fromkeys(framed, 0) | {framed[0]: 1}
     fill = max(main, key=depths.get)
     if not plain and len(main) > 2:  # something behind the letters may have a color of its own, but no outline all around it
         pairs = {(i, k): _enclosed(labels, i, k, inside) + _enclosed(labels, k, i, inside)
@@ -197,7 +234,7 @@ def _letter_colors(crop, inside, around, background, plain):
         pair = max(pairs, key=pairs.get, default=(fill,))
         if fill not in pair and pairs[pair] > 0.95 and max((v for p, v in pairs.items() if fill in p), default=0) < 0.6 * pairs[pair]:
             fill = max(pair, key=depths.get)
-    for i in main:  # thin letters: what seemed to be their color may only be the soft edge between the real one and the background
+    for i in main if not framed else ():  # thin letters: what seemed to be their color may only be the soft edge between the real one and the background
         line, strong = centers[i] - background, np.abs(centers[i] - background).max()
         if strong > 1.25 * np.abs(centers[fill] - background).max():
             t = np.clip((centers[fill] - background) @ line / max(line @ line, 1), 0, 1)
@@ -222,10 +259,46 @@ def _letter_colors(crop, inside, around, background, plain):
         own_color = np.abs(centers[i] - (background + t * line)).max() > 45
         if i != fill and own_color and contrast(centers[i], color) > 2.5:
             outline = _color(crop[mask & (labels == i)])
+    if outline is not None:
+        near = cv2.dilate(chosen.astype(np.uint8), _square(2)) & (cv2.dilate(chosen.astype(np.uint8), _square(1)) == 0)
+        beside, beyond = (float((_difference(crop[where], outline) <= 60).mean()) if where.any() else 0.0 for where in (near > 0, around))
+        if beside < 0.5 or beyond > 0.6:
+            outline = None  # it isn't all around the letters, or it is what is behind them
     if not plain:  # thin letters are partly mixed with what is around them, which would make white look gray
         away = _difference(crop[chosen], background if outline is None else outline)
         color = _color(crop[chosen][away >= np.percentile(away, 85)])
+        # A lighter shape in the picture behind the text. A glow is as pale, but it lies around every stroke
+        around_strokes = cv2.dilate(chosen.astype(np.uint8), _square(3)) & (cv2.dilate(chosen.astype(np.uint8), _square(1)) == 0)
+        for i in letters:
+            if i != fill and np.abs(centers[i] - background).max() <= 45 < np.abs(centers[i] - color).max():
+                pale = labels == i
+                if around_strokes.any() and float(pale[around_strokes > 0].mean()) < 0.5:
+                    mask = mask & ~pale
     return color, outline, mask
+
+
+def _thickness(where, inside) -> float:
+    own = (where & inside).astype(np.uint8)
+    return cv2.mean(cv2.distanceTransform(own, cv2.DIST_L2, 3), own)[0]
+
+
+def _are_letters(where, inside) -> bool:
+    """Whether these pixels are pieces that aren't much wider than one line of text is tall. What is behind the text is larger."""
+    rows = np.flatnonzero(inside.any(axis=1))
+    if rows[-1] - rows[0] >= len(rows):
+        return False  # several lines
+    _, _, stats, _ = cv2.connectedComponentsWithStats((where & inside).astype(np.uint8), connectivity=4)
+    small = stats[1:, 2] <= 1.4 * len(rows)
+    return stats[1:, 4][small].sum() > 0.9 * stats[1:, 4].sum() and not _goes_on_outside(where, inside)
+
+
+def _goes_on_outside(where, inside) -> bool:
+    """Whether most of these pixels inside of the text's box belong to areas that are at least as large outside of it."""
+    count, areas = cv2.connectedComponents(where.astype(np.uint8), connectivity=4)
+    within = np.bincount(areas[inside], minlength=count)
+    outside = np.bincount(areas[~inside], minlength=count)
+    within[0] = 0
+    return within[outside >= np.maximum(within, 1)].sum() > 0.5 * max(within.sum(), 1)
 
 
 def _enclosed(labels, color, outline, inside) -> float:
@@ -535,12 +608,64 @@ def _border(crop, letters, inside, size):
     return cv2.dilate(lines.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & ~letters if lines.any() else lines
 
 
-def _soft_cover(crop, letters, cover, size, inside=None, button=None):
+def _keep_the_picture(crop, behind, letters, cover, size, colors=()):
+    """A cover only has to be a guess where the letters are, made from the pixels right beside them. Between and beside the letters it
+    shows the picture as it is, or every label over a picture would lie in a blurred spot. Something small that differs from the guess may be a stroke that wasn't recognized, so
+    it is treated like one. What goes on outside, such as the edge of a shape, is a part of the picture."""
+    if not letters.any():
+        return behind
+    grow = max(1, round(size * 0.08))
+    strokes = cv2.dilate(letters.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
+    reach = cv2.dilate(cover.astype(np.uint8), _square(max(2, round(size * 0.18))))
+    rows, columns = np.flatnonzero(reach.any(axis=1)), np.flatnonzero(reach.any(axis=0))
+    part = slice(max(0, rows[0] - 3), rows[-1] + 4), slice(max(0, columns[0] - 3), columns[-1] + 4)
+
+    def small_ones(mask):
+        """Without what goes on outside of the cover, or is larger than a letter."""
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+        height, width = mask.shape
+        within = np.bincount(labels[reach > 0], minlength=count)
+        small = (stats[:, 0] > 0) & (stats[:, 1] > 0) & (stats[:, 0] + stats[:, 2] < width) & (stats[:, 1] + stats[:, 3] < height) & \
+            (within >= 0.3 * stats[:, 4]) & (np.maximum(stats[:, 2], stats[:, 3]) <= 2 * size)
+        small[0] = False
+        return small[labels].astype(np.uint8)
+    for color in colors:  # strokes in the color of the letters that the mask doesn't have, such as of a character that the OCR missed
+        if color is not None:
+            strokes |= cv2.dilate(small_ones((_difference(crop, color) <= 60) & (_difference(behind, color) > 60)), _square(grow + 1))
+    # What has the color that the picture has right above or below isn't a stroke, such as the part of a dark shape between two strokes
+    picture = np.zeros(letters.shape, bool)
+    top, bottom, aside = max(0, rows[0] - 2), min(len(crop) - 1, rows[-1] + 2), round(size / 2)
+    for row in (top, bottom):
+        for shift in (-aside, 0, aside):
+            line = crop[row, np.clip(np.arange(crop.shape[1]) + shift, 0, crop.shape[1] - 1)]
+            picture |= cv2.absdiff(crop, np.broadcast_to(line, crop.shape).copy()).max(axis=2) <= UNKNOWN_STROKE
+    for color in colors:
+        if color is not None:
+            picture &= _difference(crop, color) > 60
+    picture = cv2.morphologyEx(picture.astype(np.uint8), cv2.MORPH_OPEN, np.ones((4, 4), np.uint8)) > 0  # the soft edge of a stroke is thinner
+    for again in (True, False):  # the first guess shows which strokes were missed
+        guess = crop.copy()
+        guess[part] = cv2.inpaint(np.ascontiguousarray(crop[part]), strokes[part], 2, cv2.INPAINT_TELEA)
+        if again:
+            other = ((cv2.absdiff(crop, behind).max(axis=2) > UNKNOWN_STROKE) & (strokes == 0) & ~picture).astype(np.uint8)
+            unknown = small_ones(other)
+            if not unknown.any():
+                break
+            strokes |= cv2.dilate(unknown, _square(1))
+    return guess
+
+
+def _soft_cover(crop, letters, cover, size, inside=None, button=None, colors=()):
     if button:
-        behind, border = button[2:]
+        behind, border = button[2].copy(), button[3]
+        # What is about the same isn't a letter. As it is, it doesn't show where the cover ends
+        same = (cv2.absdiff(crop, behind).max(axis=2) <= UNKNOWN_STROKE) & ~border & \
+            (cv2.dilate((letters | button[1]).astype(np.uint8), _square(max(2, round(size * 0.1)))) == 0)
+        behind[same] = crop[same]
     else:
         border = _border(crop, letters, inside, size) if inside is not None else np.zeros(letters.shape, bool)
         behind = _behind(crop, letters | border, size)
+        behind = _keep_the_picture(crop, behind, letters, cover, size, colors)
     soft = max(2, round(size * 0.18))
     wide = cv2.dilate(cover.astype(np.uint8), np.ones((2 * soft + 1, 2 * soft + 1), np.uint8)).astype(np.float32)
     edge = cv2.GaussianBlur(wide, (0, 0), soft / 2)
@@ -603,9 +728,12 @@ def follow_background(image, look, letters, at) -> Optional[Look]:
         return None
     mask[max(0, dy):max(0, dy) + part.shape[0], max(0, dx):max(0, dx) + part.shape[1]] = part
     alpha = look.patch[..., 3]
+    beside = (alpha > 250) & (cv2.dilate(mask.astype(np.uint8), _square(max(2, round(look.size * 0.15)))) == 0)
+    if beside.any() and float(cv2.absdiff(crop, look.patch[..., :3].copy()).max(axis=2)[beside].mean()) <= SAME_MOVING:
+        return look  # what can be seen between the letters is still the same
     if np.count_nonzero(mask) < 0.95 * np.count_nonzero(letters) or np.count_nonzero(mask & (alpha < 200)) > 0.05 * np.count_nonzero(mask):
         return None
-    return _with_behind(look, _behind(crop, mask, look.size))
+    return _with_behind(look, _keep_the_picture(crop, _behind(crop, mask, look.size), mask, alpha > 250, look.size, (look.measured or None,)))
 
 
 def _with_behind(look, behind):
@@ -759,6 +887,117 @@ def step_aside():
     """The worker replaces this: other threads wait here for a moment while it looks at the screen."""
 
 
+def _shows_as_a_box(image, cover, color) -> bool:
+    """Whether the edge of an even cover could be seen, because the button around it gets a little lighter or darker."""
+    a, b, c, d = (int(v) for v in cover)
+    if c - a < 4 or d - b < 4:
+        return False
+    sides = [image[max(0, b - 2):b, a:c], image[d:d + 2, a:c], image[b:d, max(0, a - 2):a], image[b:d, c:c + 2]]
+    steps = [_difference(side, color).ravel() for side in sides if side.size]
+    if not steps:
+        return False
+    steps = np.concatenate(steps)
+    return float(((steps >= EDGE_SEEN) & (steps <= 40)).mean()) >= 0.12  # a larger one is where the bar itself ends
+
+
+def _button_without_letters(crop, line, pad, color, letters):
+    """What a button or bar looks like without its text, if its color only changes slowly, as in a gradient. In the form of
+    _on_a_button, or None: then it is a picture. A smooth surface is laid through the pixels between the letters."""
+    height, width = letters.shape
+    a, b, c, d = max(0, line[0] - pad), max(0, line[1] - pad), min(width, line[2] + pad), min(height, line[3] + pad)
+    if c - a < 8 or d - b < 8:
+        return None
+    part = crop[b:d, a:c].astype(np.float32)
+    free = (cv2.dilate(letters[b:d, a:c].astype(np.uint8), _square(1)) == 0) 
+    unlike = _difference(crop[b:d, a:c], color)
+    free &= (unlike > 90) | (unlike > 40) & (cv2.dilate(letters[b:d, a:c].astype(np.uint8), _square(3)) == 0)  # or it is a soft edge
+    away_from_letters = cv2.dilate(letters[b:d, a:c].astype(np.uint8), _square(3)) == 0
+    if free.mean() < 0.12 or (~free & away_from_letters)[max(0, line[1] - b):max(0, line[3] - b)].mean() > 0.04:
+        return None  # something else is as dark as the letters
+    y, x = np.mgrid[-1:1:complex(0, d - b), -1:1:complex(0, c - a)].astype(np.float32)
+    shape = np.stack([x ** i * y ** j for i in range(3) for j in range(5)], axis=-1)  # small buttons change quickly from top to bottom
+    use, guess = free.copy(), None
+    use[:max(0, line[1] - b)] = use[max(0, line[3] - b):] = False  # above and below may be the edge
+    for _ in range(3):  # each time without what doesn't belong to it, such as the dark edge of the button
+        rows, columns = np.nonzero(use)
+        if len(rows) < 60:
+            return None
+        some = slice(None, None, max(1, len(rows) // 3000))
+        known = shape[rows[some], columns[some]]
+        found = np.linalg.solve(known.T @ known + 1e-3 * np.eye(shape.shape[-1], dtype=np.float32), known.T @ part[rows[some], columns[some]])
+        guess = np.clip(shape @ found, 0, 255).astype(np.float32)
+        away = np.abs(part - guess).max(axis=2)
+        use = free & (away <= max(12.0, float(np.median(away[free])) * 3))
+    even = np.array([f.any() and float(np.median(r[f])) <= 12 for f, r in zip(free, away)])
+    own = slice(max(0, line[1] - b) + 1, max(0, line[3] - b) - 1)  # the rows of the text itself
+    inner = free.copy()
+    inner[~even] = False
+    inner &= cv2.dilate((~free).astype(np.uint8), _square(1)) == 0  # without the soft edges of the letters
+    if not even[own].size or even[own].mean() < 0.85 or not inner.any() or float(np.percentile(away[inner], 92)) > 14:
+        return None
+    # On a button, the few pixels that differ are spread out. If they are all in one place, the edge of a shape in a picture is there
+    beside, wide = np.s_[own, max(0, line[0] - a):line[2] - a], max(5, (line[3] - line[1]) // 3)
+    between = inner | away_from_letters
+    between[~even] = False
+    seen, other = ((mask[beside].sum(axis=0).astype(np.float32)) for mask in (between, between & (away > 20)))
+    seen, other = (np.convolve(v, np.ones(wide, np.float32), "same") for v in (seen, other))
+    if (other > np.maximum(0.25 * seen, 4)).any():
+        return None
+    first, last = np.flatnonzero(even)[[0, -1]]
+    if first > own.start or last < own.stop - 1:
+        return None  # the letters would stick out
+    marks = _difference(crop[b:d, a:c], color) <= 60
+    for rows in (marks[max(0, first - 2):first], marks[last + 1:last + 3]):
+        if any(0.01 < row.mean() < 0.6 for row in rows):
+            return None  # they do. The edge of a button goes all the way across
+    behind, mine = crop.copy(), letters.copy()
+    covered = cv2.dilate((~free).astype(np.uint8), _square(1))  # the button itself stays as it is around the letters
+    share = np.where(covered > 0, 1.0, cv2.GaussianBlur(covered.astype(np.float32), (0, 0), 1.0))[..., None]
+    share[:first] = share[last + 1:] = 0
+    behind[b:d, a:c] = np.clip(guess * share + part * (1 - share), 0, 255).astype(np.uint8)
+    mine[:b + first] = mine[b + last + 1:] = False  # the dark edge of the button isn't a letter
+    return color, mine, behind, np.zeros(letters.shape, bool)
+
+
+def _not_the_button(crop, line, color, outline):
+    """Dark letters fill a small button, so its own color between them can look like the letters. What goes on beside the text is
+    the button. Returns the real color of the letters, or None if there is no mistake."""
+    a, b, c, d = line
+    third = (d - b) // 3
+    sides = [crop[b + third:d - third, max(0, a - 6):max(0, a - 1)], crop[b + third:d - third, c + 1:c + 6]]
+    if any(side.size < 9 for side in sides):
+        return None
+    if any(color_distance(_color(side.reshape(-1, 3)), color) > 45 for side in sides):
+        return None
+    if outline is not None:
+        return outline if color_distance(color, outline) > 100 else None
+    part = crop[b:d, a:c]
+    others = part[_difference(part, color) > 100]
+    return _color(others) if len(others) > 0.08 * part.shape[0] * part.shape[1] else None
+
+
+def _full_stops(crop, lines, color, background, size):
+    """The OCR often leaves out the full stop or the dots at the end of a line. Over a picture they would stay beside the cover.
+    Returns a mask of them and their rects. `lines` lie in the crop."""
+    found, rects = np.zeros(crop.shape[:2], np.uint8), []
+    apart = color_distance(color, background)
+    if apart < 45:
+        return found.astype(bool), rects
+    marks = (_difference(crop, color) <= max(60, 0.6 * apart)).astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(marks, connectivity=8)
+    for n, (a, b, c, d) in enumerate(lines):
+        end = c
+        for i in sorted(range(1, len(stats)), key=lambda i: stats[i, 0]):
+            x, y, w, h, area = stats[i]
+            if end - 2 <= x <= end + 0.9 * size and max(w, h) <= 0.4 * size and area >= 3 and x + w < crop.shape[1] and \
+                    y > b + 0.3 * (d - b) and y + h <= d + 0.25 * size and x + w - c < 2 * size and \
+                    not any(q <= x + w and p >= x and r < y + h and s > y for j, (p, r, q, s) in enumerate(lines) if j != n):
+                found |= (labels == i).astype(np.uint8)
+                rects.append((int(x), int(y), int(x + w), int(y + h)))
+                end = x + w
+    return cv2.dilate(found, _square(1)).astype(bool), rects
+
+
 def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) -> Optional[Look]:
     """`image` is an RGB array. Returns None if the text isn't inside it."""
     height, width = image.shape[:2]
@@ -788,9 +1027,26 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         PLAIN_SHARE if old is None else PLAIN_SHARE + (0.12 if old.patch is not None else -0.12))  # don't flip-flop
 
     between, bar = _color(crop[inside]), False
-    if color_distance(between, background) > PLAIN_TOLERANCE and float((_difference(crop[inside], between) <= PLAIN_TOLERANCE).mean()) >= 0.35 and \
+    # The bar may be most of what is around the text, or the picture above and below it is
+    in_a_bar = color_distance(between, background) > PLAIN_TOLERANCE or not vertical and len(lines) == 1 and \
+        _ends_close_by(image, lines[0], between, size)
+    if in_a_bar and float((_difference(crop[inside], between) <= PLAIN_TOLERANCE).mean()) >= 0.35 and \
             _is_on_a_bar(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], between, size):
         background, plain, bar = between, True, True
+        a, b, c, d = lines[0]
+        inset = round(0.25 * (d - b))
+        over, under = _rows_of_the_bar(image, (a, b + inset, c, d - inset), background, size, shaded=True)
+        if (b < over or d > under) and under - over > 0.6 * (d - b):
+            # The box of the OCR reaches over the edge of the bar, and that edge is no part of the letters
+            b, d, tall = max(b, over), min(d, under), d - b
+            look = read_look(image, [(a, b, c, d)], size * (d - b) / tall, vertical, old)
+            if look is not None:
+                look.found = found
+            return look
+        # Above and below is the dark edge of the bar, which has the color of the letters. Only what is beside them counts
+        beside_it = np.zeros(around.shape, bool)
+        beside_it[b - top:d - top, max(0, a - left - reach):c - left + reach] = True
+        around = beside_it & ~inside
     elif plain and _has_two_tones(crop[inside], ring, background):
         plain = False  # an even color would show as a box there, or leave the letters on the other color uncovered
     elif not plain:
@@ -805,6 +1061,12 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         box = union(lines)
     step_aside()
     color, outline, letters = _letter_colors(crop, inside, around, np.asarray(background, float), plain)
+    if color is not None and not vertical and len(lines) == 1:
+        local = tuple(int(v) - (left, top)[i % 2] for i, v in enumerate(lines[0]))
+        real = _not_the_button(crop, local, color, outline)
+        if real is not None:
+            letters = (_difference(crop, real) <= 0.55 * color_distance(real, color)) & inside
+            color, outline, plain = real, None, False
     button = None if plain or vertical or len(lines) > 1 or box[2] - box[0] > 14 * size else _on_a_button(crop, cover, inside, letters, size, color)
     if button:
         color, letters, outline = button[0], button[1], None
@@ -827,6 +1089,12 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
                 strokes[f:h, e:g] = strokes[:, :max(0, a)] = strokes[:, c:] = False
                 strokes[:max(0, b)] = strokes[d:] = False
                 letters |= strokes if len(lines) == 1 else False
+    stops = []
+    if color is not None and not plain and not vertical and button is None:
+        missed, stops = _full_stops(crop, [(a - left, b - top, c - left, d - top) for a, b, c, d in lines], color, background, size)
+        letters |= missed
+        for a, b, c, d in stops:
+            cover[max(0, b - pad):d + pad, max(0, a - pad):c + pad] = True
     if color is None:
         color = black_or_white(background)
     elif not plain and outline is not None and not vertical:
@@ -849,20 +1117,32 @@ def read_look(image, lines, size, vertical=False, old: Optional[Look] = None) ->
         tall = ink[3] - ink[1]
         size = max(min(size, tall / 0.88), min(1.35 * size, tall / 0.95))
     look = Look(lines, size, color, background, vertical=vertical, outline=outline, found=found, ink=ink, slant=slant, bold=bold,
-                room=room, letters=letters, letters_at=(left, top))
+                room=room, letters=letters, letters_at=(left, top), measured=tuple(color))
     if plain:
         look.covers = [_trimmed(image, (a - pad, b - pad, c + pad, d + pad), background, size, not bar) for a, b, c, d in lines]
+        if bar:  # its dark edge isn't a letter
+            a, b, c, d = look.covers[0]
+            b, d = _rows_of_the_bar(image, (a, b, c, d), background, size)
+            look.covers = [(a, b, c, d)]
+            letters[:max(0, b - top)] = letters[max(0, d - top):] = False
         open_ = letters.copy()
         for a, b, c, d in look.covers:
             open_[max(0, b - top):max(0, d - top), max(0, a - left):max(0, c - left)] = False
         # The even color ends within the text, so some letters would stay. Then what is behind each of them has to be guessed
         plain = np.count_nonzero(open_) <= 0.01 * np.count_nonzero(letters) and not any(_has_another_color(
             image[b:d, a:c], background, color, size) for a, b, c, d in look.covers if c > a and d > b) and \
-            all(cover[0] <= line[0] + 2 and cover[2] >= line[2] - 2 for cover, line in zip(look.covers, lines))
+            all(cover[0] <= line[0] + 2 and cover[2] >= line[2] - 2 for cover, line in zip(look.covers, lines)) and \
+            (vertical or old is not None or not any(_shows_as_a_box(image, r, background) for r in look.covers))
         look.covers = look.covers if plain else []
     if not plain:
         step_aside()
-        soft = _soft_cover(crop, letters, cover, size, None if vertical else inside, button)
+        if not vertical and len(lines) == 1:
+            a, b, c, d = lines[0]
+            button = _button_without_letters(crop, (a - left, b - top, max([c - left] + [r[2] for r in stops]), d - top), pad, color, letters) or button
+            if button and not known:
+                p, q, r, s = _within_the_button(look.room, image, box, size)  # not as far as an icon beside the text
+                look.room = max(p, min(look.room[0], box[0] - round(size))), q, min(r, max(look.room[2], box[2] + round(size))), s
+        soft = _soft_cover(crop, letters, cover, size, None if vertical else inside, button, (color, outline))
         look.patch, look.patch_at = np.ascontiguousarray(soft), (left, top)
         look.background = tuple(int(v) for v in soft[cover][:, :3].mean(axis=0))
     return readable(look)
@@ -881,6 +1161,39 @@ def _is_on_a_bar(crop, lines, color, size) -> bool:
     return min(share) >= 0.55 and max(share) >= 0.8  # the OCR may have missed a small character at one end
 
 
+def _rows_of_the_bar(image, cover, color, size, shaded=False):
+    """The cover goes exactly to the edges of the bar: a row that is left out shows, and so does one too many.
+    With `shaded`, the bar may get lighter or darker toward its edge, and only a sudden step ends it."""
+    a, b, c, d = cover
+    wide = max(4, round(1.1 * size))
+    columns = np.r_[max(0, a - wide):a, c:min(image.shape[1], c + wide)]
+
+    def goes_on(row, before):
+        if not 0 <= row < len(image):
+            return False
+        return float((_difference(image[row, columns][None], color) <= 2 * PLAIN_TOLERANCE).mean()) > 0.6 or \
+            shaded and float(np.median(cv2.absdiff(image[row, columns], image[before, columns]).max(axis=1))) <= PLAIN_TOLERANCE
+    if not len(columns):
+        return b, d
+    far = round(0.5 * size)
+    while far and goes_on(b - 1, b):
+        b, far = b - 1, far - 1
+    far = round(0.5 * size)
+    while far and goes_on(d, d - 1):
+        d, far = d + 1, far - 1
+    return b, d
+
+
+def _ends_close_by(image, line, color, size) -> bool:
+    a, b, c, d = line
+    inset = round(0.25 * (d - b))
+    top, bottom = _rows_of_the_bar(image, (a, b + inset, c, d - inset), color, size)
+    if top <= b - 0.25 * size or bottom >= d + 0.25 * size or top < 2 or bottom + 2 > len(image):
+        return False
+    # The edge of a bar is sharp. The shadow of a window that lies near the text isn't
+    return all(float(np.median(_difference(rows, color))) > 30 for rows in (image[top - 2:top, a:c], image[bottom:bottom + 2, a:c]))
+
+
 def _has_two_tones(inside, ring, background) -> bool:
     """Whether the edge between two even colors runs through the text, as on a checkered picture."""
     other = ring[_difference(ring, background) > PLAIN_TOLERANCE]
@@ -893,6 +1206,8 @@ def _has_two_tones(inside, ring, background) -> bool:
 
 def readable(look):
     """Make sure the text can be read. An outline only helps on a busy background, and is always the same kind."""
+    if look.patch is None and look.glow:
+        return look  # see _like_the_row
     if look.patch is None:
         look.outline = None
         if contrast(look.color, look.background) < MIN_CONTRAST:
@@ -900,6 +1215,7 @@ def readable(look):
     else:
         if look.outline is None and contrast(look.color, look.background) < MIN_CONTRAST / 1.5:
             look.color = black_or_white(look.background)
+        look.glow = look.glow or look.outline is None
         look.outline = black_or_white(look.color) if look.outline is not None or not _is_clear(look) else None
     return look
 
@@ -979,7 +1295,41 @@ def match_styles(new, existing=()):
         bold = sum(new[i].bold for i in group) * 2 >= len(group)
         for i in group:
             result[i] = replace(with_style(new[i], size, color), slant=slant, bold=bold)
-    return _same_colors(new, result)
+    return _same_colors(new, _like_the_row(result, existing))
+
+
+def _like_the_row(looks, existing=()):
+    """The labels in one row of a menu have one color. If some of them lie on a darker part of the picture, the color of all of them
+    is kept there too, with a soft light around the letters. One white label between black ones looks broken, and so does a single
+    one that leans or is bold. `existing`: what is on the screen already, which the new ones follow."""
+    result = list(looks)
+
+    def beside(look, others):
+        return [o for o in others if o is not look and not o.vertical and len(o.lines) == 1 and 0.75 < o.size / look.size < 1.33 and
+                abs(o.box[1] + o.box[3] - look.box[1] - look.box[3]) / 2 <= 0.4 * look.size]
+
+    def is_alike(look, o):
+        return bool(o.measured) and color_distance(o.measured, look.measured) <= ALIKE_COLOR
+    for i, look in enumerate(looks):
+        if not look.measured or look.vertical or len(look.lines) > 1:
+            continue
+        row = beside(look, looks)
+        alike = [o for o in row if is_alike(look, o)]
+        shown = [o for o in beside(look, existing) if is_alike(look, o)]
+        if len(shown) >= 2 or len(alike) >= 2:
+            like = shown if len(shown) >= 2 else [look, *alike]
+            # How thick the letters are can be told better from a long label
+            wide = [o.box[2] - o.box[0] for o in like]
+            bold = sum(w for w, o in zip(wide, like) if o.bold) > 0.5 * sum(wide)
+            result[i] = look = replace(look, bold=bold)
+        if len(alike) < 2 or len(alike) <= 0.5 * len(row):
+            continue
+        if len(alike) >= 3:
+            result[i] = replace(look, slant=look.slant if any(o.slant for o in alike) else 0.0)
+        if color_distance(look.color, look.measured) > ALIKE_COLOR:
+            color = look.measured
+            result[i] = replace(result[i], color=color, outline=black_or_white(color), glow=True, own_color=color)
+    return result
 
 
 def _same_colors(before, after):
@@ -1039,13 +1389,61 @@ def with_background(old: Look, new: Look, recolored=True) -> Look:
     return look
 
 
+def in_this_light(pixels, look) -> Look:
+    """The same cover in the shade that its button has now: another button may have been highlighted when it was seen last. Takes far
+    less than a millisecond. Afterwards, the cover is read exactly. `pixels` is a screenshot in BGRA."""
+    if look.patch is None:
+        if not look.covers:
+            return look
+        a, b, c, d = look.covers[0]
+        part, cover = pixels[b:d:2, a:c:3, 2::-1], np.asarray(look.background, np.float32)
+        if not part.size:
+            return look
+        shift = np.median(part.reshape(-1, 3), axis=0) - cover
+    else:
+        x, y = look.patch_at
+        height, width = look.patch.shape[:2]
+        part = pixels[y:y + height:3, x:x + width:3, 2::-1].astype(np.float32)
+        cover = look.patch[::3, ::3]
+        if part.shape[:2] != cover.shape[:2]:
+            return look
+        free = cover[..., 3] > 250
+        if look.letters is not None and look.letters.any():  # the letters are still there, and say nothing about the button
+            grow = max(1, round(look.size * 0.12))
+            wide = cv2.dilate(look.letters.astype(np.uint8), _square(grow))
+            dx, dy = x - look.letters_at[0], y - look.letters_at[1]
+            rows, columns = np.arange(0, height, 3) + dy, np.arange(0, width, 3) + dx
+            inside = (rows >= 0) & (rows < wide.shape[0]), (columns >= 0) & (columns < wide.shape[1])
+            near = np.zeros(free.shape, bool)
+            near[np.ix_(*inside)] = wide[np.ix_(rows[inside[0]], columns[inside[1]])] > 0
+            free &= ~near
+        if np.count_nonzero(free) < 12:
+            return look
+        shift = np.median((part - cover[..., :3])[free], axis=0)
+        # Another light changes all of it by about the same. Otherwise something else is there now, and reading it exactly has to find out
+        if float((np.abs(part - cover[..., :3] - shift).max(axis=2)[free] <= 30).mean()) < 0.7:
+            return look
+    if not PLAIN_TOLERANCE < np.abs(shift).max() < 90:
+        return look
+
+    def shifted(color):
+        return np.clip(np.asarray(color, np.float32) + shift, 0, 255)
+    background = tuple(int(v) for v in shifted(look.background))
+    if contrast(look.color, background) < 3:
+        return look
+    if look.patch is None:
+        return replace(look, background=background)
+    patch = np.dstack([shifted(look.patch[..., :3]).astype(np.uint8), look.patch[..., 3]])
+    return replace(look, background=background, patch=np.ascontiguousarray(patch))
+
+
 def like_the_page(looks) -> list:
     """When a menu comes up, one of its labels may just lie under a highlight, and then its color can't be measured well.
     It gets the color that most others have, if that can be read there: the highlight moves on in a moment."""
     result = list(looks)
     if len(looks) >= 6:  # nor can the weight of a single label. A page seldom has two for letters of the same size and color
         for i, look in enumerate(looks):
-            same = [o for o in looks if 0.8 < o.size / look.size < 1.25 and color_distance(o.color, look.color) <= ALIKE_COLOR]
+            same = [o for o in looks if 0.7 < o.size / look.size < 1.4 and color_distance(o.color, look.color) <= ALIKE_COLOR]
             if len(same) >= 6:
                 bold = sum(o.bold for o in same) >= 0.5 * len(same)
                 slant = 0.0 if sum(o.slant > 0 for o in same) < 0.3 * len(same) else look.slant
@@ -1056,10 +1454,18 @@ def like_the_page(looks) -> list:
         if look.patch is not None or len(usual) < 0.7 * len(same) or len(usual) < 6:
             continue
         color = tuple(int(np.median(c)) for c in zip(*usual))
-        if color_distance(color, look.color) > 60 and contrast(color, look.background) >= 3 and \
+        if color_distance(color, look.color) > 45 and contrast(color, look.background) >= 3 and \
                 sum(color_distance(color, c) <= 60 for c in usual) >= 0.7 * len(usual):
             result[i] = replace(look, color=color, own_color=color)
     return result
+
+
+def _edges(look):
+    """Where the text really begins and ends. The OCR sometimes misses the first word of a line, and then its box begins too late."""
+    if not look.ink or len(look.lines) > 1 or look.vertical:
+        return look.box
+    a, b = look.box, look.ink
+    return min(a[0], b[0]), a[1], max(a[2], b[2]), a[3]
 
 
 def set_alignment(looks, width):
@@ -1067,7 +1473,7 @@ def set_alignment(looks, width):
     for look in looks:
         if look.align:
             continue  # decided earlier, and it shouldn't jump around
-        x0, y0, x1, y1 = look.box
+        x0, y0, x1, y1 = _edges(look)
         slack = max(3.0, look.size * 0.3)
         if look.vertical:
             look.align = "center"
@@ -1079,22 +1485,23 @@ def set_alignment(looks, width):
             best = min(spread, key=spread.get)
             look.align = "left" if spread["left"] <= slack else best
             continue
-        votes = {"left": 0, "center": 0, "right": 0}
+        votes, about = {"left": 0, "center": 0, "right": 0}, 0  # about: those with nearly the same middle
         for other in looks:
             if other is look or other.vertical or not 0.7 < other.size / look.size < 1.4:
                 continue
-            o = other.box
+            o = _edges(other)
             if max(o[1] - y1, y0 - o[3]) > 5 * look.size:
                 continue  # too far up or down to belong together
             votes["left"] += abs(o[0] - x0) <= slack
             votes["right"] += abs(o[2] - x1) <= slack
             votes["center"] += abs((o[0] + o[2]) - (x0 + x1)) / 2 <= slack / 2
+            about += abs((o[0] + o[2]) - (x0 + x1)) / 2 <= slack
         # The same space on both sides, such as in a button or a subtitle, means centered
         before, after = x0 - look.room[0], look.room[2] - x1
         in_button = 0 < look.room[0] and look.room[2] < width and abs(before - after) <= 2 * slack and \
             (before < 12 * look.size if look.patch is None else 0.4 * look.size < before < 5.5 * look.size)
         best = max(votes, key=votes.get)
-        if best == "left" and in_button and votes["center"] == votes["left"]:
+        if best == "left" and in_button and (votes["center"] == votes["left"] or about >= votes["left"] and x1 - x0 < 4 * look.size):
             best = "center"  # labels of about the same length in buttons below each other
         if in_button and abs(before - after) <= slack and votes[best] <= 1 + votes["center"]:
             best = "center"  # one other label that happens to end at the same place says less than the button around it
@@ -1106,8 +1513,23 @@ def set_alignment(looks, width):
             best = "center"  # the same beside icons. A text that lines up on the left has its edge there
         if votes["left"] and x1 - x0 > 12 * look.size:
             best = "left"  # the rows of a list. Long ones fill it, so their other ends are about the same too, which says nothing
-        if votes[best] and best != "right" or votes["right"] > 1:
+        if best == "right" and x1 - x0 > 12 * look.size:
+            # Long rows of a list end at about the same place too. When those rows begin at one place, this one does as well, and
+            # the OCR only missed its first word
+            starts = [e[0] for e in map(_edges, (o for o in looks if o is not look and not o.vertical and len(o.lines) == 1))
+                      if abs(e[2] - x1) <= slack and max(e[1] - y1, y0 - e[3]) <= 5 * look.size]
+            usual = statistics.median(starts) if starts else x0
+            if sum(abs(s - usual) <= slack for s in starts) >= 2 and look.room[0] - slack <= usual < x0 < usual + 0.5 * (x1 - usual):
+                look.lines = [(int(usual), y0, x1, y1)]
+                look.align = "left"
+                continue
+            best = "left"  # and a long line never looks wrong where the original one begins
+        if votes[best] and best != "right" or votes["right"] > 1 or x1 - x0 > 12 * look.size and best == "left" and votes["right"]:
             look.align = best
+            continue
+        if votes["right"] and not votes["left"] and not votes["center"] and 0 < after < 2.5 * look.size and before > 2 * after and \
+                x1 - x0 < 6 * look.size:
+            look.align = "right"  # a short label that ends where another one does, right before its box or arrow
             continue
         in_button |= best == "center"
         in_area = abs((x0 + x1) - width) <= width * 0.03
