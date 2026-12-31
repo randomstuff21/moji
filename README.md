@@ -9,6 +9,8 @@ Moji reads the text on your screen, in games, shows, manga and web pages.
 
 It's free, and you don't need an account. **[Download Moji for Windows](https://github.com/randomstuff21/moji/releases/latest)**
 
+Want to help test the next version? **[Try v0.3.0-beta.1](https://github.com/randomstuff21/moji/releases/tag/v0.3.0-beta.1)**. It translates games better, but it isn't finished: some labels don't look right yet.
+
 Moji is a modified version of [meikipop](https://github.com/rtr46/meikipop) by rtr46, licensed under the GNU GPL v3 (see LICENSE). It adds translating, the bar on the screen, presets, a first-start guide, a Yomitan-style popup, Korean and Chinese, and more themes.
 
 **Moji only supports Windows for now.** The Linux and macOS code from meikipop is still here, but Moji isn't tested on those systems.
