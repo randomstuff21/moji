@@ -202,6 +202,7 @@ class TestWorker(KoreanCase):
             None, N(lines=[screen_ai_line("어제", "왜"), screen_ai_line("전화", "안", "받았어?", y=40)]), 1000, 1000))
         self.worker = TranslateWorker(N(running=False), N(ocr_lock=threading.Lock(), ocr_backend=self.backend))
         worker_module.remembered_translations.clear()  # from another test
+        patch = mock.patch.object(worker_module, "open_windows", lambda: ()); patch.start(); self.addCleanup(patch.stop)
         self.shown, self.notices = [], []
         self.worker.signals.result.connect(lambda area, blocks: self.shown.append([b.translated for b in blocks]))
         self.worker.signals.notice.connect(self.notices.append)
