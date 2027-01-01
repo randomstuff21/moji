@@ -11,6 +11,8 @@ import argparse
 import ctypes
 import os
 import pickle
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +56,37 @@ def windows_of(pids):
     return found
 
 
+def is_running(pid):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype, kernel.OpenProcess.argtypes = wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.WaitForSingleObject.argtypes, kernel.CloseHandle.argtypes = [wintypes.HANDLE, wintypes.DWORD], [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x100000, False, pid)  # only to ask whether it has ended
+    if not handle:
+        return ctypes.get_last_error() != 87  # 87: there is no such program. Otherwise it is there, but belongs to somebody else
+    running = kernel.WaitForSingleObject(handle, 0) != 0
+    kernel.CloseHandle(handle)
+    return running
+
+
+def remove(folder, seconds=15):
+    """Windows keeps the files of a program for a moment after it was ended, so one try isn't enough."""
+    end = time.monotonic() + seconds
+    while os.path.exists(folder):
+        shutil.rmtree(folder, ignore_errors=True)
+        if time.monotonic() > end:
+            break
+        time.sleep(0.1)
+    return not os.path.exists(folder)
+
+
+def remove_leftovers():
+    """The folders of tests that were killed, so that they couldn't do it themselves. Their names say which program made them."""
+    for name in os.listdir(tempfile.gettempdir()):
+        made_by = re.fullmatch(r"moji-start-(\d+)-\w+", name)
+        if made_by and not is_running(int(made_by[1])):
+            remove(os.path.join(tempfile.gettempdir(), name), 0)
+
+
 class Started:
     """Moji with a temporary folder, for as long as a `with` block runs. `settings`: other values than SETTINGS, as {section: {name:
     value}}. `more(folder)` can put more files there before the start."""
@@ -62,8 +95,10 @@ class Started:
         self.command, self.settings, self.more, self.env = command, settings or {}, more, env or {}
 
     def __enter__(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="moji-start-", ignore_cleanup_errors=True)
-        self.folder = folder = self.temporary.name
+        remove_leftovers()
+        self.folder = folder = tempfile.mkdtemp(prefix=f"moji-start-{os.getpid()}-")
+        unpacked = os.path.join(folder, "temp")  # an exe unpacks itself there (_MEI...), 300 MB that stay when it is ended
+        os.mkdir(unpacked)
         with open(os.path.join(folder, "dictionary.pkl"), "wb") as f:
             pickle.dump(DICTIONARY, f)
         with open(os.path.join(folder, "config.ini"), "w", encoding="utf-8") as f:
@@ -75,7 +110,7 @@ class Started:
         self.output, self.log = os.path.join(folder, "output.txt"), os.path.join(folder, "moji.log")
         with open(self.output, "w", encoding="utf-8") as out:
             self.app = subprocess.Popen(self.command, env={**os.environ, "MOJI_DATA_DIR": folder,
-                                        "HF_HOME": os.path.join(folder, "models"), **self.env}, stdout=out, stderr=out)
+                                        "HF_HOME": os.path.join(folder, "models"), "TEMP": unpacked, "TMP": unpacked, **self.env}, stdout=out, stderr=out)
         return self
 
     def read(self):
@@ -95,7 +130,8 @@ class Started:
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.app.pid)], capture_output=True)  # only our own
         self.app.wait()
         self.text = self.read()
-        self.temporary.cleanup()
+        if not remove(self.folder):
+            print(f"Could not delete {self.folder}. The next test will try again.", file=sys.stderr)
 
 
 def main():

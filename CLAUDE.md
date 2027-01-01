@@ -8,12 +8,15 @@ It is a fork of [meikipop](https://github.com/rtr46/meikipop) by rtr46 (GPL v3, 
 
 - I'm new to coding. Explain what you changed and why in plain English.
 - Finish the whole goal, including related bugs you find on the way. Ask before adding new features or changing a product decision.
-- Test what you changed, then run the full test suite once at the end. Check more thoroughly for risky changes and bugs that are hard to reproduce.
-- Never change a test, a limit or a target in `GOALS.md` without showing me the change and getting my yes first. Adding a new, stricter test is fine. If you think a test is wrong, leave it alone and tell me at the end.
+- Commit and push finished work to the working branch without asking. Only ask before merging into main, publishing, or changing an existing test, limit or target.
+- Test what you changed. Check more thoroughly for risky changes and bugs that are hard to reproduce.
+- Run all tests and the release check before you say you're done. If you have a question about a test, ask it as soon as you know, not at the end.
+- Delete a round's recording (`dist/real`) as soon as it passes, and keep at most 5 GB of recordings.
+- Never change a test, a limit or a target in `GOALS.md` without showing me the change and getting my yes first. Adding a new, stricter test is fine. If you think a test is wrong, leave it alone and ask me right away.
 - After any change to translate mode or the overlay, run the verify skill before saying it's done.
 - Never move or click my real mouse, and never use my real Moji settings, when testing. This also counts for one-off scripts:
   - Every test file starts with `import tests`, which sets a temporary settings folder (`MOJI_DATA_DIR`) and makes code that moves the mouse fail. Click with `QTest` on the widget or with `button.click()`.
-  - Start the app or an exe only with `venv/Scripts/python tests/start_safely.py [path to Moji.exe]`. It uses a temporary folder, checks that it was really used, and closes that Moji again. Changing `LOCALAPPDATA` does not work.
+  - Start the app or an exe only with `venv/Scripts/python tests/start_safely.py [path to Moji.exe]`. It uses a temporary folder, checks that it was really used, closes that Moji again and deletes the folder. Changing `LOCALAPPDATA` does not work.
 - Before a release, run all unit tests together in one go, the way GitHub does, not split into parts: one test file can break another. `venv/Scripts/python -m tests.release_check` does that, the Windows build and the check for personal data. It must pass before a version tag is pushed.
 - The tests barely cover the UI. After a visual change, tell me exactly what to open and what I should see.
 - Moji only supports Windows for now. Build and test for Windows. Don't remove or knowingly break Mac and Linux code.
