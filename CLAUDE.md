@@ -102,3 +102,14 @@ Code paths are relative to `src/meikipop/`.
 ## Handoff file
 
 `Documents\Handoff\MOJI.md` tells another AI how to take over this project. Only update it when I ask, never automatically. When you do, replace old lines instead of adding to them, keep it under two pages, and leave out bugs, daily progress, keys and passwords.
+
+## Reports for the chat Claude
+
+I plan this project in a separate Claude chat that can read this folder but can't see Claude Code sessions. So that I never have to paste or screenshot results:
+
+- At the end of every task that changed something, tested something or answered a question about how Moji works, save your final report as a new file in `claude-reports/`, before you send it. Name it `YYYY-MM-DD-HHMM-short-title.md`, in Eastern time.
+- Save the full text of the report, not a shorter version. Start it with the task in one line and its status: done, partly done, or blocked.
+- Always include what changed, test results, any test, limit or target you edited and why, what I should open and look at, anything that didn't match what you were told, and questions for me.
+- If you stop early or get blocked, save a report anyway. In a long loop, save one at the end of each round.
+- Never edit or delete an older report. Never put API keys or passwords in one.
+- This repo is public. `claude-reports/` is in `.gitignore`: never commit, force-add or push it.

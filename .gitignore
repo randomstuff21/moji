@@ -33,3 +33,6 @@ python3-deps.json
 
 # Local progress notes
 PROGRESS.md
+
+# Local task reports, never pushed
+claude-reports/
